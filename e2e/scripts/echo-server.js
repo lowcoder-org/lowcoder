@@ -31,14 +31,23 @@
  * - Supported commands: EHLO, HELO, MAIL FROM, RCPT TO, DATA, RSET, NOOP, QUIT; no STARTTLS, no AUTH, no PIPELINING advertised
  *   (a pipelining client is still answered in order). Parsing is stream-safe: command lines and the end of data may be split
  *   over any number of TCP chunks; a message past MAX_BODY_BYTES is drained, not stored, and still answered 250.
+ * - With TLS_DIR set it also listens with implicit TLS (TLS from the first byte) on SMTPS_PORT (default 2465) with the key and
+ *   certificate of TLS_DIR/smtps-trusted.p12 and on SMTPS_UNTRUSTED_PORT (default 2466) with those of smtps-untrusted.p12, both
+ *   protected by E2E_SMTPS_PFX_PASSWORD; the SMTP conversation is the same. A record's `transport` is "smtps" for a message of
+ *   these ports and "smtp" for one of MAIL_PORT. A client that sends no ClientHello is closed after SMTPS_HANDSHAKE_TIMEOUT_MS
+ *   (env, default 2000). Without TLS_DIR neither TLS port is opened; with it, a missing or unreadable file ends the process with
+ *   a message naming the file. The echo itself trusts nothing: who trusts which certificate is set up by run-in-docker.sh.
  *
  * Limits: the records live in memory and die with the container (nothing is written to disk); the server makes no request of
  * its own and has no dependency; it answers every other request, whatever the method, with the same `{}`, so it cannot
  * tell a test's request from a stray one except by the path prefix.
  */
 
+const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
+const path = require("node:path");
+const tls = require("node:tls");
 
 const PORT = Number(process.env.ECHO_PORT || 8080);
 const MAX_BODY_BYTES = 65536;
@@ -58,6 +67,19 @@ const MAX_HTTP_STATUS = 599;
 const STATUS_OK = 200;
 const STATUS_NOT_FOUND = 404;
 const MAIL_PORT = Number(process.env.MAIL_PORT || 2525);
+const TLS_DIR = process.env.TLS_DIR || "";
+const SMTPS_PORT = Number(process.env.SMTPS_PORT || 2465);
+const SMTPS_UNTRUSTED_PORT = Number(process.env.SMTPS_UNTRUSTED_PORT || 2466);
+/**
+ * How long a client of a TLS port may take to finish the handshake. Node's default is 120 s, longer than any test; a client that
+ * waits for a greeting (a plain SMTP client on a TLS port) must be closed well within a test's timeout, and a real handshake on
+ * the run network takes milliseconds.
+ */
+const SMTPS_HANDSHAKE_TIMEOUT_MS = Number(process.env.SMTPS_HANDSHAKE_TIMEOUT_MS || 2000);
+const SMTPS_TRUSTED_PFX = "smtps-trusted.p12";
+const SMTPS_UNTRUSTED_PFX = "smtps-untrusted.p12";
+const TRANSPORT_PLAIN = "smtp";
+const TRANSPORT_IMPLICIT_TLS = "smtps";
 /** RFC 5321 4.5.3.1.4: a command line is at most 512 bytes including CRLF. */
 const MAX_COMMAND_LINE_BYTES = 512;
 const CRLF = Buffer.from("\r\n", "latin1");
@@ -67,7 +89,7 @@ const TERMINATOR_HOLD_BACK_BYTES = DATA_TERMINATOR.length - 1;
 
 /** @type {{ method: string, path: string, headers: Record<string, string | string[] | undefined>, body: string }[]} */
 const records = [];
-/** @type {{ from: string, to: string[], data: string }[]} */
+/** @type {{ from: string, to: string[], data: string, transport: string }[]} */
 const mails = [];
 /** @type {Map<string, { status: number, contentType: string, body: string, barrier?: { prefix: string, count: number, timeoutMs: number } }>} canned answers by path prefix, oldest first */
 const answers = new Map();
@@ -249,8 +271,8 @@ function addressOf(argument) {
   return (match ? match[1] : argument.replace(/^[^:]*:/, "")).trim();
 }
 
-/** One SMTP connection: a state machine over a per-connection buffer, so TCP chunk boundaries never decide anything. */
-function handleSmtpConnection(socket) {
+/** One SMTP connection (`transport` says how it came in): a state machine over a per-connection buffer, so TCP chunk boundaries never decide anything. */
+function handleSmtpConnection(socket, transport) {
   let buffer = Buffer.alloc(0);
   let inData = false;
   let from = "";
@@ -280,7 +302,7 @@ function handleSmtpConnection(socket) {
   const finishMessage = () => {
     // The data started after a virtual CRLF (so a message that opens with the terminator is found): drop it, undo dot-stuffing.
     const data = Buffer.concat(stored).toString("latin1").replace(/\r\n\.\./g, "\r\n.").replace(/^\r\n/, "").slice(0, MAX_BODY_BYTES);
-    mails.push({ from, to: recipients, data });
+    mails.push({ from, to: recipients, data, transport });
     if (mails.length > MAX_RECORDS) {
       mails.splice(0, mails.length - MAX_RECORDS);
     }
@@ -373,4 +395,28 @@ function handleSmtpConnection(socket) {
   reply("220 e2e-mail ready");
 }
 
-net.createServer(handleSmtpConnection).listen(MAIL_PORT, "0.0.0.0", () => console.log(`mail sink listening on ${MAIL_PORT}`));
+/** The key and certificate of one TLS port; ends the process naming the file when it cannot be read (never a silently plain-only echo). */
+function readPfx(name) {
+  const file = path.join(TLS_DIR, name);
+  try {
+    return fs.readFileSync(file);
+  } catch (error) {
+    console.error(`cannot read ${file}: ${error.message}`);
+    process.exit(1);
+  }
+}
+
+/** An implicit-TLS listener of the mail sink: the same conversation, started once the handshake is done. */
+function listenImplicitTls(port, pfxName) {
+  const options = { pfx: readPfx(pfxName), passphrase: process.env.E2E_SMTPS_PFX_PASSWORD, handshakeTimeout: SMTPS_HANDSHAKE_TIMEOUT_MS };
+  const server = tls.createServer(options, (socket) => handleSmtpConnection(socket, TRANSPORT_IMPLICIT_TLS));
+  // A failed handshake (a refused certificate, plain bytes, the timeout) concerns the client only; Node closes the socket.
+  server.on("tlsClientError", (_error, socket) => socket.destroy());
+  server.listen(port, "0.0.0.0", () => console.log(`mail sink listening with implicit TLS on ${port} (${pfxName})`));
+}
+
+net.createServer((socket) => handleSmtpConnection(socket, TRANSPORT_PLAIN)).listen(MAIL_PORT, "0.0.0.0", () => console.log(`mail sink listening on ${MAIL_PORT}`));
+if (TLS_DIR) {
+  listenImplicitTls(SMTPS_PORT, SMTPS_TRUSTED_PFX);
+  listenImplicitTls(SMTPS_UNTRUSTED_PORT, SMTPS_UNTRUSTED_PFX);
+}

@@ -11,6 +11,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
+import org.lowcoder.sdk.plugin.common.sql.JsonSafeIntegers;
+
 import com.google.common.collect.ImmutableSet;
 
 public class MssqlResultParser {
@@ -50,6 +52,6 @@ public class MssqlResultParser {
             return DateTimeFormatter.ISO_DATE_TIME.format(resultSet.getObject(i, OffsetDateTime.class));
         }
 
-        return resultSet.getObject(i);
+        return JsonSafeIntegers.toJsonSafe(resultSet.getObject(i));
     }
 }

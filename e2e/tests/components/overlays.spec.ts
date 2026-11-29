@@ -1,4 +1,6 @@
-import { appDsl, button, component, containerOf, eventHandler, executeComp, recordedHookOf, runScript, stackItems, text } from "../../src/dsl/builders";
+import type { Locator, Page } from "@playwright/test";
+import { appDsl, button, component, containerOf, eventHandler, executeComp, hook, recordedHookOf, runScript, stackItems, text } from "../../src/dsl/builders";
+import type { RecordedHook } from "../../src/dsl/recorded";
 import { expect, test } from "../../src/fixtures";
 import { openSeededApp } from "../../src/simple-components/seed";
 
@@ -76,6 +78,50 @@ test.describe("S9 overlays", () => {
     await view.buttonByTestId(OPEN_BUTTON_ID).click();
 
     await expect(page.getByText(TOAST_TEXT), "the toast shows the message").toBeVisible();
+  });
+
+  const TWO_LINES = "first line\nsecond line";
+
+  /** The top of the line that holds each word, measured on the element's own text node. */
+  async function lineTops(target: Locator): Promise<{ first: number; second: number }> {
+    await expect(target, "control: both lines are shown").toContainText(/first line\s+second line/);
+    return target.evaluate((element) => {
+      const node = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()!;
+      const topOf = (word: string): number => {
+        const range = document.createRange();
+        const start = node.textContent!.indexOf(word);
+        range.setStart(node, start);
+        range.setEnd(node, start + word.length);
+        return range.getBoundingClientRect().y;
+      };
+      return { first: topOf("first"), second: topOf("second") };
+    });
+  }
+
+  /** Opens the app, clicks its button, and returns the notification the toast opened (antd gives it the role `alert`). */
+  async function shownToast(page: Page, orgId: string, script: string, hooks: RecordedHook[] = []): Promise<Locator> {
+    const items = stackItems([button({ id: "b1", name: "bToast", text: "Toast", testId: OPEN_BUTTON_ID, onEvent: [eventHandler("click", runScript(script))] })]);
+    const { view } = await openSeededApp(page, page.request, { orgId, name: "e2e-s9-toast-lines", dsl: appDsl(items, { hooks }) });
+    await view.buttonByTestId(OPEN_BUTTON_ID).click();
+    return page.getByRole("alert").filter({ hasText: "first line" });
+  }
+
+  test("a toast shows a line break of its description as a new line", async ({ page, apiUser }) => {
+    const toastHook = hook("toast", "notice", { title: "Title", description: TWO_LINES, duration: "0" });
+    const notice = await shownToast(page, apiUser.orgId, "notice.show();", [toastHook]);
+
+    // antd gives the title and description blocks no role of their own
+    const tops = await lineTops(notice.locator(".ant-notification-notice-description"));
+
+    expect(tops.second, "the second line is below the first").toBeGreaterThan(tops.first);
+  });
+
+  test("a toast message called from a script keeps a line break", async ({ page, apiUser }) => {
+    const notice = await shownToast(page, apiUser.orgId, `toast.info(${JSON.stringify(TWO_LINES)});`);
+
+    const tops = await lineTops(notice.locator(".ant-notification-notice-message"));
+
+    expect(tops.second, "the second line is below the first").toBeGreaterThan(tops.first);
   });
 
   test("tour steps through its two steps with Next and closes with Finish", async ({ page, apiUser }) => {

@@ -79,6 +79,46 @@ public class SmtpPlugin extends Plugin {
         /** The body is HTML (text/html). */
         private static final String HTML_SUBTYPE = "html";
 
+        static final String PROTOCOL_PROPERTY = "mail.transport.protocol";
+        static final String HOST_PROPERTY = "mail.smtp.host";
+        static final String PORT_PROPERTY = "mail.smtp.port";
+        static final String AUTH_PROPERTY = "mail.smtp.auth";
+        static final String USERNAME_PROPERTY = "mail.smtp.username";
+        static final String STARTTLS_ENABLE_PROPERTY = "mail.smtp.starttls.enable";
+        static final String STARTTLS_REQUIRED_PROPERTY = "mail.smtp.starttls.required";
+        static final String SSL_ENABLE_PROPERTY = "mail.smtp.ssl.enable";
+        static final String SSL_PROTOCOLS_PROPERTY = "mail.smtp.ssl.protocols";
+        static final String SSL_CHECK_SERVER_IDENTITY_PROPERTY = "mail.smtp.ssl.checkserveridentity";
+        private static final String SMTP_PROTOCOL = "smtp";
+        private static final String TLS_PROTOCOL = "TLSv1.2";
+        private static final String ENABLED = "true";
+        private static final String DISABLED = "false";
+        static final String INVALID_TLS_MODE_KEY = "INVALID_SMTP_TLS_MODE";
+
+        /** The JavaMail session properties of a data source; its {@link SmtpTlsMode} decides how TLS is used. */
+        static Properties sessionProperties(SmtpDatasourceConfig config) {
+            Properties prop = new Properties();
+            prop.put(PROTOCOL_PROPERTY, SMTP_PROTOCOL);
+            prop.put(HOST_PROPERTY, config.getHost());
+            prop.put(PORT_PROPERTY, config.getPort() <= 0 ? DEFAULT_PORT : config.getPort());
+            prop.put(AUTH_PROPERTY, config.getUsername() != null); // BF-125: no user name, no AUTH
+            java.util.Optional.ofNullable(config.getUsername()).ifPresent(user -> prop.put(USERNAME_PROPERTY, user)); // Properties refuses null
+            prop.put(SSL_PROTOCOLS_PROPERTY, TLS_PROTOCOL);
+            prop.put(SSL_CHECK_SERVER_IDENTITY_PROPERTY, false);
+            switch (config.getTlsModeOrDefault()) {
+                case STARTTLS -> prop.put(STARTTLS_ENABLE_PROPERTY, ENABLED);
+                case STARTTLS_REQUIRED -> {
+                    prop.put(STARTTLS_ENABLE_PROPERTY, ENABLED);
+                    prop.put(STARTTLS_REQUIRED_PROPERTY, ENABLED);
+                }
+                case SSL_TLS -> {
+                    prop.put(SSL_ENABLE_PROPERTY, ENABLED);
+                    prop.put(STARTTLS_ENABLE_PROPERTY, DISABLED);
+                }
+            }
+            return prop;
+        }
+
         /**
          * session is thread-safe and can be reused
          * <a href="https://stackoverflow.com/question">...</a>s/12732584/threadsafety-in-javamail
@@ -86,15 +126,7 @@ public class SmtpPlugin extends Plugin {
         @Override
         public Mono<Session> createConnection(SmtpDatasourceConfig connectionConfig) {
 
-            Properties prop = new Properties();
-            prop.put("mail.transport.protocol", "smtp");
-            prop.put("mail.smtp.host", connectionConfig.getHost());
-            prop.put("mail.smtp.port", connectionConfig.getPort() <= 0 ? DEFAULT_PORT : connectionConfig.getPort());
-            prop.put("mail.smtp.auth", connectionConfig.getUsername() != null); // BF-125: no user name, no AUTH
-            java.util.Optional.ofNullable(connectionConfig.getUsername()).ifPresent(user -> prop.put("mail.smtp.username", user)); // Properties refuses null
-            prop.put("mail.smtp.starttls.enable", "true");
-            prop.put("mail.smtp.ssl.protocols", "TLSv1.2");
-            prop.put("mail.smtp.ssl.checkserveridentity", false);
+            Properties prop = sessionProperties(connectionConfig);
 
             return Mono.fromSupplier(() ->
                             // blocked call
@@ -174,6 +206,9 @@ public class SmtpPlugin extends Plugin {
             }
             if (connectionConfig.getPort() < 0) {
                 invalids.add("INVALID_PORT");
+            }
+            if (SmtpTlsMode.fromConfigValue(connectionConfig.getTlsMode()).isEmpty()) {
+                invalids.add(INVALID_TLS_MODE_KEY);
             }
             return invalids;
         }

@@ -9,6 +9,7 @@ import {
   parseOpenApi,
   retrieveSpec,
 } from "./parse";
+import { getDynamicConfigDef } from "../../services/plugin";
 import { ServiceError } from "../../common/error";
 import { ConfigKeySplit } from "./util";
 
@@ -629,5 +630,140 @@ describe("parseMultiOpenApi", () => {
       ["op11", "get:/pets"],
       ["op22", "get:/pets"],
     ]);
+  });
+});
+
+/**
+ * The data source headers on the form's spec download (`extra` of the generic plugin, through `getDynamicConfigDef`): sent to URLs on
+ * the API's host (`serverURL`) only. "Today" in the names of the helpers means the download without any data source header, which is
+ * what a refused URL must still behave like.
+ */
+describe("data source headers on the spec download", () => {
+  const API = "https://api.example";
+  const OTHER = "https://other.example";
+  const CTX = { languages: ["en"] } as any;
+  const BASIC = "Basic dXNlcjpwYXNz";
+  const SPEC = { openapi: "3.0.3", info: { title: "t", version: "1" }, paths: {} };
+  const USER_HEADERS = [
+    { key: "X-E2E-Datasource", value: "ds" },
+    { key: "Authorization", value: "Bearer ds" },
+  ];
+
+  type Received = { host: string; path: string; headers: Record<string, any> };
+  let received: Received[];
+  beforeEach(() => {
+    received = [];
+  });
+
+  /** Answers every GET of `host` + `path`, recording the headers each request carried. */
+  function serve(host: string, path: string, status: number, body: unknown = "", replyHeaders: Record<string, string> = {}) {
+    nock(host)
+      .persist()
+      .get(path)
+      .reply(function () {
+        received.push({ host, path, headers: this.req.headers });
+        return [status, body as nock.Body, replyHeaders];
+      });
+  }
+  const at = (host: string, path: string) => received.filter((request) => request.host === host && request.path === path);
+  const download = (url: string, headers: { key: string; value: string }[] | undefined = USER_HEADERS) =>
+    getDynamicConfigDef("openApi", "$.dataSourceConfig.extra", { url, serverURL: `${API}/v1`, ...(headers ? { headers } : {}) }, CTX) as Promise<any>;
+  /** What the download ends with: the stored spec, or the error text. */
+  const outcome = (call: Promise<any>) => call.then((result) => ({ spec: result.data.spec as string }), (error) => ({ error: String(error.message) }));
+
+  const expectHeaders = (requests: Received[]) => {
+    expect(requests.length).toBeGreaterThan(0);
+    for (const request of requests) {
+      expect(request.headers["x-e2e-datasource"]).toBe("ds");
+      expect(request.headers.authorization).toBe("Bearer ds");
+    }
+  };
+  const expectNoHeaders = (requests: Received[]) => {
+    expect(requests.length).toBeGreaterThan(0);
+    for (const request of requests) {
+      expect(request.headers["x-e2e-datasource"]).toBeUndefined();
+      expect(request.headers.authorization).not.toBe("Bearer ds");
+    }
+  };
+
+  test("a spec on the API's host is downloaded with the headers", async () => {
+    serve(API, "/spec.json", STATUS_OK, SPEC);
+    await download(`${API}/spec.json`);
+    expectHeaders(at(API, "/spec.json"));
+  });
+
+  test("guard: a spec on another host gets none of them", async () => {
+    serve(OTHER, "/spec.json", STATUS_OK, SPEC);
+    await download(`${OTHER}/spec.json`);
+    expectNoHeaders(at(OTHER, "/spec.json"));
+  });
+
+  test.each(["/v2/spec.json", `${API}/v2/spec.json`])("a redirect on the API's host (Location %s) keeps the headers on both hops", async (location) => {
+    serve(API, "/spec.json", 302, "", { Location: location });
+    serve(API, "/v2/spec.json", STATUS_OK, SPEC);
+    await download(`${API}/spec.json`);
+    expectHeaders(at(API, "/spec.json"));
+    expectHeaders(at(API, "/v2/spec.json"));
+  });
+
+  test.each([`${OTHER}/spec.json`, "//other.example/spec.json"])("guard: a redirect to another host (Location %s) carries no header there", async (location) => {
+    serve(API, "/spec.json", 302, "", { Location: location });
+    serve(OTHER, "/spec.json", STATUS_OK, SPEC);
+    const today = await outcome(download(`${API}/spec.json`, undefined));
+    received = [];
+    expect(await outcome(download(`${API}/spec.json`))).toEqual(today);
+    expectNoHeaders(at(OTHER, "/spec.json"));
+  });
+
+  test.each(["ftp://api.example/spec.json", "http://["])("guard: a redirect to %s ends as it does without headers", async (location) => {
+    serve(API, "/spec.json", 302, "", { Location: location });
+    const today = await outcome(download(`${API}/spec.json`, undefined));
+    expect(await outcome(download(`${API}/spec.json`))).toEqual(today);
+    expect(today).toHaveProperty("error");
+  });
+
+  test.each(["Authorization", "authorization"])("a URL with credentials keeps its Basic authentication over a datasource %s header", async (spelling) => {
+    serve(API, "/spec.json", 302, "", { Location: "/v2/spec.json" });
+    serve(API, "/v2/spec.json", STATUS_OK, SPEC);
+    await download("https://user:pass@api.example/spec.json", [
+      { key: "X-E2E-Datasource", value: "ds" },
+      { key: spelling, value: "Bearer ds" },
+    ]);
+    for (const path of ["/spec.json", "/v2/spec.json"]) {
+      const requests = at(API, path);
+      expect(requests.length).toBeGreaterThan(0);
+      for (const request of requests) expect(request.headers.authorization).toBe(BASIC);
+    }
+    // the header the URL's credentials do not replace is sent
+    expect(at(API, "/spec.json")[0].headers["x-e2e-datasource"]).toBe("ds");
+  });
+
+  test("guard: a URL with credentials that redirects to another host sends there what it sends without headers", async () => {
+    serve(API, "/spec.json", 302, "", { Location: `${OTHER}/spec.json` });
+    serve(OTHER, "/spec.json", STATUS_OK, SPEC);
+    await download("https://user:pass@api.example/spec.json", undefined);
+    const today = at(OTHER, "/spec.json")[0].headers;
+    received = [];
+    await download("https://user:pass@api.example/spec.json");
+    expect(at(OTHER, "/spec.json")[0].headers).toEqual(today);
+  });
+
+  const specWithRef = (ref: string) => ({
+    ...SPEC,
+    paths: { "/items": { get: { responses: { "200": { description: "ok", content: { "application/json": { schema: { $ref: ref } } } } } } } },
+  });
+
+  test("guard: an external $ref on another host gets no header", async () => {
+    serve(API, "/spec.json", STATUS_OK, specWithRef(`${OTHER}/schema.json`));
+    serve(OTHER, "/schema.json", STATUS_OK, { type: "object" });
+    await download(`${API}/spec.json`);
+    expectNoHeaders(at(OTHER, "/schema.json"));
+  });
+
+  test("an external $ref on the API's host gets the headers", async () => {
+    serve(API, "/spec.json", STATUS_OK, specWithRef(`${API}/schema.json`));
+    serve(API, "/schema.json", STATUS_OK, { type: "object" });
+    await download(`${API}/spec.json`);
+    expectHeaders(at(API, "/schema.json"));
   });
 });

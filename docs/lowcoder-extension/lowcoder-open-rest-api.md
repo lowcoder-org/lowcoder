@@ -157,9 +157,11 @@ Also, you can use the API Key to interact with the Lowcoder API as an impersonat
 The OpenAPI specification Document is automatically generated. The Server URL is your API-Service URL. [Please read more about it here](https://docs.lowcoder.cloud/lowcoder-api-specification/api-reference)
 
 ```
-http://localhost:3000/api/docs/api-docs
-https://<yourdomain>/api/docs/api-docs
+http://localhost:3000/api/docs/openapi.json
+https://<yourdomain>/api/docs/openapi.json
 ```
+
+This is the same document as the "OpenAPI Specification" address above.
 
 As soon as connected and the OpenAPI specification is found and processed, the API Controllers are accessible in the Datasource.
 

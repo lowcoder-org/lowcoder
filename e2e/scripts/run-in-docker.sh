@@ -47,6 +47,10 @@
 ##   COUCHDB_IMAGE       CouchDB sidecar of the @node-service-sidecar tests (pinned by tag and digest); used only with E2E_INCLUDE_NODE_SERVICE_SIDECARS
 ##   DYNAMODB_IMAGE      DynamoDB Local sidecar of the @node-service-sidecar tests (pinned by tag and digest); used only with E2E_INCLUDE_NODE_SERVICE_SIDECARS
 ##   S3_IMAGE            S3-compatible server (versitygw) sidecar of the @node-service-sidecar tests (pinned by tag and digest); used only with E2E_INCLUDE_NODE_SERVICE_SIDECARS
+##   E2E_INCLUDE_SQL_SIDECARS  set to 1 to also start the MySQL sidecar (MYSQL_IMAGE) and run the @sql-sidecar tests (default stack only):
+##                       the databases of the Java data source plugins that need a real server of their own.
+##                       Run only these: E2E_INCLUDE_SQL_SIDECARS=1 $0 --grep @sql-sidecar (a quarantined one would also need E2E_INCLUDE_QUARANTINE=1)
+##   MYSQL_IMAGE         MySQL sidecar of the @sql-sidecar tests (pinned by tag and digest); used only with E2E_INCLUDE_SQL_SIDECARS
 ##   E2E_HOST_PORT       also publish the app on 127.0.0.1:<port> to look at it in a browser while the run lasts
 ##
 ## Set by the script for each run (a value of the caller is overwritten; the password is new every run, never printed,
@@ -115,8 +119,15 @@
 ## needing extended attributes on the data directory), so nothing outlives the container. The script waits until one real signed ListBuckets request, posted from the echo container to the
 ## IP address over the run network, answers 200 with a ListAllMyBucketsResult. Without the flag nothing of this runs.
 ##
+## Only with E2E_INCLUDE_SQL_SIDECARS=1 it also starts a MySQL sidecar (MYSQL_IMAGE, data of fixtures/mysql/init.sql) under the alias e2e-mysql,
+## port 3306: the target of the MySQL data source of the api-service. It starts after the node-service sidecars (when those run too) and is reached
+## like them: `--add-host e2e-mysql:<IP>` for the app container and the runner, and the alias as E2E_MYSQL_HOST for the runner. The root password is
+## a throw-away constant that must equal MYSQL in e2e/src/constants.ts. The data lives in a tmpfs (the image declares /var/lib/mysql a volume), and
+## `cleanup` removes the container however the run ends. The script waits until the seeded table can be read over TCP: the image's temporary server
+## for the init script listens on the socket only. Without the flag nothing of this runs.
+##
 ## Not covered: Firefox and WebKit (only Chromium runs), the multi-container compose setup, databases other than
-## PostgreSQL.
+## PostgreSQL (and MySQL with E2E_INCLUDE_SQL_SIDECARS).
 ##
 
 set -euo pipefail
@@ -210,6 +221,16 @@ readonly S3_DATA_DIR="/data"
 readonly S3_META_DIR="/meta"
 # The one status the readiness ListBuckets call counts as "there"
 readonly S3_HTTP_OK=200
+# MySQL sidecar of the @sql-sidecar tests, started only with E2E_INCLUDE_SQL_SIDECARS. The image is MySQL 8.4.11 by tag and digest. The database,
+# the port and the root password must equal MYSQL in e2e/src/constants.ts; they are throw-away, the container dies with the run.
+readonly DEFAULT_MYSQL_IMAGE="mysql:8.4.11@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364"
+readonly MYSQL_IMAGE="${MYSQL_IMAGE:-$DEFAULT_MYSQL_IMAGE}"
+readonly MYSQL_ALIAS="e2e-mysql"
+readonly MYSQL_PORT=3306
+readonly MYSQL_DATABASE="e2e"
+readonly MYSQL_ROOT_PASSWORD="e2e-mysql-password"
+# The image's data directory (it declares it a volume), mounted as a tmpfs so that no anonymous volume outlives the run
+readonly MYSQL_DATA_DIR="/var/lib/mysql"
 # The instance super admin of the throw-away stack; the domain equals TEST_EMAIL_DOMAIN in e2e/src/constants.ts; the suite
 # reads the name from E2E_SUPERUSER_USERNAME (SUPER_ADMIN_ENV). The password is generated per run (generate_superuser_password).
 readonly SUPERUSER_USERNAME="e2e-superadmin@example.test"
@@ -247,18 +268,34 @@ readonly LIBSQL_CONTAINER="${NAME_PREFIX}-libsql"
 readonly COUCHDB_CONTAINER="${NAME_PREFIX}-couchdb"
 readonly DYNAMODB_CONTAINER="${NAME_PREFIX}-dynamodb"
 readonly S3_CONTAINER="${NAME_PREFIX}-s3"
+readonly MYSQL_CONTAINER="${NAME_PREFIX}-mysql"
 # The alias and port the app container and the runner use; E2E_ECHO_URL below is built from them (the suite reads it by ECHO_ENV in e2e/src/constants.ts)
 readonly ECHO_ALIAS="e2e-echo"
 readonly ECHO_PORT=8080
 # The echo sidecar is also the mail sink: the app sends its mails (password reset, invitation) to ECHO_ALIAS:MAIL_PORT, no TLS, no login
 readonly MAIL_PORT=2525
+# ... and with implicit TLS (TLS from the first byte) on SMTPS_PORT, with a certificate the app trusts, and on SMTPS_UNTRUSTED_PORT, with one it does not.
+# Both certificates are made for each run (prepare_run_tls); nothing secret is committed. The values equal ECHO_PORTS in e2e/src/constants.ts.
+readonly SMTPS_PORT=2465
+readonly SMTPS_UNTRUSTED_PORT=2466
+# Lifetime of the run's certificates in days: far beyond any run, and the keys are removed with the run
+readonly SMTPS_CERT_DAYS=30
+readonly TLS_ALIAS_TRUSTED="e2e-smtps"
+readonly TLS_ALIAS_UNTRUSTED="e2e-smtps-untrusted"
+# The password of a JDK's own cacerts file, which the copy the app trusts keeps
+readonly TRUSTSTORE_PASSWORD="changeit"
+readonly APP_TRUSTSTORE_PATH="/lowcoder-e2e/truststore"
 readonly ECHO_HEALTH_PATH="/__e2e/health"
 readonly ECHO_SCRIPT="$SCRIPT_DIR/echo-server.js"
+# Set by prepare_run_tls: the directory with the run's keys, certificates and trust store; removed by cleanup
+RUN_TLS_DIR=""
+# Set by prepare_run_tls: the JAVA_OPTS of the app container (the image's own, followed by the run's trust store)
+APP_JAVA_OPTS=""
 # Set by start_echo: the sidecar's IP on the run network (used for --add-host of the app and the runner)
 ECHO_IP=""
 # Set by start_s3 (only with E2E_INCLUDE_NODE_SERVICE_SIDECARS): the S3 sidecar's IP on the run network (the sidecar has no alias: the endpoint of the S3 data source is this IP)
 S3_IP=""
-# Set by start_firebird, start_libsql, start_couchdb, start_dynamodb and start_s3 (only with E2E_INCLUDE_NODE_SERVICE_SIDECARS): the extra `--add-host` and `-e` arguments of the app and the runner. Empty otherwise.
+# Set by start_firebird, start_libsql, start_couchdb, start_dynamodb and start_s3 (only with E2E_INCLUDE_NODE_SERVICE_SIDECARS) and by start_mysql (only with E2E_INCLUDE_SQL_SIDECARS): the extra `--add-host` and `-e` arguments of the app and the runner. Empty otherwise.
 SIDECAR_ADD_HOST=()
 SIDECAR_RUNNER_ENV=()
 
@@ -272,14 +309,20 @@ fail() {
 }
 
 cleanup() {
-    docker rm -f "$RUNNER_CONTAINER" "$APP_CONTAINER" "$POSTGRES_CONTAINER" "$ECHO_CONTAINER" "$FIREBIRD_CONTAINER" "$LIBSQL_CONTAINER" "$COUCHDB_CONTAINER" "$DYNAMODB_CONTAINER" "$S3_CONTAINER" > /dev/null 2>&1 || true
+    docker rm -f "$RUNNER_CONTAINER" "$APP_CONTAINER" "$POSTGRES_CONTAINER" "$ECHO_CONTAINER" "$FIREBIRD_CONTAINER" "$LIBSQL_CONTAINER" "$COUCHDB_CONTAINER" "$DYNAMODB_CONTAINER" "$S3_CONTAINER" "$MYSQL_CONTAINER" > /dev/null 2>&1 || true
     docker network rm "$NETWORK" > /dev/null 2>&1 || true
+    if [ -n "$RUN_TLS_DIR" ]; then rm -rf "$RUN_TLS_DIR"; fi
 }
 trap cleanup EXIT
 
 # True when the run was asked for the node-service sidecars (the variable is set and not empty).
 node_service_sidecars_enabled() {
     [ -n "${E2E_INCLUDE_NODE_SERVICE_SIDECARS:-}" ]
+}
+
+# True when the run was asked for the SQL sidecars (the variable is set and not empty).
+sql_sidecars_enabled() {
+    [ -n "${E2E_INCLUDE_SQL_SIDECARS:-}" ]
 }
 
 check_stack_profile() {
@@ -292,6 +335,9 @@ check_stack_profile() {
     fi
     if node_service_sidecars_enabled && [ "$STACK_PROFILE" != "$DEFAULT_PROFILE" ]; then
         fail "E2E_INCLUDE_NODE_SERVICE_SIDECARS needs E2E_STACK_PROFILE=$DEFAULT_PROFILE (the other stacks run no @node-service-sidecar test)"
+    fi
+    if sql_sidecars_enabled && [ "$STACK_PROFILE" != "$DEFAULT_PROFILE" ]; then
+        fail "E2E_INCLUDE_SQL_SIDECARS needs E2E_STACK_PROFILE=$DEFAULT_PROFILE (the other stacks run no @sql-sidecar test)"
     fi
 }
 
@@ -334,6 +380,46 @@ generate_superuser_password() {
     export LOWCODER_SUPERUSER_USERNAME="$SUPERUSER_USERNAME" LOWCODER_SUPERUSER_PASSWORD="$password"
 }
 
+# The run's TLS material, made with the keytool of the app image's JDK in a one-shot container that runs as the caller (so the
+# directory can be removed without root): two key pairs for CN/SAN e2e-echo, their certificates as PEM, and a trust store that
+# holds the JDK's own CAs plus the TRUSTED certificate only. The keys are readable by the caller only (the echo and the runner
+# run as the caller); the certificates and the trust store by everyone (the app's Java process runs as another user).
+# The app then trusts that certificate for every outbound TLS connection of the run.
+prepare_run_tls() {
+    local password image_java_opts
+    RUN_TLS_DIR="$(mktemp -d)"
+    chmod 0755 "$RUN_TLS_DIR"
+    password="$(head -c "$SUPERUSER_PASSWORD_BYTES" /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    export E2E_SMTPS_PFX_PASSWORD="$password"
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e E2E_SMTPS_PFX_PASSWORD \
+        -e CERT_DAYS="$SMTPS_CERT_DAYS" -e ECHO_NAME="$ECHO_ALIAS" -e TRUSTED_ALIAS="$TLS_ALIAS_TRUSTED" -e UNTRUSTED_ALIAS="$TLS_ALIAS_UNTRUSTED" \
+        -e TRUSTSTORE_PASSWORD="$TRUSTSTORE_PASSWORD" -v "$RUN_TLS_DIR":/out --entrypoint sh "$APP_IMAGE" -c '
+            set -eu
+            java_home="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")}"
+            keytool="$java_home/bin/keytool"
+            umask 077
+            for pair in "smtps-trusted $TRUSTED_ALIAS" "smtps-untrusted $UNTRUSTED_ALIAS"; do
+                name="${pair% *}"
+                alias="${pair#* }"
+                "$keytool" -genkeypair -alias "$alias" -keyalg RSA -keysize 2048 -validity "$CERT_DAYS" -dname "CN=$ECHO_NAME" -ext "SAN=dns:$ECHO_NAME" \
+                    -storetype PKCS12 -keystore "/out/$name.p12" -storepass:env E2E_SMTPS_PFX_PASSWORD
+                "$keytool" -exportcert -rfc -alias "$alias" -keystore "/out/$name.p12" -storepass:env E2E_SMTPS_PFX_PASSWORD -file "/out/$name.cert.pem"
+            done
+            cp "$java_home/lib/security/cacerts" /out/truststore
+            chmod u+w /out/truststore
+            "$keytool" -importcert -noprompt -alias "$TRUSTED_ALIAS" -file /out/smtps-trusted.cert.pem -keystore /out/truststore -storepass "$TRUSTSTORE_PASSWORD"
+            chmod 0600 /out/smtps-trusted.p12 /out/smtps-untrusted.p12
+            chmod 0644 /out/smtps-trusted.cert.pem /out/smtps-untrusted.cert.pem /out/truststore
+        ' > /dev/null 2>&1 || fail "could not make the run's TLS material with the keytool of $APP_IMAGE"
+    local file
+    for file in truststore smtps-trusted.p12 smtps-untrusted.p12 smtps-trusted.cert.pem smtps-untrusted.cert.pem; do
+        [ -s "$RUN_TLS_DIR/$file" ] || fail "the run's TLS material is incomplete: $RUN_TLS_DIR/$file is missing"
+    done
+    image_java_opts="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$APP_IMAGE" | sed -n 's/^JAVA_OPTS=//p')"
+    APP_JAVA_OPTS="${image_java_opts:+$image_java_opts }-Djavax.net.ssl.trustStore=${APP_TRUSTSTORE_PATH} -Djavax.net.ssl.trustStorePassword=${TRUSTSTORE_PASSWORD}"
+    log "TLS material of this run is in $RUN_TLS_DIR"
+}
+
 start_app() {
     local publish=() profile_env=()
     if [ -n "${E2E_HOST_PORT:-}" ]; then
@@ -350,6 +436,7 @@ start_app() {
         -e LOWCODER_SUPERUSER_USERNAME -e LOWCODER_SUPERUSER_PASSWORD \
         -e LOWCODER_ADMIN_SMTP_HOST="$ECHO_ALIAS" -e LOWCODER_ADMIN_SMTP_PORT="$MAIL_PORT" \
         -e LOWCODER_ADMIN_SMTP_AUTH=false -e LOWCODER_ADMIN_SMTP_STARTTLS_ENABLED=false -e LOWCODER_ADMIN_SMTP_STARTTLS_REQUIRED=false \
+        -v "$RUN_TLS_DIR/truststore":"$APP_TRUSTSTORE_PATH":ro -e JAVA_OPTS="$APP_JAVA_OPTS" \
         "$APP_IMAGE" > /dev/null
 }
 
@@ -382,6 +469,7 @@ start_echo() {
     docker run -d --name "$ECHO_CONTAINER" --network "$NETWORK" --network-alias "$ECHO_ALIAS" --init \
         --user "$(id -u):$(id -g)" \
         -v "$ECHO_SCRIPT":/echo/echo-server.js:ro -e ECHO_PORT="$ECHO_PORT" -e MAIL_PORT="$MAIL_PORT" \
+        -v "$RUN_TLS_DIR":/echo/tls:ro -e TLS_DIR=/echo/tls -e E2E_SMTPS_PFX_PASSWORD -e SMTPS_PORT="$SMTPS_PORT" -e SMTPS_UNTRUSTED_PORT="$SMTPS_UNTRUSTED_PORT" \
         "$PLAYWRIGHT_IMAGE" node /echo/echo-server.js > /dev/null
     ECHO_IP="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NETWORK\").IPAddress}}" "$ECHO_CONTAINER")"
     [ -n "$ECHO_IP" ] || fail "no IP address for $ECHO_CONTAINER on $NETWORK"
@@ -590,6 +678,36 @@ wait_for_s3() {
     log "S3 sidecar ready after ${waited}s"
 }
 
+# The image runs fixtures/mysql/init.sql once, on a temporary server that listens on its socket only; the real server starts after it.
+start_mysql() {
+    log "Starting $MYSQL_IMAGE as $MYSQL_CONTAINER (alias $MYSQL_ALIAS, port $MYSQL_PORT)"
+    docker run -d --name "$MYSQL_CONTAINER" --network "$NETWORK" --network-alias "$MYSQL_ALIAS" \
+        -e MYSQL_ROOT_PASSWORD="$MYSQL_ROOT_PASSWORD" -e MYSQL_DATABASE="$MYSQL_DATABASE" \
+        --tmpfs "$MYSQL_DATA_DIR" -v "$E2E_DIR/fixtures/mysql":/docker-entrypoint-initdb.d:ro \
+        "$MYSQL_IMAGE" > /dev/null
+    local mysql_ip
+    mysql_ip="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NETWORK\").IPAddress}}" "$MYSQL_CONTAINER")"
+    [ -n "$mysql_ip" ] || fail "no IP address for $MYSQL_CONTAINER on $NETWORK"
+    SIDECAR_ADD_HOST+=(--add-host "${MYSQL_ALIAS}:${mysql_ip}")
+    SIDECAR_RUNNER_ENV+=(-e "E2E_MYSQL_HOST=${MYSQL_ALIAS}")
+    log "MySQL sidecar is $MYSQL_ALIAS = $mysql_ip"
+}
+
+# The seeded row, read over TCP: `--protocol=TCP` reaches the real server only, and the row exists only once the init script has run.
+wait_for_mysql() {
+    local waited=0 started=$SECONDS
+    until [ "$(docker exec "$MYSQL_CONTAINER" timeout -s KILL "$PROBE_REQUEST_TIMEOUT" mysql --protocol=TCP -h 127.0.0.1 -uroot -p"$MYSQL_ROOT_PASSWORD" -D "$MYSQL_DATABASE" -N -e "SELECT COUNT(*) FROM big_numbers" 2> /dev/null)" = "1" ]; do
+        waited=$((SECONDS - started))
+        if [ "$waited" -ge "$STARTUP_TIMEOUT" ]; then
+            docker logs --tail "$LOG_TAIL_LINES" "$MYSQL_CONTAINER" >&2 || true
+            fail "the MySQL sidecar did not become ready within ${STARTUP_TIMEOUT}s"
+        fi
+        sleep "$POLL_INTERVAL"
+    done
+    waited=$((SECONDS - started))
+    log "MySQL sidecar ready after ${waited}s"
+}
+
 wait_for_app() {
     local waited=0
     log "Waiting for $READY_PATH (at most ${STARTUP_TIMEOUT}s)"
@@ -624,9 +742,11 @@ run_tests() {
         -e E2E_INCLUDE_SUPERADMIN="${E2E_INCLUDE_SUPERADMIN:-}" \
         -e E2E_INCLUDE_ENTERPRISE_TAKEOVER="${E2E_INCLUDE_ENTERPRISE_TAKEOVER:-}" \
         -e E2E_INCLUDE_NODE_SERVICE_SIDECARS="${E2E_INCLUDE_NODE_SERVICE_SIDECARS:-}" \
+        -e E2E_INCLUDE_SQL_SIDECARS="${E2E_INCLUDE_SQL_SIDECARS:-}" \
         "${SIDECAR_RUNNER_ENV[@]}" \
         -e E2E_STACK_PROFILE="$STACK_PROFILE" \
         -e E2E_SUPERUSER_USERNAME -e E2E_SUPERUSER_PASSWORD \
+        -v "$RUN_TLS_DIR":/e2e-tls:ro -e E2E_TLS_DIR=/e2e-tls -e E2E_SMTPS_PFX_PASSWORD \
         -v "$E2E_DIR":/work -w /work \
         "$PLAYWRIGHT_IMAGE" \
         sh -c 'npm ci --no-audit --no-fund && npx playwright test "$@"' sh "$@" || status=$?
@@ -644,6 +764,7 @@ acquire_run_lock
 check_playwright_versions
 check_app_image
 generate_superuser_password
+prepare_run_tls
 docker network create "$NETWORK" > /dev/null
 start_postgres
 start_echo
@@ -662,6 +783,9 @@ fi
 if node_service_sidecars_enabled; then
     start_s3
 fi
+if sql_sidecars_enabled; then
+    start_mysql
+fi
 start_app
 wait_for_postgres
 wait_for_echo
@@ -679,6 +803,9 @@ if node_service_sidecars_enabled; then
 fi
 if node_service_sidecars_enabled; then
     wait_for_s3
+fi
+if sql_sidecars_enabled; then
+    wait_for_mysql
 fi
 wait_for_app
 run_tests "$@"

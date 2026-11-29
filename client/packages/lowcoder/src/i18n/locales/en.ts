@@ -1187,6 +1187,11 @@ export const en = {
   // fifth part
 
   "query": {
+    "smtpTlsMode": "TLS mode",
+    "smtpTlsModeStartTls": "STARTTLS (when offered)",
+    "smtpTlsModeStartTlsRequired": "STARTTLS (required)",
+    "smtpTlsModeSslTls": "SSL/TLS (implicit)",
+    "streamInvalidMessage": "The stream message is not valid JSON: {error}",
     "noQueries": "No Data Queries available.",
     "queryTutorialButton": "View {value} documents",
     "datasource": "Your Data Sources",
@@ -1303,6 +1308,10 @@ export const en = {
     "passwordRequiredMessage": "Please Enter Your Password",
     "authentication": "Authentication",
     "authenticationType": "Authentication Type",
+    "authTypeNone": "None",
+    "authTypeBasic": "Basic",
+    "authTypeDigest": "Digest",
+    "authTypeOAuth2InheritFromLogin": "OAuth 2.0 (Inherit from login)",
     "sslCertVerificationType": "SSL Cert Verification",
     "sslCertVerificationTypeDefault": "Verify CA Cert",
     "sslCertVerificationTypeSelf": "Verify Self-Signed Cert",

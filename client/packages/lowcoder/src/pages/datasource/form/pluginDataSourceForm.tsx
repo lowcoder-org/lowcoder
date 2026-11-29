@@ -32,13 +32,13 @@ import {
 } from "lowcoder-sdk/dataSource";
 import styled from "styled-components";
 import { trans } from "i18n";
-import { Datasource } from "constants/datasourceConstants";
+import { Datasource, OUTBOUND_HEADERS_UNSUPPORTED } from "constants/datasourceConstants";
 import { DatasourceApi } from "api/datasourceApi";
 import { FieldData } from "rc-field-form/es/interface";
 import { default as Alert } from "antd/es/alert";
 import { default as Form } from "antd/es/form";
 import { default as Input } from "antd/es/input";
-import { AuthType, AuthTypeOptions } from "./httpDatasourceForm";
+import { AuthType, authTypeOptions } from "./httpDatasourceForm";
 import { useSelector } from "react-redux";
 import { getUser } from "@lowcoder-ee/redux/selectors/usersSelectors";
 
@@ -308,19 +308,26 @@ export const PluginDataSourceForm = (props: DatasourceFormProps) => {
             </React.Fragment>
           );
         })}
-        <FormKeyValueItem
-          name={"headers"}
-          label={"Headers"}
-          initialValue={dataSourceConfig?.headers}
-          labelWidth={122}
-        />
+        {pluginDef?.outboundHeaders === OUTBOUND_HEADERS_UNSUPPORTED ? (
+          // not shown, but still sent: an update that leaves the headers out would clear the stored ones
+          <Form.Item noStyle name="headers" initialValue={dataSourceConfig?.headers}>
+            <Input hidden />
+          </Form.Item>
+        ) : (
+          <FormKeyValueItem
+            name={"headers"}
+            label={"Headers"}
+            initialValue={dataSourceConfig?.headers}
+            labelWidth={122}
+          />
+        )}
       </FormSection>
       <FormSection $size={props.size}>
         <FormSectionLabel>{trans("query.authentication")}</FormSectionLabel>
         <FormSelectItem
           name={"authConfigType"}
           label={trans("query.authenticationType")}
-          options={AuthTypeOptions}
+          options={authTypeOptions()}
           initialValue={dataSourceConfig?.authConfig?.type ?? "NO_AUTH"}
           afterChange={(value) => setAuthType(value)}
           labelWidth={122}

@@ -120,7 +120,8 @@ export class EditorPage {
    * needed (it switches the right panel to the Insert tab).
    */
   async selectInComponentList(name: string): Promise<void> {
-    await this.page.getByRole("treeitem", { name }).click();
+    // exact: a name can be part of another (`select1`, `multiSelect1`)
+    await this.page.getByRole("treeitem", { name, exact: true }).click();
     await expect(
       this.page.locator(".cypress-right-content").getByText(name, { exact: true }),
       `the right panel shows ${name}`,

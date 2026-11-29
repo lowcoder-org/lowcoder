@@ -1,13 +1,19 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { X509Certificate } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { connect as tlsConnect, type ConnectionOptions } from "node:tls";
 import { expect, test } from "@playwright/test";
-import { ECHO_PATHS, MAIL_SUBJECTS } from "../../src/constants";
+import { ECHO_PATHS, MAIL_SUBJECTS, MAIL_TRANSPORT, SMTPS_SERVER_NAME, TLS_MATERIAL_ENV } from "../../src/constants";
 import { MailTimeoutError, mailboxAt } from "../../src/lifecycle/mail";
+import { runTlsMaterial, TlsMaterialMissingError } from "../../src/lifecycle/tls";
 
 /**
  * Stack-free unit tests of the mail sink in scripts/echo-server.js (the SMTP listener on MAIL_PORT), started here as a child
  * process on loopback ports and driven by a raw `net` SMTP client. No Docker, no page, so `test` comes from `@playwright/test`.
+ * The implicit-TLS cases use the run's TLS material (src/lifecycle/tls.ts), so they need a run of scripts/run-in-docker.sh.
  */
 
 const ECHO_SCRIPT = join(__dirname, "..", "..", "scripts", "echo-server.js");
@@ -24,6 +30,7 @@ interface Mail {
   from: string;
   to: string[];
   data: string;
+  transport: string;
 }
 
 let child: ChildProcess;
@@ -57,8 +64,8 @@ async function waitUntilHealthy(): Promise<void> {
   throw new Error(`the echo server did not answer ${ECHO_PATHS.HEALTH} within ${STARTUP_TIMEOUT_MS} ms`);
 }
 
-async function mailsFor(address: string): Promise<Mail[]> {
-  const response = await fetch(`http://127.0.0.1:${httpPort}${ECHO_PATHS.MAILS}?to=${encodeURIComponent(address)}`);
+async function mailsFor(address: string, port: number = httpPort): Promise<Mail[]> {
+  const response = await fetch(`http://127.0.0.1:${port}${ECHO_PATHS.MAILS}?to=${encodeURIComponent(address)}`);
   return (await response.json()) as Mail[];
 }
 
@@ -83,6 +90,20 @@ class SmtpClient {
       socket.once("connect", resolve);
       socket.once("error", reject);
     });
+    return SmtpClient.greeted(socket);
+  }
+
+  /** A client over implicit TLS; rejects with the handshake's error. */
+  static async openTls(options: ConnectionOptions): Promise<SmtpClient> {
+    const socket = tlsConnect({ host: "127.0.0.1", ...options });
+    await new Promise<void>((resolve, reject) => {
+      socket.once("secureConnect", resolve);
+      socket.once("error", reject);
+    });
+    return SmtpClient.greeted(socket);
+  }
+
+  private static async greeted(socket: Socket): Promise<SmtpClient> {
     const client = new SmtpClient(socket);
     expect(await client.reply(), "the greeting").toMatch(/^220 /);
     return client;
@@ -170,6 +191,7 @@ test.describe("mail sink", () => {
     expect(await client.reply(), "the reply to the data").toMatch(/^250 /);
     await client.command("QUIT", /^221 /);
     await client.waitClosed();
+    expect((await mailsFor(RECIPIENT))[0]!.transport, "a message of the plain port").toBe(MAIL_TRANSPORT.PLAIN);
 
     for (const spelling of [RECIPIENT, RECIPIENT.toLowerCase(), RECIPIENT.toUpperCase()]) {
       const mails = await mailsFor(spelling);
@@ -331,5 +353,164 @@ test.describe("mail sink", () => {
     expect(found[0]!.subject).toBe(MAIL_SUBJECTS.PASSWORD_RESET);
     expect(found[0]!.parts[0]!.text).toBe("hello");
     await expect(mailbox.waitForMail(recipient, MAIL_SUBJECTS.INVITATION, 1)).rejects.toThrow(MailTimeoutError);
+  });
+});
+
+/** The handshake timeout the second child gets: short, so the test of a silent client does not wait long. */
+const HANDSHAKE_TIMEOUT_MS = 1_000;
+/** How much later than the timeout the close may arrive on a busy machine. */
+const HANDSHAKE_CLOSE_MARGIN_MS = 4_000;
+
+test.describe("mail sink over implicit TLS", () => {
+  let tlsChild: ChildProcess | undefined;
+  const ports = { http: 0, mail: 0, smtps: 0, untrusted: 0 };
+
+  /** The environment of an echo child with its own free ports for every listener it opens (a default left in place collides between workers). */
+  async function tlsEnv(tlsDir: string): Promise<NodeJS.ProcessEnv> {
+    ports.http = await freePort();
+    ports.mail = await freePort();
+    ports.smtps = await freePort();
+    ports.untrusted = await freePort();
+    return {
+      ...process.env,
+      ECHO_PORT: String(ports.http),
+      MAIL_PORT: String(ports.mail),
+      SMTPS_PORT: String(ports.smtps),
+      SMTPS_UNTRUSTED_PORT: String(ports.untrusted),
+      SMTPS_HANDSHAKE_TIMEOUT_MS: String(HANDSHAKE_TIMEOUT_MS),
+      TLS_DIR: tlsDir,
+    };
+  }
+
+  test.beforeAll(async () => {
+    tlsChild = spawn(process.execPath, [ECHO_SCRIPT], { env: await tlsEnv(runTlsMaterial().dir), stdio: "ignore" });
+    const deadline = Date.now() + STARTUP_TIMEOUT_MS;
+    for (;;) {
+      try {
+        (await SmtpClient.openTls({ port: ports.untrusted, servername: SMTPS_SERVER_NAME, rejectUnauthorized: false })).end();
+        await fetch(`http://127.0.0.1:${ports.http}${ECHO_PATHS.HEALTH}`);
+        return;
+      } catch (error) {
+        if (Date.now() > deadline) throw error;
+        await new Promise((resolve) => setTimeout(resolve, STARTUP_POLL_MS));
+      }
+    }
+  });
+
+  test.afterAll(() => {
+    tlsChild?.kill();
+  });
+
+  const trustedCa = (): Buffer => readFileSync(runTlsMaterial().trustedCert);
+  const untrustedCa = (): Buffer => readFileSync(runTlsMaterial().untrustedCert);
+
+  test("a full conversation over implicit TLS with the trusted certificate is recorded as smtps", async () => {
+    const recipient = "tls@example.test";
+    const client = await SmtpClient.openTls({ port: ports.smtps, servername: SMTPS_SERVER_NAME, ca: trustedCa() });
+    await beginData(client, [recipient]);
+    client.send(`Subject: T${CRLF}${CRLF}over tls${END_OF_DATA}`);
+    expect(await client.reply()).toMatch(/^250 /);
+    await client.command("QUIT", /^221 /);
+    await client.waitClosed();
+
+    const mails = await mailsFor(recipient, ports.http);
+    expect(mails).toHaveLength(1);
+    expect(mails[0]!.transport).toBe(MAIL_TRANSPORT.IMPLICIT_TLS);
+    expect(mails[0]!.data).toBe(`Subject: T${CRLF}${CRLF}over tls`);
+  });
+
+  test("the untrusted port presents the other certificate", async () => {
+    await expect(SmtpClient.openTls({ port: ports.untrusted, servername: SMTPS_SERVER_NAME, ca: trustedCa() })).rejects.toMatchObject({
+      code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+    });
+    (await SmtpClient.openTls({ port: ports.untrusted, servername: SMTPS_SERVER_NAME, ca: untrustedCa() })).end();
+  });
+
+  test("the hostname is checked", async () => {
+    await expect(SmtpClient.openTls({ port: ports.smtps, servername: "other.test", ca: trustedCa() })).rejects.toMatchObject({
+      code: "ERR_TLS_CERT_ALTNAME_INVALID",
+    });
+  });
+
+  test("a client that waits for a greeting is closed after the handshake timeout", async () => {
+    const socket = connect(ports.smtps, "127.0.0.1");
+    let received = 0;
+    socket.on("data", (chunk) => {
+      received += chunk.length;
+    });
+    socket.on("error", () => undefined);
+    const started = Date.now();
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("the silent client was not closed")), HANDSHAKE_TIMEOUT_MS + HANDSHAKE_CLOSE_MARGIN_MS);
+      socket.once("close", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    expect(Date.now() - started, "closed by the timeout, not at once").toBeGreaterThanOrEqual(HANDSHAKE_TIMEOUT_MS / 2);
+    expect(received, "no byte was sent to it").toBe(0);
+  });
+
+  test("a plain EHLO on the TLS port is not answered as SMTP", async () => {
+    const socket = connect(ports.smtps, "127.0.0.1");
+    let received = "";
+    socket.on("data", (chunk) => {
+      received += chunk.toString("latin1");
+    });
+    socket.on("error", () => undefined);
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    socket.write(`EHLO runner${CRLF}`);
+    await closed;
+    expect(received).not.toContain("220");
+    expect(received).not.toContain("250");
+  });
+
+  test("with TLS_DIR pointing at an empty directory the script exits naming the missing file", async () => {
+    const empty = mkdtempSync(join(tmpdir(), "e2e-tls-empty-"));
+    try {
+      const env = {
+        ...process.env,
+        ECHO_PORT: String(await freePort()),
+        MAIL_PORT: String(await freePort()),
+        SMTPS_PORT: String(await freePort()),
+        SMTPS_UNTRUSTED_PORT: String(await freePort()),
+        TLS_DIR: empty,
+      };
+      const failing = spawn(process.execPath, [ECHO_SCRIPT], { env, stdio: ["ignore", "ignore", "pipe"] });
+      let stderr = "";
+      failing.stderr!.on("data", (chunk) => {
+        stderr += chunk.toString();
+      });
+      const code = await new Promise<number | null>((resolve) => failing.once("exit", resolve));
+      expect(code).not.toBe(0);
+      expect(stderr).toContain("smtps-trusted.p12");
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
+  });
+
+  test("both certificates carry the echo's name and differ", () => {
+    const trusted = new X509Certificate(trustedCa());
+    const untrusted = new X509Certificate(untrustedCa());
+    expect(trusted.subjectAltName).toBe(`DNS:${SMTPS_SERVER_NAME}`);
+    expect(untrusted.subjectAltName).toBe(`DNS:${SMTPS_SERVER_NAME}`);
+    expect(trusted.fingerprint256).not.toBe(untrusted.fingerprint256);
+  });
+
+  test("runTlsMaterial gives the paths from the environment and names the variable that is missing", () => {
+    const env = { [TLS_MATERIAL_ENV.DIR]: "/t", [TLS_MATERIAL_ENV.PFX_PASSWORD]: "p" };
+    expect(runTlsMaterial(env)).toEqual({
+      dir: "/t",
+      trustedPfx: "/t/smtps-trusted.p12",
+      untrustedPfx: "/t/smtps-untrusted.p12",
+      trustedCert: "/t/smtps-trusted.cert.pem",
+      untrustedCert: "/t/smtps-untrusted.cert.pem",
+      password: "p",
+    });
+    for (const variable of [TLS_MATERIAL_ENV.DIR, TLS_MATERIAL_ENV.PFX_PASSWORD]) {
+      const missing = () => runTlsMaterial({ ...env, [variable]: "" });
+      expect(missing).toThrow(TlsMaterialMissingError);
+      expect(missing).toThrow(variable);
+    }
   });
 });

@@ -31,28 +31,29 @@ import {
   StartConfigurationSessionCommand
 } from "@aws-sdk/client-appconfigdata";
 import { badRequest } from "../../common/error";
+import { withOutboundHeaders } from "../../common/awsOutbound";
 
 
 function getClient(dataSourceConfig: DataSourceDataType) {
   const { accessKey, secretKey, region } = dataSourceConfig;
-  return new AppConfigClient({
+  return withOutboundHeaders(new AppConfigClient({
     credentials: {
       accessKeyId: accessKey,
       secretAccessKey: secretKey
     },
     region: region
-  });
+  }));
 }
 
 function getAppConfigDataClient(dataSourceConfig: DataSourceDataType) {
   const { accessKey, secretKey, region } = dataSourceConfig;
-  return new AppConfigDataClient({
+  return withOutboundHeaders(new AppConfigDataClient({
     credentials: {
       accessKeyId: accessKey,
       secretAccessKey: secretKey
     },
     region: region
-  });
+  }));
 }
 
 const appConfigPlugin: DataSourcePlugin<ActionDataType, DataSourceDataType> = {

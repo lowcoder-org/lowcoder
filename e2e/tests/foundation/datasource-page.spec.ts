@@ -1,0 +1,65 @@
+import { API_PATHS, datasourcePath } from "../../src/constants";
+import { expect, test } from "../../src/fixtures";
+import { DatasourcePage } from "../../src/pages/DatasourcePage";
+
+/** The data source page object against stub pages served by a route: no data source is created. */
+const FORM_HTML = `<input id="name" value="stub"><button onclick="fetch(location.pathname.replace('/datasource/', '/api/datasources/'), { method: 'PUT' })">Save</button>`;
+const STUB_ID = "stub-id";
+const REFUSED_CODE = 5000;
+const NEW_FORM_HTML = `<input id="name"><button onclick="fetch('/api/datasources', { method: 'POST' })">Save</button>`;
+
+test.describe("DatasourcePage forms", () => {
+  test("openNewForm and openEditForm ask for the form's route, and saveEdited answers what the PUT answered", async ({ page }) => {
+    const asked: string[] = [];
+    await page.route("**/datasource/**", async (route) => {
+      asked.push(new URL(route.request().url()).pathname);
+      await route.fulfill({ contentType: "text/html", body: FORM_HTML });
+    });
+    await page.route(`**${datasourcePath(STUB_ID)}`, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ code: REFUSED_CODE }) }));
+    const datasources = new DatasourcePage(page);
+
+    await datasources.openNewForm("duckdb");
+    await datasources.openEditForm(STUB_ID);
+
+    expect(asked, "the routes the two forms live at").toEqual(["/datasource/new/duckdb", `/datasource/${STUB_ID}`]);
+    await expect(datasources.nameInput, "the form's name field").toHaveValue("stub");
+    expect(await datasources.saveEdited(STUB_ID), "the answer of the PUT").toEqual({ status: 200, code: REFUSED_CODE });
+  });
+
+  test("urlInput and formErrors are the URL field and the field messages", async ({ page }) => {
+    await page.setContent('<input placeholder="https://example.com" value="u"><input placeholder="https://example.com/other"><div class="ant-form-item-explain-error">first</div><div>not a message</div>');
+    const datasources = new DatasourcePage(page);
+
+    await expect(datasources.urlInput).toHaveValue("u");
+    await expect(datasources.formErrors).toHaveText(["first"]);
+  });
+
+  test("fieldSelect is the select of the labelled field only, and chooseOption picks its option", async ({ page }) => {
+    // two form items as lowcoder-design renders them, and an option list that a click on the second select shows
+    const item = (label: string, id: string) =>
+      `<div class="taco-form-item-wrapper"><label>${label}</label><div class="ant-select" id="${id}">${id}</div></div>`;
+    await page.setContent(
+      `${item("Mode", "other")}${item("TLS mode", "tls")}<div id="list"></div><script>
+        document.getElementById("tls").onclick = () => {
+          document.getElementById("list").innerHTML = '<div class="ant-select-item-option" onclick="document.body.dataset.chosen = this.textContent">SSL/TLS</div>';
+        };
+      </script>`,
+    );
+    const datasources = new DatasourcePage(page);
+
+    await expect(datasources.fieldSelect("TLS mode")).toHaveAttribute("id", "tls");
+    await datasources.chooseOption("TLS mode", "SSL/TLS");
+
+    await expect(page.locator("body")).toHaveAttribute("data-chosen", "SSL/TLS");
+  });
+
+  test("saveNew answers what the POST of the create form answered, with the new id", async ({ page }) => {
+    await page.route("**/datasource/new/smtp", (route) => route.fulfill({ contentType: "text/html", body: NEW_FORM_HTML }));
+    await page.route(`**${API_PATHS.DATASOURCES}`, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ code: 1, data: { id: STUB_ID } }) }));
+    const datasources = new DatasourcePage(page);
+
+    await datasources.openNewForm("smtp");
+
+    expect(await datasources.saveNew(), "the answer of the POST").toEqual({ status: 200, code: 1, id: STUB_ID });
+  });
+});

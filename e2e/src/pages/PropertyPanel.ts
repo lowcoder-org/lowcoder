@@ -18,6 +18,33 @@ export class PropertyPanel {
   }
 
   /**
+   * The menu of the selected component's name header. Its icon and entries expose no role: the icon is the panel's only
+   * focus-removed SVG, and the menu is a popover with an entry `span` per action. The popover has no mark of its own, so it
+   * must be the only visible one: with another popover open this fails instead of mixing their entries.
+   */
+  async openComponentMenu(): Promise<void> {
+    await this.page.locator('.cypress-right-content svg[tabindex="-1"]').first().click();
+    await expect(this.componentMenu, "one popover is open, the component menu").toHaveCount(1);
+    await this.componentMenuEntries.first().waitFor();
+  }
+
+  get componentMenu(): Locator {
+    return this.page.locator(".ant-popover:visible");
+  }
+
+  get componentMenuEntries(): Locator {
+    return this.componentMenu.locator(".ant-popover-inner-content span");
+  }
+
+  /**
+   * The label of a property control in the right panel, by its exact text. For controls without a code editor (a switch),
+   * which `field` cannot find. The panel's container has no role or test id: its class is `pages/editor/right/RightPanel.tsx`.
+   */
+  controlLabel(text: string): Locator {
+    return this.page.locator(".cypress-right-content").getByText(text, { exact: true });
+  }
+
+  /**
    * Replaces the first code field of the panel (the "Data" field of a table) with an expression. The text is
    * inserted as is, because typing `{{` would make the editor add the closing braces itself. The field can be taller
    * than the screen, so it is clicked near its top.

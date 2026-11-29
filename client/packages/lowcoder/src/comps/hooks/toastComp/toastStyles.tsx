@@ -21,7 +21,24 @@ export interface ToastStyleProps {
   $width?: string;
 }
 
+const TOAST_TEXT_WHITE_SPACE = "pre-line";
+
+/**
+ * Line break handling of the title and description of one toast instance, so that "\n" in the
+ * text starts a new line. Scoped to the instance class: other notifications are not affected.
+ */
+export function toastTextWhiteSpaceRule(instanceId: string): string {
+  const toast = `.ant-notification .ant-notification-notice-wrapper:has(.lowcoder-toast-${instanceId})`;
+  return `
+  ${toast} .ant-notification-notice-message,
+  ${toast} .ant-notification-notice-description {
+    white-space: ${TOAST_TEXT_WHITE_SPACE};
+  }`;
+}
+
 export const ToastGlobalStyle = createGlobalStyle<ToastStyleProps>`
+  ${props => toastTextWhiteSpaceRule(props.$instanceId)}
+
   .ant-notification .ant-notification-notice-wrapper:has(.lowcoder-toast-${props => props.$instanceId}) {
     background: ${props => props.$background || 'inherit'};
     border-color: ${props => props.$border || 'transparent'};

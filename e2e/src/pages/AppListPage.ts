@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, type FileChooser, type Locator, type Page } from "@playwright/test";
-import { IMPORT_ATTEMPT_TIMEOUT_MS, IMPORT_TIMEOUT_MS, UI_PATHS } from "../constants";
+import { API_PATHS, IMPORT_ATTEMPT_TIMEOUT_MS, IMPORT_TIMEOUT_MS, UI_PATHS } from "../constants";
 
 /** The text of the tour's first step (`homeTutorials.createAppContent`; measured). */
 const TOUR_TEXT = "Welcome! Click 'App' and Start to Create Your First Application.";
@@ -23,6 +23,57 @@ export class AppListPage {
   /** An app in the list, found by its name. */
   appNamed(name: string): Locator {
     return this.page.getByText(name, { exact: true });
+  }
+
+  /** Switches the list from cards to the table. */
+  async showListView(): Promise<void> {
+    await this.page.getByTitle("List view", { exact: true }).click();
+  }
+
+  /** The rows of the table view; antd's classes, the app list is not a component with test ids. */
+  private get listRows(): Locator {
+    return this.page.locator(".ant-table-tbody tr.ant-table-row");
+  }
+
+  /** The application ids of the table's rows, in row order (antd writes each row's key there). */
+  async listRowKeys(): Promise<string[]> {
+    return this.listRows.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-row-key") ?? ""));
+  }
+
+  /** The Name cell of the row of an application. */
+  listNameCell(applicationId: string): Locator {
+    return this.page.locator(`.ant-table-tbody tr.ant-table-row[data-row-key="${applicationId}"] td:first-child`);
+  }
+
+  /** The header of the Name column; a click on it sorts the loaded rows. */
+  get nameHeader(): Locator {
+    return this.page.getByRole("columnheader", { name: "Name" });
+  }
+
+  /** Waits for the list answer of `answerPath`; with `name`, the answer of the request that searched for it. */
+  private listAnswer(answerPath: string, name?: string): Promise<unknown> {
+    return this.page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === answerPath && (name === undefined || url.searchParams.get("name") === name);
+    });
+  }
+
+  /** Opens the trash and waits until its list is answered. */
+  async openTrash(): Promise<void> {
+    const answered = this.listAnswer(API_PATHS.APPLICATION_LIST);
+    await this.page.goto(UI_PATHS.TRASH);
+    await answered;
+  }
+
+  /**
+   * Types into the list's search box and returns once the request that searched for exactly `text` is answered (the page
+   * debounces the input), so what follows reads the filtered list. Home and folder lists ask the folder elements; the
+   * trash asks the application list.
+   */
+  async search(text: string, answerPath: string = API_PATHS.FOLDER_ELEMENTS): Promise<void> {
+    const answered = this.listAnswer(answerPath, text);
+    await this.page.getByLabel("Search", { exact: true }).fill(text);
+    await answered;
   }
 
   /** The card of an app: the closest block around its name that also holds its "View" button. */

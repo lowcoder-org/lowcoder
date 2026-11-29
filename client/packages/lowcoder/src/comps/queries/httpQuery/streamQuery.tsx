@@ -10,6 +10,8 @@ import { JSONValue } from "util/jsonTypes";
 import { withMethodExposing } from "comps/generators/withMethodExposing";
 import { stateComp } from "comps/generators";
 import { multiChangeAction } from "lowcoder-core";
+import { trans } from "i18n";
+import { createStreamMessageQueue } from "./streamQueryMessage";
 
 const socketConnection = async (socket: WebSocket, timeout = 10000) => {
   const isOpened = () => (socket.readyState === WebSocket.OPEN)
@@ -100,12 +102,15 @@ export class StreamQuery extends StreamTmpQuery {
           // console.log("[WebSocket] Connection established");
         }
 
-        this.socket.onmessage = (event) => {
-          // console.log(`[WebSocket] Data received from server`);
-          if(typeof JSON.parse(event.data) === 'object') {
-            const result = createSuccessResponse(JSON.parse(event.data))
-            p?.callback?.(result);
+        const queue = createStreamMessageQueue((message) => {
+          if (message.kind === "json") {
+            p?.callback?.(createSuccessResponse(message.value));
+          } else if (message.kind === "invalid") {
+            p?.callback?.(createErrorResponse(trans("query.streamInvalidMessage", { error: message.error })));
           }
+        });
+        this.socket.onmessage = (event) => {
+          void queue(event.data);
         }
 
         this.socket.onclose = () => {

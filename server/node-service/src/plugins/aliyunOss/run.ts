@@ -4,6 +4,7 @@
 import OSS from "ali-oss";
 import { STS } from 'ali-oss';
 import { ServiceError } from "../../common/error";
+import { BODY_RESERVED_HEADERS, ReservedHeaders, userHeadersFor } from "../../common/outbound";
 import { DataSourceDataType } from "./dataSourceConfig";
 import { AliyunOssI18nTranslator } from "./i18n";
 import { ActionDataType } from "./queryConfig";
@@ -90,6 +91,22 @@ async function loginWithSts(params: DataSourceDataType): Promise<StsCredential> 
   return credential;
 }
 
+/**
+ * The names ali-oss writes in this plugin's configuration: those it sets before it copies the call's headers over them,
+ * and `authorization`, which it adds after. The headers of the data source and the query are added to the object calls.
+ *
+ * Not covered: signed URLs, and the STS login, which is also the whole connection test. ali-oss derives the content type
+ * of an upload from the object's name, so a user `Content-Type` is not sent with an upload, also when the name gives none.
+ */
+const OSS_SDK_HEADERS: ReservedHeaders = {
+  names: ["authorization", "user-agent", "x-oss-date", "x-oss-security-token"],
+  prefixes: [],
+};
+const OSS_UPLOAD_RESERVED_HEADERS: ReservedHeaders = {
+  names: [...OSS_SDK_HEADERS.names, ...BODY_RESERVED_HEADERS.names],
+  prefixes: [],
+};
+
 async function getClient(params: DataSourceDataType) {
   const credential = await loginWithSts(params);
   return new OSS({
@@ -148,11 +165,13 @@ export default async function run(
     if (!bucket) {
       throw new ServiceError(i18n.trans("messages.bucketRequired"), 400);
     }
+    // @types/ali-oss declares no headers for this call's options; ali-oss 6.23.0 copies them into the request
+    const options = { headers: userHeadersFor([], OSS_SDK_HEADERS) } as Parameters<typeof client.listV2>[1];
     const res = await client.listV2({
       prefix: action.prefix,
       delimiter: action.delimiter,
       "max-keys": String(action.limit ?? 100),
-    }, {});
+    }, options);
 
     const files = [];
     for (const i of res.objects || []) {
@@ -173,7 +192,9 @@ export default async function run(
     const r = new Readable();
     r.push(buf);
     r.push(null);
-    let result = await client.putStream(action.fileName, r);
+    // @types/ali-oss makes every putStream option required; ali-oss does not
+    const uploadOptions = { headers: userHeadersFor([], OSS_UPLOAD_RESERVED_HEADERS) } as Parameters<typeof client.putStream>[2];
+    let result = await client.putStream(action.fileName, r, uploadOptions);
     return {
       fileName: action.fileName,
       url: getUrl(action.fileName, client),

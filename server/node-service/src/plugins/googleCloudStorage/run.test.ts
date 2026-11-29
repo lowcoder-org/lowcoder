@@ -92,7 +92,7 @@ describe("client construction", () => {
   test("the parsed service account is passed as credentials", async () => {
     mockGcs.getBuckets.mockResolvedValue([[]]);
     await run(act({ actionName: "listBuckets" }), dataSource);
-    expect(mockGcs.ctorOptions).toEqual([{ credentials: SERVICE_ACCOUNT }]);
+    expect(mockGcs.ctorOptions).toEqual([{ credentials: SERVICE_ACCOUNT, interceptors_: [expect.objectContaining({ request: expect.any(Function) })] }]);
   });
 });
 

@@ -35,9 +35,10 @@ public class JsDatasourceConnectionConfig extends HashMap<String, Object> implem
     /**
      * The settings the plugin form adds to every plugin's own params (headers and the "Advanced settings" section), which
      * an update keeps as sent (NEW-18, GitHub #2053). Limits: the cookie settings are applied when a query runs
-     * ({@link #isForwardAllCookies}, {@link #getForwardCookies}); the headers and the SSL settings are not yet applied by
-     * api-service or node-service (T156c, T156d), and the form reads the SSL setting back from an {@code sslConfig} entry,
-     * so it does not show the stored flat keys.
+     * ({@link #isForwardAllCookies}, {@link #getForwardCookies}); the headers are added to a plugin's requests by
+     * node-service ({@code common/outbound.ts}), where the plugin's transport allows it; the SSL settings are not yet
+     * applied by api-service or node-service (T156d), and the form reads the SSL setting back from an {@code sslConfig}
+     * entry, so it does not show the stored flat keys.
      */
     private static final List<String> FORM_SETTING_KEYS = List.of(HEADERS_KEY, FORWARD_COOKIES_KEY, FORWARD_ALL_COOKIES_KEY,
             SSL_CERT_VERIFICATION_TYPE_KEY, SELF_SIGNED_CERT_KEY);

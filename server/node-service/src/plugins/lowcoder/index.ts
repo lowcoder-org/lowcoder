@@ -4,7 +4,7 @@ import path from "path";
 import { OpenAPIV3, OpenAPI } from "openapi-types";
 import { ConfigToType, DataSourcePlugin } from "lowcoder-sdk/dataSource";
 import { runOpenApi } from "../openApi";
-import { parseOpenApi, ParseOpenApiOptions } from "../openApi/parse";
+import { defaultParseOpenApiOptions, parseOpenApi, ParseOpenApiOptions } from "../openApi/parse";
 
 import spec10 from './lowcoder.spec-v1.0.json';
 import spec11 from './lowcoder.spec-v1.1.json';
@@ -47,9 +47,35 @@ const dataSourceConfig = {
 ]
 } as const;
 
+/**
+ * Action texts that the bundled specs get wrong, by operation id. The ids stay as they are, because saved queries store them
+ * as their action name. They come from the api-service annotations the specs were generated from
+ * (`LibraryQueryEndpoints`, `LibraryQueryRecordEndpoints`, `ApplicationRecordEndpoints`), so the server's own OpenAPI
+ * document keeps them until a separate API change renames them there.
+ */
+const ACTION_TEXT_CORRECTIONS: Readonly<Record<string, { label: string; description?: string }>> = {
+  listLibrartQueriesByOrg: { label: "ListLibraryQueriesByOrg" },
+  deleteLibrartQueryRecord: { label: "DeleteLibraryQueryRecord" },
+  // these two are swapped: the first answers one record, the second a list
+  listApplicationRecords: {
+    label: "GetApplicationRecord",
+    description: "Get one Application Record by application and record ID",
+  },
+  getApplicationRecord: {
+    label: "ListApplicationRecords",
+    description: "List the Application Records of an application",
+  },
+};
+
+const correctionOf = (operation: OpenAPI.Operation) =>
+  ACTION_TEXT_CORRECTIONS[operation.operationId || ""];
+
 const parseOptions: ParseOpenApiOptions = {
   actionLabel: (method: string, path: string, operation: OpenAPI.Operation) => {
-    return _.upperFirst(operation.operationId || "");
+    return correctionOf(operation)?.label ?? _.upperFirst(operation.operationId || "");
+  },
+  actionDescription: (method: string, path: string, operation: OpenAPI.Operation) => {
+    return correctionOf(operation)?.description ?? defaultParseOpenApiOptions.actionDescription(method, path, operation);
   },
 };
 
