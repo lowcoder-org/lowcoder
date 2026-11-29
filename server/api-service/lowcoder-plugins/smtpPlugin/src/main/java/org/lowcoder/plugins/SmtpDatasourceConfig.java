@@ -1,5 +1,6 @@
 package org.lowcoder.plugins;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonView;
 import jakarta.annotation.Nullable;
 import lombok.Builder;
@@ -26,6 +27,15 @@ public class SmtpDatasourceConfig implements DatasourceConnectionConfig {
     @Nullable
     @JsonView(JsonViews.Internal.class)
     private String password;
+    /** A {@link SmtpTlsMode} name, or nothing. A string, so an unknown value reaches {@code validateConfig}. */
+    @Nullable
+    private final String tlsMode;
+
+    /** The mode to connect with; a value that names no mode, which validation refuses, counts as the default. */
+    @JsonIgnore
+    public SmtpTlsMode getTlsModeOrDefault() {
+        return SmtpTlsMode.fromConfigValue(tlsMode).orElse(SmtpTlsMode.DEFAULT);
+    }
 
     @Override
     public DatasourceConnectionConfig mergeWithUpdatedConfig(DatasourceConnectionConfig detailConfig) {
@@ -38,6 +48,7 @@ public class SmtpDatasourceConfig implements DatasourceConnectionConfig {
                 .port(updateConfig.getPort())
                 .username(updateConfig.getUsername())
                 .password(firstNonNull(updateConfig.getPassword(), this.getPassword()))
+                .tlsMode(updateConfig.getTlsMode())
                 .build();
     }
 

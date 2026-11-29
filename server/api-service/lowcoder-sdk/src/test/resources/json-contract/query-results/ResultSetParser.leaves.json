@@ -27,8 +27,28 @@
     },
     "long" : {
       "typeName" : "OTHER",
+      "class" : "java.lang.String",
+      "written" : "9223372036854775807"
+    },
+    "longSafe" : {
+      "typeName" : "OTHER",
       "class" : "java.lang.Long",
-      "written" : 9223372036854775807
+      "written" : 9007199254740991
+    },
+    "bigIntegerUnsafe" : {
+      "typeName" : "OTHER",
+      "class" : "java.lang.String",
+      "written" : "18446744073709551616"
+    },
+    "bigDecimalWholeUnsafe" : {
+      "typeName" : "OTHER",
+      "class" : "java.lang.String",
+      "written" : "12345678901234567890"
+    },
+    "bigDecimalFractionUnsafe" : {
+      "typeName" : "OTHER",
+      "class" : "java.math.BigDecimal",
+      "written" : 12345678901234567890.5
     },
     "float" : {
       "typeName" : "OTHER",
@@ -158,7 +178,11 @@
         "/0/bigDecimalExponent" : "java.math.BigDecimal",
         "/0/boolean" : "java.lang.Boolean",
         "/0/integer" : "java.lang.Integer",
-        "/0/long" : "java.lang.Long",
+        "/0/long" : "java.lang.String",
+        "/0/longSafe" : "java.lang.Long",
+        "/0/bigIntegerUnsafe" : "java.lang.String",
+        "/0/bigDecimalWholeUnsafe" : "java.lang.String",
+        "/0/bigDecimalFractionUnsafe" : "java.math.BigDecimal",
         "/0/float" : "java.lang.Float",
         "/0/double" : "java.lang.Double",
         "/0/bytes" : "[B",
@@ -183,7 +207,7 @@
         "/0/timeDuration" : "java.lang.String"
       },
       "keyOrder" : {
-        "/0" : [ "string", "bigDecimal", "bigDecimalExponent", "boolean", "integer", "long", "float", "double", "bytes", "sqlDate", "time", "sqlTimestamp", "clob", "nclob", "blobLeaf", "array", "struct", "ref", "rowId", "sqlxml", "uuid", "null", "date", "datetime", "timestamp", "year", "blob", "timeDuration" ]
+        "/0" : [ "string", "bigDecimal", "bigDecimalExponent", "boolean", "integer", "long", "longSafe", "bigIntegerUnsafe", "bigDecimalWholeUnsafe", "bigDecimalFractionUnsafe", "float", "double", "bytes", "sqlDate", "time", "sqlTimestamp", "clob", "nclob", "blobLeaf", "array", "struct", "ref", "rowId", "sqlxml", "uuid", "null", "date", "datetime", "timestamp", "year", "blob", "timeDuration" ]
       }
     },
     "written" : {

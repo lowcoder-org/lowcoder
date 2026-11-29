@@ -7,7 +7,6 @@ import {
   FormSection,
   FormSectionLabel,
   FormSelectItem,
-  ValueFromOption,
 } from "lowcoder-design";
 import { trans } from "i18n";
 import React, { useState } from "react";
@@ -23,15 +22,8 @@ import { DatasourceFormProps } from "./datasourceFormRegistry";
 import { useHostCheck } from "./useHostCheck";
 import { useSelector } from "react-redux";
 import { getUser } from "redux/selectors/usersSelectors";
-
-const AuthTypeOptions = [
-  { label: "None", value: "NO_AUTH" },
-  { label: "Basic", value: "BASIC_AUTH" },
-  { label: "Digest", value: "DIGEST_AUTH" }, 
-  { label: "OAuth 2.0 (Inherit from login)", value: "OAUTH2_INHERIT_FROM_LOGIN" },
-] as const;
-
-type AuthType = ValueFromOption<typeof AuthTypeOptions>;
+import { httpUrlRule } from "./urlRules";
+import { AuthType, authTypeOptions } from "./httpDatasourceForm";
 
 const UrlRules: Rule[] = [
   { required: true, message: trans("query.urlRequiredMessage") },
@@ -39,10 +31,7 @@ const UrlRules: Rule[] = [
     pattern: new RegExp("https?:\\/\\/"),
     message: trans("query.httpRequiredMessage"),
   },
-  {
-    type: "url",
-    message: trans("query.urlErrorMessage"),
-  },
+  httpUrlRule,
 ];
 
 export const GraphqlDatasourceForm = (props: DatasourceFormProps) => {
@@ -160,7 +149,7 @@ export const GraphqlDatasourceForm = (props: DatasourceFormProps) => {
         <FormSelectItem
           name={"authConfigType"}
           label={trans("query.authenticationType")}
-          options={AuthTypeOptions}
+          options={authTypeOptions()}
           initialValue={datasourceConfig?.authConfig?.type ?? "NO_AUTH"}
           afterChange={(value) => setAuthType(value)}
           labelWidth={142}

@@ -65,7 +65,8 @@ test.describe.configure({ mode: "serial" });
 test.beforeAll(async () => {
   const port = await freePort();
   baseUrl = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, [ECHO_SCRIPT], { env: { ...process.env, ECHO_PORT: String(port) }, stdio: "ignore" });
+  // The child also opens the mail listener: give it its own port, so parallel workers do not collide on the default one.
+  child = spawn(process.execPath, [ECHO_SCRIPT], { env: { ...process.env, ECHO_PORT: String(port), MAIL_PORT: String(await freePort()) }, stdio: "ignore" });
   await waitUntilHealthy();
 });
 

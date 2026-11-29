@@ -28,7 +28,7 @@ describe("run", () => {
   test("the client gets the parsed credentials and location = region", async () => {
     await run({ actionName: "Query", googleSQL: SQL } as any, dataSource);
     expect(BigQuery).toHaveBeenCalledTimes(1);
-    expect(BigQuery).toHaveBeenCalledWith({ credentials: CREDENTIALS, location: REGION });
+    expect(BigQuery).toHaveBeenCalledWith({ credentials: CREDENTIALS, location: REGION, interceptors_: [expect.objectContaining({ request: expect.any(Function) })] });
   });
 
   test("Query sends googleSQL and returns the first element of the query() result", async () => {
@@ -57,7 +57,7 @@ describe("validateDataSourceConfig", () => {
   test("returns {success: true} after getDatasets()", async () => {
     await expect(validateDataSourceConfig(dataSource)).resolves.toEqual({ success: true });
     expect(getDatasetsMock).toHaveBeenCalledTimes(1);
-    expect(BigQuery).toHaveBeenCalledWith({ credentials: CREDENTIALS, location: REGION });
+    expect(BigQuery).toHaveBeenCalledWith({ credentials: CREDENTIALS, location: REGION, interceptors_: [expect.objectContaining({ request: expect.any(Function) })] });
   });
 
   test("a getDatasets error is re-thrown unchanged", async () => {

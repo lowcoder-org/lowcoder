@@ -1100,6 +1100,11 @@ export const zh = {
   },
   "query": {
     ...en.query,
+    "smtpTlsMode": "TLS 模式",
+    "smtpTlsModeStartTls": "STARTTLS（服务器支持时）",
+    "smtpTlsModeStartTlsRequired": "STARTTLS（必须）",
+    "smtpTlsModeSslTls": "SSL/TLS（隐式）",
+    "streamInvalidMessage": "流消息不是有效的 JSON：{error}",
 
   "noQueries": "没有可用的查询.",
   "queryTutorialButton": "查看{value}文档",
@@ -1215,6 +1220,10 @@ export const zh = {
   "passwordRequiredMessage": "请输入密码",
   "authentication": "身份验证",
   "authenticationType": "身份验证类型",
+  "authTypeNone": "无",
+  "authTypeBasic": "基本认证",
+  "authTypeDigest": "摘要认证",
+  "authTypeOAuth2InheritFromLogin": "OAuth 2.0（继承登录）",
   "sslCertVerificationType": "SSL证书验证",
   "sslCertVerificationTypeDefault": "验证CA证书",
   "sslCertVerificationTypeSelf": "验证自签名证书",

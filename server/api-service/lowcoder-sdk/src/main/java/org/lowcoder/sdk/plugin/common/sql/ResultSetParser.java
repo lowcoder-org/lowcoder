@@ -87,7 +87,7 @@ public class ResultSetParser {
             byte[] blobBytes = blob.getBytes(1, (int) blob.length());
             return Base64.encodeBase64String(blobBytes);
         }
-        return resultSet.getObject(i);
+        return JsonSafeIntegers.toJsonSafe(resultSet.getObject(i));
     }
 
     private static boolean isDuration(ResultSet resultSet, int i) {

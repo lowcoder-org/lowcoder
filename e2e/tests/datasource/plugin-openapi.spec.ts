@@ -12,6 +12,7 @@ import {
 } from "../../src/datasource/node-plugins";
 import { boundText, boundTextTestId, openSeededView } from "../../src/components/scenario";
 import { expect, test } from "../../src/fixtures";
+import { echoUrlByIp } from "../../src/security/echo";
 import type { EchoRecord, EchoTarget } from "../../src/security/echo";
 
 /**
@@ -120,8 +121,8 @@ async function openApiDatasource(page: Page, apiUser: RegisteredUser, echo: Echo
 }
 
 /** A saved app with one manual `listItems` query (not published: the draft runs with `viewMode: false`). */
-async function openApiApp(page: Page, apiUser: RegisteredUser, datasourceId: string, marker: string): Promise<{ appId: string }> {
-  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded: recordedPluginQuery("openApi"), action: { [QUERY_PARAM_KEY]: marker } });
+async function openApiApp(page: Page, apiUser: RegisteredUser, datasourceId: string, marker: string, headers?: { key: string; value: string }[]): Promise<{ appId: string }> {
+  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded: recordedPluginQuery("openApi"), action: { [QUERY_PARAM_KEY]: marker }, headers });
   return createApp(page.request, { orgId: apiUser.orgId, name: "e2e-openapi", dsl: appDsl([], { queries: [query] }) });
 }
 
@@ -243,6 +244,88 @@ test.describe("generic openApi data source against the echo", NODE_SERVICE_DETAI
   });
 });
 
+test.describe("generic openApi data source: its own and the query's headers", NODE_SERVICE_DETAILS, () => {
+  /** Runs `listItems` with the given data source and query headers and answers the one request the echo received. */
+  async function runWithHeaders(
+    page: Page,
+    apiUser: RegisteredUser,
+    echo: EchoTarget,
+    id: string,
+    lists: { datasource?: { key: string; value: string }[]; query?: { key: string; value: string }[] },
+  ): Promise<{ record: EchoRecord; key: string }> {
+    const marker = `e2e-q-${id}`;
+    const key = `e2e-key-${id}`;
+    await echo.answer(ITEMS_PATH, canned(HTTP_OK, ITEMS));
+    const datasourceId = await openApiDatasource(page, apiUser, echo, {
+      serverURL: `${echo.url}${API_PATH}`,
+      dynamicParamsConfig: { [KEY_CONFIG_NAME]: key },
+      ...(lists.datasource ? { headers: lists.datasource } : {}),
+    });
+    const { appId } = await openApiApp(page, apiUser, datasourceId, marker, lists.query);
+    expect(await echo.received(), "before the run the echo holds nothing of this test").toEqual([]);
+
+    const answer = await runDraft(page, appId);
+
+    expectRan(answer);
+    expect(envelopeOf(answer).success, "the query succeeded").toBe(true);
+    expect(envelopeOf(answer).queryCode, "the query code").toBe(QUERY_CODE_OK);
+    const record = onlyRecord(await echo.received());
+    expect(record.path, "the server URL, the operation's path and the query parameter").toBe(`${echo.path}${ITEMS_PATH}?q=${marker}`);
+    return { record, key };
+  }
+
+  test("D7g: the data source's headers reach the server URL", async ({ page, apiUser, echo }) => {
+    const id = uniqueMarker();
+    const { record, key } = await runWithHeaders(page, apiUser, echo, id, { datasource: [{ key: "X-E2E-Datasource", value: `ds-${id}` }] });
+    expect(record.headers["x-e2e-key"], "the key of the data source, in the header the document names").toBe(key);
+    expect(record.headers["x-e2e-datasource"], "the data source's header").toBe(`ds-${id}`);
+  });
+
+  test("D7h: the query's headers reach the server URL, evaluated", async ({ page, apiUser, echo }) => {
+    const id = uniqueMarker();
+    const key = `e2e-key-${id}`;
+    await echo.answer(ITEMS_PATH, canned(HTTP_OK, ITEMS));
+    const datasourceId = await openApiDatasource(page, apiUser, echo, { serverURL: `${echo.url}${API_PATH}`, dynamicParamsConfig: { [KEY_CONFIG_NAME]: key } });
+    const query = nodePluginQuery({
+      id: QUERY_ID,
+      name: QUERY_NAME,
+      datasourceId,
+      recorded: recordedPluginQuery("openApi"),
+      action: { [QUERY_PARAM_KEY]: `e2e-q-${id}` },
+      headers: [{ key: "X-E2E-Query", value: `{{"q-" + "${id}"}}` }],
+    });
+    // run from the app, not through the API: it is the client that sends the values of a query's {{ }} expressions
+    const run = button({ id: "b1", name: "runButton", text: "Run", testId: "run", onClickQuery: QUERY_NAME });
+    const view = await openSeededView(page, apiUser.orgId, "e2e-openapi-headers", stackItems([run]), { queries: [query] });
+    expect(await echo.received(), "before the run the echo holds nothing of this test").toEqual([]);
+
+    await view.buttonByTestId("run").click();
+
+    await expect.poll(async () => (await echo.received()).length, { message: "the query sent its request" }).toBe(1);
+    const record = onlyRecord(await echo.received());
+    expect(record.headers["x-e2e-key"], "the key of the data source, in the header the document names").toBe(key);
+    expect(record.headers["x-e2e-query"], "the query's header, its expression evaluated").toBe(`q-${id}`);
+  });
+
+  test("D7i: a spec header beats the query and the data source, a query header beats the data source", async ({ page, apiUser, echo }) => {
+    const id = uniqueMarker();
+    const { record, key } = await runWithHeaders(page, apiUser, echo, id, {
+      datasource: [
+        { key: "X-E2E-Key", value: "from-datasource" },
+        { key: "X-E2E-Shared", value: "from-datasource" },
+        { key: "X-E2E-Datasource-Only", value: "d" },
+      ],
+      query: [
+        { key: "x-e2e-key", value: "from-query" },
+        { key: "X-E2E-Shared", value: "from-query" },
+      ],
+    });
+    expect(record.headers["x-e2e-key"], "the header the document names keeps the key").toBe(key);
+    expect(record.headers["x-e2e-datasource-only"], "a header only the data source sets").toBe("d");
+    expect(record.headers["x-e2e-shared"], "the query beats the data source").toBe("from-query");
+  });
+});
+
 test.describe("generic openApi dynamic config cache", NODE_SERVICE_DETAILS, () => {
   test("D7f: the dynamic config answer is cached per request body", CACHE_DETAILS, async ({ page, apiUser, echo }) => {
     expect(apiUser.orgId, "the test is signed in (the route needs a session)").not.toBe("");
@@ -269,5 +352,92 @@ test.describe("generic openApi dynamic config cache", NODE_SERVICE_DETAILS, () =
     expect(dynamicEntriesOf(other)[0]?.data?.spec, "a new request body reads the changed document").toContain(OPERATION_RENAMED);
     expect(dynamicEntriesOf(other)[0]?.data?.spec, "and no longer holds the old operation").not.toContain(OPEN_API_FIXTURE_OPERATION);
     expect(await echo.received(), "the new request body fetched the document again").toHaveLength(2);
+  });
+});
+
+/** A second file of the spec, below the same echo target; `title` shows that the referenced schema was read. */
+const SCHEMA_PATH = "/schema.json";
+const SCHEMA = { title: "E2EReferencedItem", type: "object" };
+const DS_HEADER = "X-E2E-Datasource";
+
+/** `OPEN_API_FIXTURE_SPEC` whose answer schema is a `$ref` to another file. */
+function specReferencing(schemaUrl: string): object {
+  const operation = OPEN_API_FIXTURE_SPEC.paths["/items"].get;
+  return {
+    ...OPEN_API_FIXTURE_SPEC,
+    paths: { "/items": { get: { ...operation, responses: { "200": { description: "the items", content: { "application/json": { schema: { $ref: schemaUrl } } } } } } } },
+  };
+}
+
+test.describe("generic openApi spec download: the data source headers", NODE_SERVICE_DETAILS, () => {
+  /** The headers a form with one data source header sends, and the value the echo must then see. */
+  function dsHeader(): { value: string; headers: { key: string; value: string }[] } {
+    const value = `ds-${uniqueMarker()}`;
+    return { value, headers: [{ key: DS_HEADER, value }] };
+  }
+  const recorded = (records: EchoRecord[], path: string): EchoRecord => onlyRecord(records.filter((record) => record.path.endsWith(path)));
+  const headerOf = (record: EchoRecord) => record.headers[DS_HEADER.toLowerCase()];
+
+  async function expectSpecRead(page: Page, request: object[]): Promise<string> {
+    const answer = await pluginDynamicConfigRaw(page.request, request);
+    expectRan(answer);
+    return dynamicEntriesOf(answer)[0]?.data?.spec ?? "";
+  }
+
+  test("D7j: the spec download on the API's host carries the data source headers", async ({ page, apiUser, echo }) => {
+    const header = dsHeader();
+    await echo.answer(SPEC_PATH, canned(HTTP_OK, OPEN_API_FIXTURE_SPEC));
+
+    const spec = await expectSpecRead(page, dynamicConfigRequest(echo, { serverURL: `${echo.url}${API_PATH}`, headers: header.headers }));
+
+    expect(JSON.parse(spec || "null"), "the stored spec is the document the echo served").toEqual(OPEN_API_FIXTURE_SPEC);
+    expect(headerOf(onlyRecord(await echo.received())), "the data source header on the spec download").toBe(header.value);
+  });
+
+  test("D7k: a spec on another host than the API gets no data source header", async ({ page, apiUser, echo }) => {
+    const specUrl = echoUrlByIp(`${echo.url}${SPEC_PATH}`, process.env);
+    await echo.answer(SPEC_PATH, canned(HTTP_OK, OPEN_API_FIXTURE_SPEC));
+
+    await expectSpecRead(page, dynamicConfigRequest(echo, { url: specUrl, serverURL: `${echo.url}${API_PATH}`, headers: dsHeader().headers }));
+
+    const record = onlyRecord(await echo.received());
+    expect(record.headers.host, "control: the spec was asked for under the IP address").toBe(new URL(specUrl).host);
+    expect(headerOf(record), "no data source header on another host").toBeUndefined();
+  });
+
+  test("D7l: without a server URL the spec download gets no data source header", async ({ page, apiUser, echo }) => {
+    await echo.answer(SPEC_PATH, canned(HTTP_OK, OPEN_API_FIXTURE_SPEC));
+
+    await expectSpecRead(page, dynamicConfigRequest(echo, { headers: dsHeader().headers }));
+
+    expect(headerOf(onlyRecord(await echo.received())), "no data source header without a server URL").toBeUndefined();
+  });
+
+  test("D7m: an external $ref on another host than the API gets no data source header", async ({ page, apiUser, echo }) => {
+    const schemaUrl = echoUrlByIp(`${echo.url}${SCHEMA_PATH}`, process.env);
+    await echo.answer(SPEC_PATH, canned(HTTP_OK, specReferencing(schemaUrl)));
+    await echo.answer(SCHEMA_PATH, canned(HTTP_OK, SCHEMA));
+
+    const spec = await expectSpecRead(page, dynamicConfigRequest(echo, { serverURL: `${echo.url}${API_PATH}`, headers: dsHeader().headers }));
+
+    expect(spec, "the referenced schema is in the stored spec").toContain(SCHEMA.title);
+    const records = await echo.received();
+    expect(records, "the spec and the schema").toHaveLength(2);
+    const schema = recorded(records, SCHEMA_PATH);
+    expect(schema.headers.host, "control: the schema was asked for under the IP address").toBe(new URL(schemaUrl).host);
+    expect(headerOf(schema), "no data source header on the other host").toBeUndefined();
+  });
+
+  test("D7n: an external $ref on the API's host carries the data source headers", async ({ page, apiUser, echo }) => {
+    const header = dsHeader();
+    await echo.answer(SPEC_PATH, canned(HTTP_OK, specReferencing(`${echo.url}${SCHEMA_PATH}`)));
+    await echo.answer(SCHEMA_PATH, canned(HTTP_OK, SCHEMA));
+
+    const spec = await expectSpecRead(page, dynamicConfigRequest(echo, { serverURL: `${echo.url}${API_PATH}`, headers: header.headers }));
+
+    expect(spec, "the referenced schema is in the stored spec").toContain(SCHEMA.title);
+    const records = await echo.received();
+    expect(headerOf(recorded(records, SPEC_PATH)), "the header on the spec").toBe(header.value);
+    expect(headerOf(recorded(records, SCHEMA_PATH)), "the header on the referenced file").toBe(header.value);
   });
 });

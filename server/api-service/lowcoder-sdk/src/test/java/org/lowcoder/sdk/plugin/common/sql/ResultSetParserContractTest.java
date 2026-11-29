@@ -23,6 +23,7 @@ import java.io.Reader;
 import java.io.StringReader;
 import java.io.Writer;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.sql.NClob;
 import java.sql.Ref;
@@ -130,6 +131,10 @@ public class ResultSetParserContractTest {
         cells.put("boolean", Boolean.TRUE);
         cells.put("integer", Integer.MAX_VALUE);
         cells.put("long", Long.MAX_VALUE);
+        cells.put("longSafe", JsonSafeIntegers.MAX_SAFE_INTEGER);
+        cells.put("bigIntegerUnsafe", BigInteger.ONE.shiftLeft(64));
+        cells.put("bigDecimalWholeUnsafe", new BigDecimal("12345678901234567890.00"));
+        cells.put("bigDecimalFractionUnsafe", new BigDecimal("12345678901234567890.5"));
         cells.put("float", 1.1f);
         cells.put("double", 0.1d);
         cells.put("bytes", BYTES);

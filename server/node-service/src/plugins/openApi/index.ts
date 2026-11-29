@@ -1,4 +1,5 @@
 import SwaggerClient from "swagger-client";
+import { currentOutbound, withoutReserved } from "../../common/outbound";
 import SwaggerParser from "@apidevtools/swagger-parser";
 import { ConfigToType, DataSourcePlugin } from "lowcoder-sdk/dataSource";
 import { authParamsConfig, MultiOpenApiSpecItem, parseOpenApi, retrieveSpec } from "./parse";
@@ -170,8 +171,11 @@ const openApiPlugin: DataSourcePlugin<ActionDataType, DataSourceDataType> = {
     ...dataSourceConfig,
     extra: async (dataSourceConfig) => {
       // called whenever datasource config opens or changes
-      const { url} = dataSourceConfig;
-      const { spec: specObj} = await retrieveSpec(url);
+      const { url, serverURL } = dataSourceConfig;
+      const { spec: specObj} = await retrieveSpec(url, {
+        apiUrl: serverURL,
+        headers: withoutReserved(currentOutbound()?.datasourceHeaders ?? {}),
+      });
       const extraParams = await authParamsConfig(specObj);
       const spec = JSON.stringify(specObj);
       return {

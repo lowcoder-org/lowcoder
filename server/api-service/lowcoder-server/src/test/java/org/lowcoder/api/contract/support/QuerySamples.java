@@ -7,6 +7,7 @@ import org.lowcoder.api.query.view.QueryResultView;
 import org.lowcoder.sdk.models.LocaleMessage;
 import org.lowcoder.sdk.models.Param;
 import org.lowcoder.sdk.models.QueryExecutionResult;
+import org.lowcoder.sdk.plugin.common.sql.JsonSafeIntegers;
 import org.lowcoder.sdk.plugin.common.sql.ResultSetParser;
 import org.lowcoder.sdk.util.JsonUtils;
 import org.mockito.Mockito;
@@ -161,7 +162,9 @@ public final class QuerySamples {
         // several statements stay a list of their results (GeneralSqlExecutor.java:91): rows, then an update count
         Map<String, Object> update = new HashMap<>();
         update.put(AFFECTED_ROWS, AFFECTED_ROW_COUNT);
-        update.put(GENERATED_KEYS, new ArrayList<>(List.of(Long.MAX_VALUE, BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE))));
+        // each key goes through the conversion GeneralSqlExecutor applies to a generated key
+        update.put(GENERATED_KEYS, new ArrayList<>(List.of(JsonSafeIntegers.toJsonSafe(Long.MAX_VALUE),
+                JsonSafeIntegers.toJsonSafe(BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE)))));
         data.put(SQL_STATEMENTS, new ArrayList<>(List.of(new ArrayList<>(List.of(jdbcRow())), update)));
         data.put(POSTGRES_ROW, postgresRow());
         data.put(REST_BASE64_BODY, BASE64_TEXT.getBytes(StandardCharsets.UTF_8));

@@ -12,6 +12,7 @@ import {
 } from "@aws-sdk/client-athena";
 import _ from "lodash";
 import { ServiceError } from "../../common/error";
+import { withOutboundHeaders } from "../../common/awsOutbound";
 
 function parseResultSet(resultSet?: ResultSet) {
   if (!resultSet) {
@@ -52,13 +53,13 @@ const athenaPlugin: DataSourcePlugin<ActionDataType, DataSourceDataType> = {
   queryConfig,
   run: async function (actionData, dataSourceConfig): Promise<any> {
     const { accessKey, secretKey, region } = dataSourceConfig;
-    const client = new AthenaClient({
+    const client = withOutboundHeaders(new AthenaClient({
       credentials: {
         accessKeyId: accessKey,
         secretAccessKey: secretKey,
       },
       region,
-    });
+    }));
     if (actionData.actionName === "Query") {
       const startRet = await client.send(
         new StartQueryExecutionCommand({

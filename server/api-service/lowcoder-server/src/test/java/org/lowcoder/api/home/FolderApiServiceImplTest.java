@@ -1,5 +1,6 @@
 package org.lowcoder.api.home;
 
+import org.lowcoder.domain.application.model.ApplicationStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
@@ -713,7 +714,7 @@ class FolderApiServiceImplTest {
     private void stubListing(List<Folder> folders, List<ApplicationInfoView> apps, Map<String, String> appToFolder,
                              List<UserFolderInteraction> interactions) {
         when(folderService.findByOrganizationId(ORG)).thenReturn(Flux.fromIterable(folders));
-        when(userHomeApiService.getAllAuthorisedApplications4CurrentOrgMember(any(), any(), anyBoolean(), any(), any()))
+        when(userHomeApiService.getAllAuthorisedApplications4CurrentOrgMember(any(), any(), anyBoolean(), any(), any(), any()))
                 .thenReturn(Flux.fromIterable(apps));
         List<FolderElement> relations = new ArrayList<>();
         appToFolder.forEach((app, folder) -> relations.add(new FolderElement(folder, app)));
@@ -724,6 +725,17 @@ class FolderApiServiceImplTest {
 
     private static boolean anyBoolean() {
         return org.mockito.ArgumentMatchers.anyBoolean();
+    }
+
+    /** The home and folder lists show titles, so they search them too. */
+    @Test
+    void getElements_searchTheApplicationsByNameOrPlainTitle() {
+        stubListing(List.of(), List.of(), Map.of(), List.of());
+
+        listing(null, "sales");
+
+        verify(userHomeApiService).getAllAuthorisedApplications4CurrentOrgMember(null, ApplicationStatus.NORMAL, false, "sales", null,
+                AppListNameMatch.NAME_OR_PLAIN_TITLE);
     }
 
     private List<Object> listing(String folderId, String name) {

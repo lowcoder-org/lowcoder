@@ -90,13 +90,14 @@
           "/affectedRows" : "java.lang.Integer",
           "/generatedKeys" : "java.util.ArrayList",
           "/generatedKeys/0" : "java.lang.Long",
-          "/generatedKeys/1" : "java.math.BigInteger"
+          "/generatedKeys/1" : "java.lang.String",
+          "/generatedKeys/2" : "java.lang.String"
         },
         "keyOrder" : {
           "" : [ "affectedRows", "generatedKeys" ]
         }
       },
-      "written" : {"queryCode":"OK","data":{"affectedRows":2,"generatedKeys":[7,9223372036854775808]},"success":true}
+      "written" : {"queryCode":"OK","data":{"affectedRows":2,"generatedKeys":[7,"9223372036854775807","9223372036854775808"]},"success":true}
     },
     "plain" : {
       "queryCode" : "OK",
@@ -106,13 +107,14 @@
           "/affectedRows" : "java.lang.Integer",
           "/generatedKeys" : "java.util.ArrayList",
           "/generatedKeys/0" : "java.lang.Long",
-          "/generatedKeys/1" : "java.math.BigInteger"
+          "/generatedKeys/1" : "java.lang.String",
+          "/generatedKeys/2" : "java.lang.String"
         },
         "keyOrder" : {
           "" : [ "affectedRows", "generatedKeys" ]
         }
       },
-      "written" : {"queryCode":"OK","data":{"affectedRows":2,"generatedKeys":[7,9223372036854775808]},"success":true}
+      "written" : {"queryCode":"OK","data":{"affectedRows":2,"generatedKeys":[7,"9223372036854775807","9223372036854775808"]},"success":true}
     }
   },
   "updateWithoutKeys" : {

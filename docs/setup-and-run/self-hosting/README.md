@@ -22,7 +22,7 @@ For easy setup and deployment, we provide an [all-in-one image](https://hub.dock
 #### Prerequisites
 
 * [Docker](https://docs.docker.com/get-docker/) (version 20.10.7 or above)
-* [Docker Compose](https://docs.docker.com/compose/install/) (version 1.29.2 or above)
+* [Docker Compose](https://docs.docker.com/compose/install/) v2.24.0 or later (the `docker compose` plugin; check with `docker compose version`). The Compose files use optional `env_file` entries, which older versions reject.
 
 {% hint style="info" %}
 Recommended system spec: 1-core CPU and 2 GB RAM.
@@ -43,13 +43,16 @@ cd lowcoder
 {% tab title="Docker Compose (Recommended)" %}
 Follow the steps below:
 
-1. Download the configuration file by clicking [docker-compose.yml](https://github.com/lowcoder-org/lowcoder/blob/main/deploy/docker/docker-compose.yaml) or running the curl command:
+1. Download the configuration files by clicking [docker-compose.yml](https://github.com/lowcoder-org/lowcoder/blob/main/deploy/docker/docker-compose.yaml) (save it as `docker-compose.yml`) and [default.env](https://github.com/lowcoder-org/lowcoder/blob/main/deploy/docker/default.env), or by running the curl commands:
 
 {% code overflow="wrap" %}
 ```
 curl https://raw.githubusercontent.com/lowcoder-org/lowcoder/main/deploy/docker/docker-compose.yaml -o $PWD/docker-compose.yml
+curl https://raw.githubusercontent.com/lowcoder-org/lowcoder/main/deploy/docker/default.env -o $PWD/default.env
 ```
 {% endcode %}
+
+    An `override.env` file in the same directory is optional and holds your local changes.
 
 2.  Start the Docker container by running this command:
 
@@ -124,7 +127,7 @@ For bigger expected loads that need scaling in a cluster environment, we offer s
 
 #### Prerequisites
 
-* [Docker-Compose](https://docs.docker.com/compose/install/) (version 1.29.2 or above)
+* [Docker Compose](https://docs.docker.com/compose/install/) v2.24.0 or later (the `docker compose` plugin; check with `docker compose version`). The Compose files use optional `env_file` entries, which older versions reject.
 
 #### Deploy
 
@@ -134,9 +137,11 @@ For bigger expected loads that need scaling in a cluster environment, we offer s
     mkdir lowcoder
     cd lowcoder
     ```
-2.  Download the configuration file by clicking [docker-compose-multi.yml](https://github.com/lowcoder-org/lowcoder/blob/main/deploy/docker/docker-compose-multi.yaml) or running the curl command:
+2.  Download the configuration files by clicking [docker-compose-multi.yml](https://github.com/lowcoder-org/lowcoder/blob/main/deploy/docker/docker-compose-multi.yaml) (save it as `docker-compose-multi.yml`), [default.env](https://github.com/lowcoder-org/lowcoder/blob/main/deploy/docker/default.env) and [default-multi.env](https://github.com/lowcoder-org/lowcoder/blob/main/deploy/docker/default-multi.env), or by running the curl commands:
 
     <pre class="language-bash" data-overflow="wrap"><code class="lang-bash"><strong>curl https://raw.githubusercontent.com/lowcoder-org/lowcoder/main/deploy/docker/docker-compose-multi.yaml -o $PWD/docker-compose-multi.yml
+    </strong><strong>curl https://raw.githubusercontent.com/lowcoder-org/lowcoder/main/deploy/docker/default.env -o $PWD/default.env
+    </strong><strong>curl https://raw.githubusercontent.com/lowcoder-org/lowcoder/main/deploy/docker/default-multi.env -o $PWD/default-multi.env
     </strong></code></pre>
 3. Modify service configurations in the downloaded Dockerfile according to your needs:
    * **mongodb**: Start a new MongoDB instance on your host. You can delete this part and modify the environment variable `MONGODB_URI` of the **api-service** to use your own MongoDB.
@@ -147,7 +152,7 @@ For bigger expected loads that need scaling in a cluster environment, we offer s
 4.  Start Docker containers by running this command:
 
     ```bash
-    docker-compose -f docker-compose-multi.yml up -d
+    docker compose -f docker-compose-multi.yml up -d
     ```
 5. Visit [**http://localhost:3000**](http://localhost:3000) and click **Sign up**. Lowcoder will automatically create a workspace for you, then you can start building your apps and invite members to your workspace.
 
@@ -160,8 +165,8 @@ Please also have a look at this [migration / update guide](lowcoder-version-upda
 {% endhint %}
 
 ```bash
-docker-compose -f docker-compose-multi.yml pull
-docker-compose -f docker-compose-multi.yml up -d
+docker compose -f docker-compose-multi.yml pull
+docker compose -f docker-compose-multi.yml up -d
 ```
 
 ## 4) Customize the deployment
@@ -175,8 +180,8 @@ If you have already started Docker containers, you need to restart the container
 One single command:
 
 ```bash
-docker-compose down
-docker-compose up -d
+docker compose down
+docker compose up -d
 ```
 
 It picks up configuration changes by stopping containers already in service and recreating new ones.

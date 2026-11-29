@@ -91,6 +91,20 @@ public class OracleResultParserTest {
         assertEquals(NUMBER, row.get("C_NUM"), "a type the shared rules handle is passed through as before");
     }
 
+    /** A {@code NUMBER} holds whole values a browser would round: those are handed on as strings, others unchanged. */
+    @Test
+    public void aWholeNumberBeyondTheSafeRangeIsReadAsText() throws SQLException {
+        List<Column> columns = List.of(new Column("C_BIG", "NUMBER"), new Column("C_SMALL", "NUMBER"), new Column("C_FRACTION", "NUMBER"));
+        BigDecimal small = new BigDecimal("5.00");
+        BigDecimal fraction = new BigDecimal("12345678901234567890.5");
+
+        Map<String, Object> row = parse(columns, List.of(List.of(new BigDecimal("12345678901234567890"), small, fraction))).get(0);
+
+        assertEquals("12345678901234567890", row.get("C_BIG"));
+        assertEquals(small, row.get("C_SMALL"));
+        assertEquals(fraction, row.get("C_FRACTION"));
+    }
+
     @Test
     public void aNullCellStaysNullForEveryType() throws SQLException {
         Map<String, Object> row = parse(List.of(Arrays.asList(new Object[COLUMNS.size()]))).get(0);

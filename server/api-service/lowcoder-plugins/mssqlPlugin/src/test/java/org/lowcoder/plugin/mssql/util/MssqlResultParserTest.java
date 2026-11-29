@@ -147,12 +147,22 @@ public class MssqlResultParserTest {
         assertEquals(List.of("z_text", "a_int", "m_big", "k_money", "g_guid", "f_bit", "b_bin", "d_unknown"), new ArrayList<>(parsed.keySet()));
         assertEquals("žluťoučký", parsed.get("z_text"));
         assertEquals(5, parsed.get("a_int"));
-        assertEquals(Long.MAX_VALUE, parsed.get("m_big"));
+        assertEquals("9223372036854775807", parsed.get("m_big"), "a whole number a browser would round is its digits");
         assertEquals(new BigDecimal("10.5000"), parsed.get("k_money"));
         assertEquals(GUID.toString(), parsed.get("g_guid"));
         assertEquals(true, parsed.get("f_bit"));
         assertArrayEquals(bytes, (byte[]) parsed.get("b_bin"));
         assertEquals("x", parsed.get("d_unknown"), "an unknown type name is passed through");
+    }
+
+    @Test
+    public void onlyWholeNumbersBeyondTheSafeRangeBecomeText() throws SQLException {
+        BigDecimal fraction = new BigDecimal("12345678901234567890.5");
+        Map<String, Object> cells = row("small", 42L, "whole", new BigDecimal("12345678901234567890"), "fraction", fraction);
+        Map<String, Object> parsed = parse(cells, types(cells, "bigint", "decimal", "decimal"));
+        assertEquals(42L, parsed.get("small"));
+        assertEquals("12345678901234567890", parsed.get("whole"));
+        assertEquals(fraction, parsed.get("fraction"));
     }
 
     @Test

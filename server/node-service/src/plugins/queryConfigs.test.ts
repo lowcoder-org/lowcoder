@@ -9,6 +9,7 @@ import { AddressInfo } from "net";
 import Firebird from "node-firebird";
 import nock from "nock";
 import path from "path";
+import { headerRecordOf, runWithOutbound } from "../common/outbound";
 import { dataSourceConfig as bigQueryDataSourceConfig } from "./bigQuery/dataSourceConfig";
 import bigQueryQueryConfig from "./bigQuery/queryConfig";
 import duckdbDataSourceConfig from "./duckdb/dataSourceConfig";
@@ -244,9 +245,10 @@ describe("slack", () => {
 });
 
 describe("graphql family (gitlab, shopify)", () => {
-  const PLUGINS: Record<string, { ds: readonly Param[]; dsKeys: string[] }> = {
-    gitlab: { ds: gitlabDataSourceConfig.params, dsKeys: ["endpoint", "headers", "token"] },
-    shopify: { ds: shopifyDataSourceConfig.params, dsKeys: ["accessToken", "endpoint"] },
+  /** `notRead`: declared keys the plugin does not read itself; the data source's headers are added for every plugin. */
+  const PLUGINS: Record<string, { ds: readonly Param[]; dsKeys: string[]; notRead: string[] }> = {
+    gitlab: { ds: gitlabDataSourceConfig.params, dsKeys: ["endpoint", "headers", "token"], notRead: ["headers"] },
+    shopify: { ds: shopifyDataSourceConfig.params, dsKeys: ["accessToken", "endpoint"], notRead: [] },
   };
 
   test("the shared query config has the query, variables and headers keys the plugins read", () => {
@@ -259,7 +261,8 @@ describe("graphql family (gitlab, shopify)", () => {
 
   test.each(Object.keys(PLUGINS))("%s: the data source keys the plugin reads exist in its data source config", (plugin) => {
     expect(sorted(paramKeys(PLUGINS[plugin].ds))).toEqual(PLUGINS[plugin].dsKeys);
-    expect(sorted(readKeys(source(plugin, "index.ts"), ["dataSourceConfig"]))).toEqual(PLUGINS[plugin].dsKeys);
+    const { dsKeys, notRead } = PLUGINS[plugin];
+    expect(sorted(readKeys(source(plugin, "index.ts"), ["dataSourceConfig"]))).toEqual(dsKeys.filter((key) => !notRead.includes(key)));
   });
 });
 
@@ -666,6 +669,8 @@ function graphqlCase(name: "gitlab" | "shopify"): Plugin {
   return {
     actions: async () => actionsOf(graphQLQueryConfig),
     dataSourceParams: () => (plugin.dataSourceConfig as any).params,
+    // added to the request by the running call's settings (common/outbound.ts), not read by run
+    notRead: name === "gitlab" ? ["headers"] : [],
     dataSourceValues: (base) =>
       ({
         gitlab: { endpoint: `${base}${GRAPHQL_PATH}`, token: marker("token"), headers: [kv("x-probe-ds", marker("dsHeaders"))] },
@@ -682,7 +687,9 @@ function graphqlCase(name: "gitlab" | "shopify"): Plugin {
       replyBody = JSON.stringify({ data: {} });
       const a = recording(action);
       const d = recording(dataSource);
-      await plugin.run!(a.proxy as any, d.proxy as any, CTX);
+      // as the service runs it: the data source's headers are in the call's settings
+      const settings = { datasourceHeaders: headerRecordOf((dataSource as any).headers), queryHeaders: {} };
+      await runWithOutbound(settings, async () => plugin.run!(a.proxy as any, d.proxy as any, CTX));
       headers = lastSeen().headers;
       body = seenJson();
       const dsObserved: Observed =

@@ -4,6 +4,9 @@ import { getBottomResIcon } from "@lowcoder-ee/util/bottomResUtils";
 import { trans } from "i18n";
 import { DataSourcePluginMeta } from "lowcoder-sdk/dataSource";
 
+/** `DataSourcePluginMeta.outboundHeaders` of a plugin whose client cannot carry headers (node-service `listPlugins`). */
+export const OUTBOUND_HEADERS_UNSUPPORTED: NonNullable<DataSourcePluginMeta["outboundHeaders"]> = "unsupported";
+
 export const databasePlugins: Partial<DatasourceType>[] = [
   "mysql",
   "mongodb",

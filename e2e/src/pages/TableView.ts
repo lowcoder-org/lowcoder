@@ -49,6 +49,11 @@ export class TableView {
     return this.rows.nth(rowIndex).locator("td").nth(columnIndex);
   }
 
+  /** The open editor of a cell; absent while the cell shows its value. Found by class: the cell exposes no role or test id. */
+  cellEditor(rowIndex: number, columnIndex: number): Locator {
+    return this.cell(rowIndex, columnIndex).locator(".editing-wrapper");
+  }
+
   /** The header cell whose title text is exactly `title` ("Name" does not match "Full Name"). */
   headerCell(title: string): Locator {
     return this.scope.locator("th").filter({ has: this.page.getByText(title, { exact: true }) });
@@ -87,6 +92,42 @@ export class TableView {
     await this.page.keyboard.type(value);
     await this.page.keyboard.press("Enter");
     await expect(oracle.text, `the change set shows the edit ${oracle.contains}`).toContainText(oracle.contains);
+  }
+
+  /**
+   * The open column chooser. It is a popover outside the table, found by its title. Its entries expose no role or label:
+   * each is a block holding a check box and, as a sibling, a `<p>` with the column's title.
+   */
+  get columnChooser(): Locator {
+    return this.page.locator(".ant-popover:visible").filter({ has: this.page.getByText("Column Shows", { exact: true }) });
+  }
+
+  /** Opens the column chooser from the toolbar's icon, which has a class only (no role). */
+  async openColumnChooser(): Promise<void> {
+    await this.scope.locator(".column-setting").click();
+    await this.columnChooser.waitFor();
+  }
+
+  /** The column titles the chooser offers, in order (without its "Select All"). */
+  async columnChooserLabels(): Promise<string[]> {
+    return (await this.columnChooser.locator("p").allInnerTexts()).filter((label) => label !== "Select All");
+  }
+
+  /** The check box of a chooser entry, or of "Select All": the one beside the `<p>` with exactly that text. */
+  columnChooserCheckbox(label: string): Locator {
+    return this.columnChooser
+      .locator("div:has(> p)")
+      .filter({ has: this.page.getByText(label, { exact: true }) })
+      .locator('input[type="checkbox"]');
+  }
+
+  /** Checks or unchecks a chooser entry and waits until its check box shows it. */
+  async setColumnChooserItem(label: string, checked: boolean): Promise<void> {
+    // not setChecked: it reads the state right after the click, and the table applies the change a moment later
+    if ((await this.columnChooserCheckbox(label).isChecked()) !== checked) {
+      await this.columnChooserCheckbox(label).click();
+    }
+    await expect(this.columnChooserCheckbox(label), `the chooser entry ${label}`).toBeChecked({ checked });
   }
 
   /** The toolbar button that saves edited cells; it exists only while a change is pending. */

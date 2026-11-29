@@ -212,8 +212,16 @@ function ddbHeaders(operation: string, body: string): Record<string, string> {
   return { "content-type": DDB_CONTENT_TYPE, "x-amz-target": `${DDB_TARGET_PREFIX}${operation}`, "content-length": String(Buffer.byteLength(body)) };
 }
 
-/** Asserts the DynamoDB request of the echo for `operation`; `body` is the member set the plugin sends. */
-function expectDdbRequest(record: EchoRecord, echo: EchoTarget, params: { operation: string; credentials: Credentials; body: unknown }, label: string): void {
+/**
+ * The sorted signed-header list of a request that carries `userHeaders` (lower-case names) next to the SDK's `base` list. Holds only
+ * for signable names: the signer never signs `user-agent`, `expect`, `proxy-*`, `sec-*` and the other always-unsignable headers.
+ */
+function signedWith(base: string[], userHeaders: Record<string, string>): string[] {
+  return [...new Set([...base, ...Object.keys(userHeaders)])].sort();
+}
+
+/** Asserts the DynamoDB request of the echo for `operation`; `body` is the member set the plugin sends, `userHeaders` the custom headers expected next to the SDK's own. */
+function expectDdbRequest(record: EchoRecord, echo: EchoTarget, params: { operation: string; credentials: Credentials; body: unknown; userHeaders?: Record<string, string> }, label: string): void {
   expect(ddbBodyOf(record), `${label}: the request body, member for member`).toEqual(params.body);
   expectSignedRequest(
     record,
@@ -224,26 +232,35 @@ function expectDdbRequest(record: EchoRecord, echo: EchoTarget, params: { operat
       host: new URL(echo.url).host,
       credentials: params.credentials,
       service: SERVICE_DDB,
-      signedHeaders: SIGNED_DDB,
-      extraHeaders: ddbHeaders(params.operation, record.body),
+      signedHeaders: signedWith(SIGNED_DDB, params.userHeaders ?? {}),
+      extraHeaders: { ...ddbHeaders(params.operation, record.body), ...params.userHeaders },
     },
     label,
   );
 }
 
 /** A DynamoDB data source from the recording, its endpoint the echo target's `/ddb`; returns its id. */
-async function ddbDatasource(page: Page, apiUser: RegisteredUser, echo: EchoTarget, credentials: Credentials): Promise<string> {
+async function ddbDatasource(page: Page, apiUser: RegisteredUser, echo: EchoTarget, credentials: Credentials, config: Record<string, unknown> = {}): Promise<string> {
   return createNodePluginDatasource(page.request, {
     orgId: apiUser.orgId,
     recorded: recordedPluginDatasource(SERVICE_DDB),
-    config: { ...credentials, endpointUrl: `${echo.url}${DDB_PATH}` },
+    config: { ...credentials, endpointUrl: `${echo.url}${DDB_PATH}`, ...config },
   });
 }
 
 /** A saved app with one manual DynamoDB query of the recorded `variant` (not published: the draft runs with `viewMode: false`). */
-async function ddbApp(page: Page, apiUser: RegisteredUser, echo: EchoTarget, credentials: Credentials, variant: string, action: Record<string, unknown>): Promise<string> {
-  const datasourceId = await ddbDatasource(page, apiUser, echo, credentials);
-  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded: recordedPluginQuery(SERVICE_DDB, variant), action });
+async function ddbApp(
+  page: Page,
+  apiUser: RegisteredUser,
+  echo: EchoTarget,
+  credentials: Credentials,
+  variant: string,
+  action: Record<string, unknown>,
+  headers?: { key: string; value: string }[],
+  datasourceConfig?: Record<string, unknown>,
+): Promise<string> {
+  const datasourceId = await ddbDatasource(page, apiUser, echo, credentials, datasourceConfig);
+  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded: recordedPluginQuery(SERVICE_DDB, variant), action, headers });
   const { appId } = await createApp(page.request, { orgId: apiUser.orgId, name: "e2e-dynamodb", dsl: appDsl([], { queries: [query] }) });
   return appId;
 }
@@ -261,18 +278,28 @@ function s3Host(echo: EchoTarget, addressing: "ip" | "alias"): string {
   return new URL(s3Endpoint(echo, addressing)).host;
 }
 
-async function s3Datasource(page: Page, apiUser: RegisteredUser, echo: EchoTarget, credentials: Credentials, addressing: "ip" | "alias"): Promise<string> {
+async function s3Datasource(page: Page, apiUser: RegisteredUser, echo: EchoTarget, credentials: Credentials, addressing: "ip" | "alias", config: Record<string, unknown> = {}): Promise<string> {
   return createNodePluginDatasource(page.request, {
     orgId: apiUser.orgId,
     recorded: recordedPluginDatasource(SERVICE_S3),
-    config: { ...credentials, endpointUrl: s3Endpoint(echo, addressing) },
+    config: { ...credentials, endpointUrl: s3Endpoint(echo, addressing), ...config },
   });
 }
 
 /** A saved app with one manual S3 query of the recorded `variant`. */
-async function s3App(page: Page, apiUser: RegisteredUser, echo: EchoTarget, credentials: Credentials, addressing: "ip" | "alias", variant: string, action: Record<string, unknown>): Promise<string> {
-  const datasourceId = await s3Datasource(page, apiUser, echo, credentials, addressing);
-  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded: recordedPluginQuery(SERVICE_S3, variant), action });
+async function s3App(
+  page: Page,
+  apiUser: RegisteredUser,
+  echo: EchoTarget,
+  credentials: Credentials,
+  addressing: "ip" | "alias",
+  variant: string,
+  action: Record<string, unknown>,
+  headers?: { key: string; value: string }[],
+  datasourceConfig?: Record<string, unknown>,
+): Promise<string> {
+  const datasourceId = await s3Datasource(page, apiUser, echo, credentials, addressing, datasourceConfig);
+  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded: recordedPluginQuery(SERVICE_S3, variant), action, headers });
   const { appId } = await createApp(page.request, { orgId: apiUser.orgId, name: "e2e-s3", dsl: appDsl([], { queries: [query] }) });
   return appId;
 }
@@ -309,7 +336,7 @@ const OBJECTS_XML = `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xml
 const ACCESS_DENIED_XML = `<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>${ACCESS_DENIED_TEXT}</Message><RequestId>e2e-request</RequestId></Error>`;
 
 /** The `GET <target>/s3/` request of the bucket-free calls (list buckets, the connection test): the query holds only the operation id. */
-function expectListBucketsRequest(record: EchoRecord, echo: EchoTarget, credentials: Credentials, label: string): void {
+function expectListBucketsRequest(record: EchoRecord, echo: EchoTarget, credentials: Credentials, label: string, userHeaders: Record<string, string> = {}): void {
   expectSignedRequest(
     record,
     {
@@ -319,8 +346,8 @@ function expectListBucketsRequest(record: EchoRecord, echo: EchoTarget, credenti
       host: s3Host(echo, "alias"),
       credentials,
       service: SERVICE_S3,
-      signedHeaders: SIGNED_S3_GET,
-      extraHeaders: { "x-amz-content-sha256": EMPTY_BODY_SHA256 },
+      signedHeaders: signedWith(SIGNED_S3_GET, userHeaders),
+      extraHeaders: { "x-amz-content-sha256": EMPTY_BODY_SHA256, ...userHeaders },
     },
     label,
   );
@@ -330,7 +357,7 @@ function expectListBucketsRequest(record: EchoRecord, echo: EchoTarget, credenti
 function expectBucketRequest(
   record: EchoRecord,
   echo: EchoTarget,
-  params: { method: string; pathAndQuery: string; credentials: Credentials; body?: string; uploadContentType?: string },
+  params: { method: string; pathAndQuery: string; credentials: Credentials; body?: string; uploadContentType?: string; userHeaders?: Record<string, string> },
   label: string,
 ): void {
   const body = params.body ?? "";
@@ -344,13 +371,52 @@ function expectBucketRequest(
       host: s3Host(echo, "ip"),
       credentials: params.credentials,
       service: SERVICE_S3,
-      signedHeaders: upload ? SIGNED_S3_PUT : SIGNED_S3_GET,
-      extraHeaders: upload
-        ? { "content-type": params.uploadContentType as string, "content-length": String(Buffer.byteLength(body)), expect: EXPECT_CONTINUE }
-        : { "x-amz-content-sha256": EMPTY_BODY_SHA256 },
+      signedHeaders: signedWith(upload ? SIGNED_S3_PUT : SIGNED_S3_GET, params.userHeaders ?? {}),
+      extraHeaders: {
+        ...(upload
+          ? { "content-type": params.uploadContentType as string, "content-length": String(Buffer.byteLength(body)), expect: EXPECT_CONTINUE }
+          : { "x-amz-content-sha256": EMPTY_BODY_SHA256 }),
+        ...params.userHeaders,
+      },
     },
     label,
   );
+}
+
+
+/** Asserts the one file of a `returnSignedUrl` listing and the stable parts of its presigned GET: the signed headers are `host` alone. */
+function expectPresignedGet(data: unknown, echo: EchoTarget, credentials: Credentials): void {
+  const files = data as Array<{ name: string; signedUrl: string; url: string }>;
+  expect(files.map((file) => file.name), "the one file").toEqual([OBJECT_KEY]);
+  const signed = new URL(files[0]?.signedUrl ?? "");
+  expect({ origin: signed.origin, path: signed.pathname }, "the presigned URL addresses the file below the IP endpoint").toEqual({
+    origin: new URL(echoUrlByIp(echo.url, process.env)).origin,
+    path: `${echo.path}${S3_PATH}/${BUCKET}/${OBJECT_KEY}`,
+  });
+  const params = Object.fromEntries(signed.searchParams);
+  expect(Object.keys(params).sort(), "the query parameters of a presigned GET").toEqual(
+    ["X-Amz-Algorithm", "X-Amz-Content-Sha256", "X-Amz-Credential", "X-Amz-Date", "X-Amz-Expires", "X-Amz-Signature", "X-Amz-SignedHeaders", "x-id"].sort(),
+  );
+  expect(
+    {
+      algorithm: params["X-Amz-Algorithm"],
+      payload: params["X-Amz-Content-Sha256"],
+      credentialScope: params["X-Amz-Credential"]?.replace(/\/\d{8}\//, "/<date>/"),
+      expires: params["X-Amz-Expires"],
+      signedHeaders: params["X-Amz-SignedHeaders"],
+      operation: params["x-id"],
+    },
+    "the stable parts of the presigned URL",
+  ).toEqual({
+    algorithm: "AWS4-HMAC-SHA256",
+    payload: UNSIGNED_PAYLOAD,
+    credentialScope: `${credentials.accessKey}/<date>/${credentials.region}/${SERVICE_S3}/aws4_request`,
+    expires: SIGNED_URL_EXPIRES_SECONDS,
+    signedHeaders: "host",
+    operation: "GetObject",
+  });
+  expect(AMZ_DATE.test(params["X-Amz-Date"] ?? ""), "the signing time has the shape of an SDK date").toBe(true);
+  expect(SIGNATURE.test(params["X-Amz-Signature"] ?? ""), "the signature has the shape of a SigV4 signature").toBe(true);
 }
 
 test.describe("DynamoDB data source against the echo", NODE_SERVICE_DETAILS, () => {
@@ -479,6 +545,95 @@ test.describe("DynamoDB data source against the echo", NODE_SERVICE_DETAILS, () 
   });
 });
 
+test.describe("DynamoDB custom headers against the echo", NODE_SERVICE_DETAILS, () => {
+  test("D10r: a DynamoDB call sends the data source and query headers, signed, and the headers the SDK sets stay the SDK's", async ({ page, apiUser, echo }) => {
+    const id = uniqueMarker();
+    const credentials = credentialsOf(id, "eu-central-1");
+    await echo.answer(DDB_PATH, { status: HTTP_OK, contentType: DDB_CONTENT_TYPE, body: JSON.stringify({ TableNames: [TABLE] }) });
+    const appId = await ddbApp(page, apiUser, echo, credentials, "ListTables", {}, [{ key: "X-E2E-Query", value: `q-${id}` }], {
+      headers: [
+        { key: "X-E2E-Datasource", value: `ds-${id}` },
+        { key: "X-Amz-Target", value: "wrong" },
+        { key: "X-Amz-Content-Sha256", value: UNSIGNED_PAYLOAD },
+      ],
+    });
+    expect(await echo.received(), "before the run the echo holds nothing of this test").toEqual([]);
+
+    const answer = await runDraft(page, appId);
+
+    expectSucceeded(answer);
+    const record = onlyRecord(await echo.received());
+    expect(record.headers["x-amz-target"], "control: the target stays the SDK's").toBe(`${DDB_TARGET_PREFIX}ListTables`);
+    expect(record.headers["x-amz-content-sha256"], "control: the signed body hash stays the SDK's").toBe(sha256Hex(record.body));
+    expectDdbRequest(
+      record,
+      echo,
+      { operation: "ListTables", credentials, body: { TableName: "", Limit: 10 }, userHeaders: { "x-e2e-datasource": `ds-${id}`, "x-e2e-query": `q-${id}` } },
+      "ListTables with custom headers",
+    );
+  });
+});
+
+test.describe("S3 custom headers against the echo", NODE_SERVICE_DETAILS, () => {
+  /** The headers both seeded lists hold, and what the echo must then record (lower-case names). */
+  function s3Headers(id: string): { datasource: { key: string; value: string }[]; query: { key: string; value: string }[]; recorded: Record<string, string> } {
+    return {
+      datasource: [
+        { key: "X-E2E-Datasource", value: `ds-${id}` },
+        { key: "X-Amz-Meta-E2e", value: "datasource" },
+      ],
+      query: [{ key: "X-E2E-Query", value: `q-${id}` }],
+      recorded: { "x-e2e-datasource": `ds-${id}`, "x-amz-meta-e2e": "datasource", "x-e2e-query": `q-${id}` },
+    };
+  }
+
+  test("D10s: an S3 listBuckets call sends the data source and query headers, an x-amz-meta one included", async ({ page, apiUser, echo }) => {
+    const id = uniqueMarker();
+    const credentials = credentialsOf(id, "eu-west-3");
+    const headers = s3Headers(id);
+    await echo.answer(S3_PATH, { status: HTTP_OK, contentType: XML_CONTENT_TYPE, body: BUCKETS_XML([BUCKET]) });
+    const appId = await s3App(page, apiUser, echo, credentials, "alias", "", {}, headers.query, { headers: headers.datasource });
+    expect(await echo.received(), "before the run the echo holds nothing of this test").toEqual([]);
+
+    const answer = await runDraft(page, appId);
+
+    expectSucceeded(answer);
+    expectListBucketsRequest(onlyRecord(await echo.received()), echo, credentials, "listBuckets with custom headers", headers.recorded);
+  });
+
+  test("D10t: the S3 connection test sends the data source headers", async ({ page, apiUser, echo }) => {
+    const id = uniqueMarker();
+    const credentials = credentialsOf(id);
+    await echo.answer(S3_PATH, { status: HTTP_OK, contentType: XML_CONTENT_TYPE, body: BUCKETS_XML([BUCKET]) });
+    const body = nodePluginDatasourceBody(recordedPluginDatasource(SERVICE_S3), {
+      orgId: apiUser.orgId,
+      config: { ...credentials, endpointUrl: s3Endpoint(echo, "alias"), headers: [{ key: "X-E2E-Datasource", value: `ds-${id}` }] },
+    });
+    expect(await echo.received(), "before the test the echo holds nothing of this test").toEqual([]);
+
+    const answer = await testDatasourceRaw(page.request, body);
+
+    expect({ status: answer.status, json: answer.json }, "the connection test succeeds").toEqual({ status: HTTP_OK, json: { code: API_OK, message: "", data: true, success: true } });
+    expectListBucketsRequest(onlyRecord(await echo.received()), echo, credentials, "the connection test with a header", { "x-e2e-datasource": `ds-${id}` });
+  });
+
+  test("D10u: listObjects with returnSignedUrl sends the headers but keeps them out of the presigned URL", async ({ page, apiUser, echo }) => {
+    const id = uniqueMarker();
+    const credentials = credentialsOf(id);
+    const headers = s3Headers(id);
+    await echo.answer(S3_PATH, { status: HTTP_OK, contentType: XML_CONTENT_TYPE, body: OBJECTS_XML });
+    const appId = await s3App(page, apiUser, echo, credentials, "ip", "ListObjects", { bucket: BUCKET, returnSignedUrl: true }, headers.query, { headers: headers.datasource });
+
+    const answer = await runDraft(page, appId);
+
+    expectSucceeded(answer);
+    const records = await echo.received();
+    expectBucketRequest(onlyRecord(records), echo, { method: "GET", pathAndQuery: `${BUCKET}/?delimiter=&max-keys=10&prefix=`, credentials, userHeaders: headers.recorded }, "listObjects with custom headers");
+    expectPresignedGet(envelopeOf(answer).data, echo, credentials);
+    expect(records.length, "presigning is local: the echo holds only the listing").toBe(1);
+  });
+});
+
 test.describe("S3 data source against the echo", NODE_SERVICE_DETAILS, () => {
   test("D10g: the connection test lists the buckets at the endpoint", async ({ page, apiUser, echo }) => {
     const credentials = credentialsOf(uniqueMarker());
@@ -597,37 +752,7 @@ test.describe("S3 data source against the echo", NODE_SERVICE_DETAILS, () => {
     expectSecretNotSent(await echo.received(), credentials, "D10l");
     const records = await echo.received();
     expectBucketRequest(onlyRecord(records), echo, { method: "GET", pathAndQuery: `${BUCKET}/?delimiter=&max-keys=10&prefix=`, credentials }, "listObjects");
-    const files = envelopeOf(answer).data as Array<{ name: string; signedUrl: string; url: string }>;
-    expect(files.map((file) => file.name), "the one file").toEqual([OBJECT_KEY]);
-    const signed = new URL(files[0]?.signedUrl ?? "");
-    expect({ origin: signed.origin, path: signed.pathname }, "the presigned URL addresses the file below the IP endpoint").toEqual({
-      origin: new URL(echoUrlByIp(echo.url, process.env)).origin,
-      path: `${echo.path}${S3_PATH}/${BUCKET}/${OBJECT_KEY}`,
-    });
-    const params = Object.fromEntries(signed.searchParams);
-    expect(Object.keys(params).sort(), "the query parameters of a presigned GET").toEqual(
-      ["X-Amz-Algorithm", "X-Amz-Content-Sha256", "X-Amz-Credential", "X-Amz-Date", "X-Amz-Expires", "X-Amz-Signature", "X-Amz-SignedHeaders", "x-id"].sort(),
-    );
-    expect(
-      {
-        algorithm: params["X-Amz-Algorithm"],
-        payload: params["X-Amz-Content-Sha256"],
-        credentialScope: params["X-Amz-Credential"]?.replace(/\/\d{8}\//, "/<date>/"),
-        expires: params["X-Amz-Expires"],
-        signedHeaders: params["X-Amz-SignedHeaders"],
-        operation: params["x-id"],
-      },
-      "the stable parts of the presigned URL",
-    ).toEqual({
-      algorithm: "AWS4-HMAC-SHA256",
-      payload: UNSIGNED_PAYLOAD,
-      credentialScope: `${credentials.accessKey}/<date>/${credentials.region}/${SERVICE_S3}/aws4_request`,
-      expires: SIGNED_URL_EXPIRES_SECONDS,
-      signedHeaders: "host",
-      operation: "GetObject",
-    });
-    expect(AMZ_DATE.test(params["X-Amz-Date"] ?? ""), "the signing time has the shape of an SDK date").toBe(true);
-    expect(SIGNATURE.test(params["X-Amz-Signature"] ?? ""), "the signature has the shape of a SigV4 signature").toBe(true);
+    expectPresignedGet(envelopeOf(answer).data, echo, credentials);
     expect(records.length, "presigning is local: the echo holds only the listing").toBe(1);
   });
 

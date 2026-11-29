@@ -84,8 +84,15 @@ async function graphqlDatasource(page: Page, apiUser: RegisteredUser, echo: Echo
 }
 
 /** A saved app with one manual query of plugin `pluginId` (not published: the draft runs with `viewMode: false`). */
-async function graphqlApp(page: Page, apiUser: RegisteredUser, pluginId: string, datasourceId: string, action: Record<string, unknown>): Promise<{ appId: string }> {
-  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded: recordedPluginQuery(pluginId), action });
+async function graphqlApp(
+  page: Page,
+  apiUser: RegisteredUser,
+  pluginId: string,
+  datasourceId: string,
+  action: Record<string, unknown>,
+  headers?: { key: string; value: string }[],
+): Promise<{ appId: string }> {
+  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded: recordedPluginQuery(pluginId), action, headers });
   return createApp(page.request, { orgId: apiUser.orgId, name: `e2e-${pluginId}`, dsl: appDsl([], { queries: [query] }) });
 }
 
@@ -101,6 +108,7 @@ function onlyRecord(records: EchoRecord[]): EchoRecord {
   expect(records, "the echo received exactly one request").toHaveLength(1);
   return records[0] as EchoRecord;
 }
+
 
 test.describe("GitLab data source against the echo", NODE_SERVICE_DETAILS, () => {
   test("D6a: a GitLab query posts the query, the variables and every header", async ({ page, apiUser, echo }) => {
@@ -181,6 +189,36 @@ test.describe("GitLab data source against the echo", NODE_SERVICE_DETAILS, () =>
   });
 });
 
+test.describe("GitLab generic headers against the echo", NODE_SERVICE_DETAILS, () => {
+  test("D6f: a GitLab query sends the query's generic headers, they beat the data source's, and the token stays the plugin's", async ({ page, apiUser, echo }) => {
+    const id = uniqueMarker();
+    const token = `e2e-token-${id}`;
+    await echo.answer(GRAPHQL_PATH, cannedData(GITLAB_DATA));
+    const datasourceId = await graphqlDatasource(page, apiUser, echo, "gitlab", {
+      token,
+      headers: [
+        { key: "X-E2E-Shared", value: "from-datasource" },
+        { key: "PRIVATE-TOKEN", value: "from-datasource" },
+      ],
+    });
+    const { appId } = await graphqlApp(page, apiUser, "gitlab", datasourceId, { query: GITLAB_QUERY }, [
+      { key: "X-E2E-Query", value: `e2e-q-${id}` },
+      { key: "X-E2E-Shared", value: "from-query" },
+      { key: "private-token", value: "from-query" },
+    ]);
+    expect(await echo.received(), "before the run the echo holds nothing of this test").toEqual([]);
+
+    const answer = await runDraft(page, appId);
+
+    expectRan(answer);
+    const record = onlyRecord(await echo.received());
+    expect(record.path, "the request path").toBe(`${echo.path}${GRAPHQL_PATH}`);
+    expect(record.headers["x-e2e-query"], "the generic header of the query").toBe(`e2e-q-${id}`);
+    expect(record.headers["x-e2e-shared"], "the query beats the data source").toBe("from-query");
+    expect(record.headers["private-token"], "the access token of the data source").toBe(token);
+  });
+});
+
 test.describe("Shopify data source against the echo", NODE_SERVICE_DETAILS, () => {
   test("D6c: a Shopify query reaches the endpoint", async ({ page, apiUser, echo }) => {
     await echo.answer(GRAPHQL_PATH, cannedData(SHOPIFY_DATA));
@@ -198,6 +236,33 @@ test.describe("Shopify data source against the echo", NODE_SERVICE_DETAILS, () =
     expect(record.path, "the request path").toBe(`${echo.path}${GRAPHQL_PATH}`);
     expect(JSON.parse(record.body), "the complete request body: no variables were set").toEqual({ query: SHOPIFY_QUERY, variables: {} });
     expect(envelopeOf(answer).data, "the answer is the data member of the canned reply").toEqual(SHOPIFY_DATA);
+  });
+
+  test("D6g: a Shopify query sends the data source and query headers next to its access token, and a user token header does not replace it", async ({ page, apiUser, echo }) => {
+    const id = uniqueMarker();
+    const accessToken = `e2e-shopify-${id}`;
+    await echo.answer(GRAPHQL_PATH, cannedData(SHOPIFY_DATA));
+    const datasourceId = await graphqlDatasource(page, apiUser, echo, "shopify", {
+      accessToken,
+      headers: [
+        { key: "X-E2E-DS", value: `e2e-ds-${id}` },
+        { key: SHOPIFY_TOKEN_HEADER, value: "from-datasource" },
+      ],
+    });
+    const { appId } = await graphqlApp(page, apiUser, "shopify", datasourceId, { query: SHOPIFY_QUERY }, [
+      { key: "X-E2E-Query", value: `e2e-q-${id}` },
+      { key: SHOPIFY_TOKEN_HEADER.toLowerCase(), value: "from-query" },
+    ]);
+    expect(await echo.received(), "before the run the echo holds nothing of this test").toEqual([]);
+
+    const answer = await runDraft(page, appId);
+
+    expectRan(answer);
+    const record = onlyRecord(await echo.received());
+    expect(record.path, "the request path").toBe(`${echo.path}${GRAPHQL_PATH}`);
+    expect(record.headers[SHOPIFY_TOKEN_HEADER.toLowerCase()], "the access token of the data source").toBe(accessToken);
+    expect(record.headers["x-e2e-ds"], "the header of the data source").toBe(`e2e-ds-${id}`);
+    expect(record.headers["x-e2e-query"], "the header of the query").toBe(`e2e-q-${id}`);
   });
 
   test("D6d: a Shopify query header reaches the endpoint", async ({ page, apiUser, echo }) => {

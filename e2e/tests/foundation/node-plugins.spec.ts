@@ -1091,13 +1091,13 @@ test.describe("node-service sidecar helpers", { tag: [TAGS.NODE_SERVICE] }, () =
 
   test("every container the run script starts with `docker run -d` mounts a tmpfs over each volume its image declares, so the cleanup leaves no anonymous volume behind", () => {
     // Measured by hand with `docker inspect <image> --format '{{json .Config.Volumes}}'` on the images the script pins (the default APP_IMAGE, PLAYWRIGHT_IMAGE,
-    // POSTGRES_IMAGE, FIREBIRD_IMAGE, LIBSQL_IMAGE, COUCHDB_IMAGE, DYNAMODB_IMAGE and S3_IMAGE). An empty list is an image whose answer was `null`: it declares no volume.
+    // POSTGRES_IMAGE, FIREBIRD_IMAGE, LIBSQL_IMAGE, COUCHDB_IMAGE, DYNAMODB_IMAGE, S3_IMAGE and MYSQL_IMAGE). An empty list is an image whose answer was `null`: it declares no volume.
     // The S3 image (versity/versitygw) declares none either, yet its row lists two paths: they are directories the script chooses for the server (objects and the metadata
     // sidecar), mounted as tmpfs so that the objects live in memory and no layer or volume holds them; the test requires the same mount over them as over a declared volume.
     // Without a mount over a declared path Docker creates an anonymous volume per container, and the trap's container removal does not remove it.
     // The test needs no docker: when an image pin changes, measure again and change the facts below.
-    // `run_tests` is the one foreground container: the runner (PLAYWRIGHT_IMAGE, no declared volume) runs with `docker run --rm`, which removes the container
-    // together with any anonymous volume, so it needs no tmpfs; the test requires that `--rm`.
+    // `run_tests` and `prepare_run_tls` are the foreground containers: the runner (PLAYWRIGHT_IMAGE) and the one-shot keytool container (APP_IMAGE), neither with a
+    // declared volume, run with `docker run --rm`, which removes the container together with any anonymous volume, so they need no tmpfs; the test requires that `--rm`.
     const DECLARED_VOLUMES: Record<string, { constants: string[]; paths: string[]; detached: boolean }> = {
       start_app: { constants: [], paths: [], detached: true },
       start_echo: { constants: [], paths: [], detached: true },
@@ -1107,6 +1107,8 @@ test.describe("node-service sidecar helpers", { tag: [TAGS.NODE_SERVICE] }, () =
       start_couchdb: { constants: ["COUCHDB_DATA_DIR"], paths: ["/opt/couchdb/data"], detached: true },
       start_dynamodb: { constants: [], paths: [], detached: true },
       start_s3: { constants: ["S3_DATA_DIR", "S3_META_DIR"], paths: ["/data", "/meta"], detached: true },
+      start_mysql: { constants: ["MYSQL_DATA_DIR"], paths: ["/var/lib/mysql"], detached: true },
+      prepare_run_tls: { constants: [], paths: [], detached: false },
       run_tests: { constants: [], paths: [], detached: false },
     };
     const invocations = containerInvocations(RUN_SCRIPT);

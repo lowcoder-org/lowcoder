@@ -14,6 +14,11 @@ export interface RunFlags {
    */
   includeNodeServiceSidecars: boolean;
   /**
+   * Tests tagged `@sql-sidecar` (the Java data sources that need a database server of their own: MySQL): they need the run script to start that
+   * sidecar, which it does only for this flag. Default stack only.
+   */
+  includeSqlSidecars: boolean;
+  /**
    * Enterprise profile only: run SEC-E05 (`@enterprise-takeover`) and NOTHING else of the stack, because it replaces the
    * super admin's password. Ignored on the default profile (the test is `@enterprise` as well and never runs there).
    */
@@ -52,14 +57,15 @@ export function runFlagsFromEnv(env: Record<string, string | undefined>): RunFla
     includeSuperAdmin: !!env[RUN_FLAGS.INCLUDE_SUPERADMIN],
     includeEnterpriseTakeover: !!env[RUN_FLAGS.INCLUDE_ENTERPRISE_TAKEOVER],
     includeNodeServiceSidecars: !!env[RUN_FLAGS.INCLUDE_NODE_SERVICE_SIDECARS],
+    includeSqlSidecars: !!env[RUN_FLAGS.INCLUDE_SQL_SIDECARS],
     stackProfile: stackProfileFromEnv(env),
   };
 }
 
 /**
- * The tags a run leaves out. Default profile: each opt-in tag unless its own flag is set (the four flags are
+ * The tags a run leaves out. Default profile: each opt-in tag unless its own flag is set (the five flags are
  * independent), and always `@enterprise`, `@enterprise-takeover` and `@signup-disabled`. Signup-disabled profile: `@quarantine` unless its flag is set. Enterprise profile: `@quarantine` unless its flag is set,
- * and `@enterprise-takeover` unless ITS flag is set; the other three flags (insert-all, super admin, node-service sidecars) do not apply there (`@insert-all` and `@node-service-sidecar` tests are outside
+ * and `@enterprise-takeover` unless ITS flag is set; the other four flags (insert-all, super admin, node-service sidecars, SQL sidecars) do not apply there (`@insert-all`, `@node-service-sidecar` and `@sql-sidecar` tests are outside
  * the `@enterprise` selection anyway, and the super admin of that stack is a member of ONE workspace, so the D-47 capacity
  * limit behind `@superadmin` does not arise: SEC-E01 to E06a and SEC-E07a, E07b use it and carry the tag for the guard of
  * tests/foundation/run-selection.spec.ts).
@@ -79,6 +85,7 @@ export function excludedTags(flags: RunFlags): string[] {
     ...(flags.includeInsertAll ? [] : [TAGS.INSERT_ALL]),
     ...(flags.includeSuperAdmin ? [] : [TAGS.SUPERADMIN]),
     ...(flags.includeNodeServiceSidecars ? [] : [TAGS.NODE_SERVICE_SIDECAR]),
+    ...(flags.includeSqlSidecars ? [] : [TAGS.SQL_SIDECAR]),
     TAGS.ENTERPRISE,
     TAGS.ENTERPRISE_TAKEOVER,
     TAGS.SIGNUP_DISABLED,
@@ -87,7 +94,7 @@ export function excludedTags(flags: RunFlags): string[] {
 
 /**
  * The `grepInvert` of the Playwright config: one alternation of the excluded tags, `undefined` when nothing is left
- * out. Default profile, no flag: `/@quarantine|@insert-all|@superadmin|@node-service-sidecar|@enterprise|@enterprise-takeover|@signup-disabled/` (the default run);
+ * out. Default profile, no flag: `/@quarantine|@insert-all|@superadmin|@node-service-sidecar|@sql-sidecar|@enterprise|@enterprise-takeover|@signup-disabled/` (the default run);
  * in between, the alternation of the tags whose flag is not set, the two enterprise tags always last. Enterprise profile:
  * `/@quarantine|@enterprise-takeover/` by default, `/@quarantine/` with the takeover flag only, `/@enterprise-takeover/`
  * with the quarantine flag only. A test tagged with several opt-in tags runs only when all their flags are set (SEC-E05 carries

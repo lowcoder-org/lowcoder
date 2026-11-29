@@ -1,6 +1,7 @@
 import { DataSourcePlugin, PluginContext } from "lowcoder-sdk/dataSource";
 import _ from "lodash";
 import { ServiceError } from "../../common/error";
+import { BODY_RESERVED_HEADERS, userHeadersFor } from "../../common/outbound";
 import { ConfigToType } from "lowcoder-sdk/dataSource";
 
 const dataSourceConfig = {
@@ -98,12 +99,13 @@ const tursoPlugin: DataSourcePlugin<ActionDataType, DataSourceDataType> = {
     const url = _url.replace("libsql://", "https://");
     const { queryString, includeRaw } = actionData;
     
+    const own = {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${token}`
+    };
     const result = await fetch(`${url}/v2/pipeline`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${token}`
-      },
+      headers: { ...userHeadersFor(Object.keys(own), BODY_RESERVED_HEADERS), ...own },
       body: JSON.stringify({
         requests: [
           { type: "execute", stmt: { sql: queryString }},

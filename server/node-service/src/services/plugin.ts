@@ -13,6 +13,7 @@ import {
   PluginContext,
 } from "lowcoder-sdk/dataSource";
 import { badRequest, ServiceError } from "../common/error";
+import { headerRecordOf, OutboundSettings, runWithOutbound } from "../common/outbound";
 import { Request } from "express";
 
 function isReadOnlyArray(obj: any): obj is readonly any[] {
@@ -178,6 +179,15 @@ const pluginMetaOps: [string, (v: any) => any][] = [
   ["$.validateDataSourceConfig", removeFromJson],
   ["$.run", removeFromJson],
 ];
+/**
+ * Plugins whose clients cannot carry the user's headers, so the forms offer no "Headers" field for them: duckdb runs an
+ * embedded engine (no request at all), firebird speaks its wire protocol over TCP, and firebase-admin's Realtime Database
+ * and Firestore transports take no headers (their app is also shared by all queries).
+ */
+const PLUGINS_WITHOUT_OUTBOUND_HEADERS: ReadonlySet<string> = new Set(["duckdb", "firebird", "firebase"]);
+/** The mark of such a plugin in its meta data. */
+export const OUTBOUND_HEADERS_UNSUPPORTED = "unsupported";
+
 export function listPlugins(ctx: PluginContext, ids: string[] = []) {
   const pluginMetaList: DataSourcePluginMeta[] = [];
 
@@ -189,6 +199,7 @@ export function listPlugins(ctx: PluginContext, ids: string[] = []) {
     const pluginMeta = {
       ...plugin,
       shouldValidateDataSourceConfig: !!plugin.validateDataSourceConfig,
+      ...(PLUGINS_WITHOUT_OUTBOUND_HEADERS.has(plugin.id) ? { outboundHeaders: OUTBOUND_HEADERS_UNSUPPORTED } : {}),
     } as unknown as DataSourcePluginMeta;
 
     pluginMetaOps.forEach(([path, fn]) => {
@@ -201,6 +212,19 @@ export function listPlugins(ctx: PluginContext, ids: string[] = []) {
   return pluginMetaList;
 }
 
+/** The "Headers" list every plugin query has beside its action; its keys and values may hold expressions. */
+const QUERY_HEADERS_CONFIG = { type: "keyValueInput", key: "headers", label: "Headers", valueType: "string" } as const;
+
+/** The user's request settings of one plugin call; a setup request has no query headers. */
+function outboundOf(dataSourceConfig: any, queryHeaders: Record<string, string> = {}): OutboundSettings {
+  return { datasourceHeaders: headerRecordOf(dataSourceConfig?.headers), queryHeaders };
+}
+
+async function queryHeadersOf(dsl: any, context: EvalContext, dataSourceConfig: any): Promise<Record<string, string>> {
+  const rows = Array.isArray(dsl?.headers) ? dsl.headers.filter((row: unknown) => row !== null && typeof row === "object") : [];
+  return headerRecordOf(await evalToValue(QUERY_HEADERS_CONFIG, rows, context, dataSourceConfig));
+}
+
 export async function runPluginQuery(
   pluginName: string,
   dsl: any,
@@ -209,6 +233,17 @@ export async function runPluginQuery(
   pluginContext: PluginContext
 ) {
   const plugin = getPlugin(pluginName, pluginContext);
+  const outbound = outboundOf(dataSourceConfig, await queryHeadersOf(dsl, context, dataSourceConfig));
+  return runWithOutbound(outbound, () => runQuery(plugin, dsl, context, dataSourceConfig, pluginContext));
+}
+
+async function runQuery(
+  plugin: DataSourcePlugin,
+  dsl: any,
+  context: EvalContext,
+  dataSourceConfig: any,
+  pluginContext: PluginContext
+) {
   const queryConfig = await getQueryConfig(plugin, dataSourceConfig);
   const action = await evalToValue(queryConfig, dsl, context, dataSourceConfig);
 
@@ -244,8 +279,8 @@ export async function validatePluginDataSourceConfig(
     throw new ServiceError(`plugin not define validateDataSourceConfig func: ${pluginName}`, 400);
   }
 
-  const result = await plugin.validateDataSourceConfig(dataSourceConfig, pluginContext);
-  return result;
+  const validate = plugin.validateDataSourceConfig;
+  return runWithOutbound(outboundOf(dataSourceConfig), async () => validate(dataSourceConfig, pluginContext));
 }
 
 export async function getDynamicConfigDef(
@@ -267,5 +302,5 @@ export async function getDynamicConfigDef(
   if (!isDynamicConfig(targetConfig)) {
     throw badRequest(`Target field is not a dynamic config`);
   }
-  return targetConfig(dataSourceConfig);
+  return runWithOutbound(outboundOf(dataSourceConfig), async () => targetConfig(dataSourceConfig));
 }

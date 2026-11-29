@@ -1,6 +1,7 @@
 import nock from "nock";
 import { ServiceError } from "../../common/error";
 import supabasePlugin from "./index";
+import { runWithOutbound } from "../../common/outbound";
 import run from "./run";
 
 /**
@@ -396,5 +397,24 @@ describe("signed URL lifetime", () => {
       .reply(STATUS_OK, { signedURL: `/object/sign/${BUCKET}/s.txt?token=tok` });
     await run(act({ actionName: "uploadData", bucket: BUCKET, fileName: "s.txt", data: "QQ==", contentType: "text/plain", returnSignedUrl: true }), dataSource);
     expect(signBody.expiresIn).toBe(SIGNED_URL_SECONDS);
+  });
+});
+
+describe("run with the headers of the data source and the query", () => {
+  test("they reach the storage API below the key headers of the plugin", async () => {
+    let received: Record<string, any> = {};
+    storage()
+      .get(`${STORAGE}/bucket`)
+      .reply(function () {
+        received = this.req.headers;
+        return [STATUS_OK, []];
+      });
+    const settings = { datasourceHeaders: { apikey: "wrong", "X-Ds": "d" }, queryHeaders: { "X-Query": "q" } };
+
+    await runWithOutbound(settings, () => run(act({ actionName: "listBuckets" }), dataSource));
+
+    expect([received.apikey].flat()).not.toContain("wrong");
+    expect([received["x-ds"]].flat()).toEqual(["d"]);
+    expect([received["x-query"]].flat()).toEqual(["q"]);
   });
 });

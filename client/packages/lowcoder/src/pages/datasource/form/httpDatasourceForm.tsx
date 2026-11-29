@@ -24,20 +24,32 @@ import { useHostCheck } from "./useHostCheck";
 import { useSelector } from "react-redux";
 import { getUser } from "redux/selectors/usersSelectors";
 
-export const AuthTypeOptions = [
-  { label: "None", value: "NO_AUTH" },
-  { label: "Basic", value: "BASIC_AUTH" },
-  { label: "Digest", value: "DIGEST_AUTH" },
-  { label: "OAuth 2.0 (Inherit from login)", value: "OAUTH2_INHERIT_FROM_LOGIN" },
-  // { label: "OAuth 2.0", value: "oAuth2" },
+export const AUTH_TYPE_VALUES = [
+  "NO_AUTH",
+  "BASIC_AUTH",
+  "DIGEST_AUTH",
+  "OAUTH2_INHERIT_FROM_LOGIN",
+  // "oAuth2",
 ] as const;
+
+export type AuthType = (typeof AUTH_TYPE_VALUES)[number];
+
+/** The authentication types of the HTTP, GraphQL and plugin data source forms, in the UI language. */
+export function authTypeOptions() {
+  const labels: Record<AuthType, string> = {
+    NO_AUTH: trans("query.authTypeNone"),
+    BASIC_AUTH: trans("query.authTypeBasic"),
+    DIGEST_AUTH: trans("query.authTypeDigest"),
+    OAUTH2_INHERIT_FROM_LOGIN: trans("query.authTypeOAuth2InheritFromLogin"),
+  };
+  return AUTH_TYPE_VALUES.map((value) => ({ label: labels[value], value }));
+}
 
 const OAuthGrantTypeOptions = [
   { label: "Authorization Code", value: "authorization_code" },
   { label: "Client Credentials", value: "client_credentials" },
 ] as const;
 
-export type AuthType = ValueFromOption<typeof AuthTypeOptions>;
 export type HttpOAuthGrantType = ValueFromOption<typeof OAuthGrantTypeOptions>;
 
 const UrlRules: Rule[] = [
@@ -171,7 +183,7 @@ export const HttpDatasourceForm = (props: DatasourceFormProps) => {
         <FormSelectItem
           name={"authConfigType"}
           label={trans("query.authenticationType")}
-          options={AuthTypeOptions}
+          options={authTypeOptions()}
           initialValue={datasourceConfig?.authConfig?.type ?? "NO_AUTH"}
           afterChange={(value) => setAuthType(value)}
           labelWidth={142}

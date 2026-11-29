@@ -5,7 +5,8 @@ import nock from "nock";
 import { parse as parseYaml } from "yaml";
 import "../common/logger";
 import { ServiceError } from "../common/error";
-import { ConfigKeySplit } from "./openApi/util";
+import { runWithOutbound } from "../common/outbound";
+import { ConfigKeySplit, getOperationId } from "./openApi/util";
 
 import apiTemplate from "./apiTemplate";
 import asana from "./asana";
@@ -862,5 +863,72 @@ describe("hello-world plugin (unregistered demo)", () => {
 
   test("declares the two actions it can run", () => {
     expect((helloWorld.queryConfig as any).actions.map((a: any) => a.actionName)).toEqual(["add", "join"]);
+  });
+});
+
+describe("a wrapper's fixed header and the user's headers", () => {
+  test("uiPath's own Authorization beats the data source's, whose other headers are sent", async () => {
+    const server = "http://uipath.test";
+    let received: Record<string, any> = {};
+    nock(server)
+      .get(/\/odata\/Folders/)
+      .reply(function () {
+        received = this.req.headers;
+        return [200, {}, { "content-type": "application/json" }];
+      });
+    const settings = { datasourceHeaders: { authorization: "from-datasource", "X-E2E": "d" }, queryHeaders: {} };
+
+    await runWithOutbound(settings, () => uiPath.run({ actionName: "Folders_Get" } as any, { serverURL: server, "Authorization.value": "own-token" } as any, {} as any));
+
+    expect([received.authorization].flat()).toEqual(["Bearer own-token"]);
+    expect([received["x-e2e"]].flat()).toEqual(["d"]);
+  });
+});
+
+describe("lowcoder: corrected action texts", () => {
+  /** Operation ids the bundled specs misspell: the id stays (saved queries store it), the label is spelled right. */
+  const MISSPELLED = { listLibrartQueriesByOrg: "ListLibraryQueriesByOrg", deleteLibrartQueryRecord: "DeleteLibraryQueryRecord" };
+  /** Operation ids that say the opposite of what the endpoint answers. */
+  const INVERTED = {
+    listApplicationRecords: { label: "GetApplicationRecord", description: "Get one Application Record by application and record ID" },
+    getApplicationRecord: { label: "ListApplicationRecords", description: "List the Application Records of an application" },
+  };
+  const VERSIONS = [
+    { specVersion: "v1.0", inverted: false },
+    { specVersion: "v1.1", inverted: false },
+    { specVersion: "v1.2", inverted: true },
+    { specVersion: "v1.3", inverted: true },
+  ];
+
+  test.each(VERSIONS)("$specVersion", async ({ specVersion, inverted }) => {
+    const { actions } = await queryConfigOf(lowcoder, { specVersion });
+    const byName = new Map<string, Json>(actions.map((action: Json) => [action.actionName, action]));
+    const corrected = { ...MISSPELLED, ...(inverted ? INVERTED : {}) };
+
+    for (const [actionName, label] of Object.entries(MISSPELLED)) {
+      expect([actionName, byName.get(actionName)?.label]).toEqual([actionName, label]);
+    }
+    for (const [actionName, text] of Object.entries(INVERTED)) {
+      if (inverted) {
+        expect([actionName, byName.get(actionName)?.label, byName.get(actionName)?.description]).toEqual([actionName, text.label, text.description]);
+      } else {
+        expect([actionName, byName.has(actionName)]).toEqual([actionName, false]);
+      }
+    }
+    // every other action keeps the label derived from its operation id
+    const others = actions.filter((action: Json) => !Object.keys(corrected).includes(action.actionName));
+    console.log(`[lowcoder ${specVersion}] ${actions.length} actions, ${actions.length - others.length} with corrected texts`);
+    expect(others.length).toBe(actions.length - Object.keys(corrected).length);
+    // derived from the id as the spec writes it, which can differ from the action name (a leading space becomes "_")
+    const spec = JSON.parse(fs.readFileSync(path.join(PLUGINS_DIR, "lowcoder", `lowcoder.spec-${specVersion}.json`), "utf8"));
+    const derived = new Map<string, string>();
+    for (const [route, methods] of Object.entries<Json>(spec.paths)) {
+      for (const [method, operation] of Object.entries<Json>(methods)) {
+        derived.set(getOperationId(operation as any, route, method), _.upperFirst(operation.operationId));
+      }
+    }
+    expect(others.map((action: Json) => [action.actionName, action.label])).toEqual(
+      others.map((action: Json) => [action.actionName, derived.get(action.actionName)])
+    );
   });
 });

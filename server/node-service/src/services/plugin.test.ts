@@ -1,5 +1,16 @@
 import _ from "lodash";
-import { evalCodeToValue, evalToValue, getPlugin, listPlugins, runPluginQuery } from "./plugin";
+import { currentOutbound } from "../common/outbound";
+import plugins from "../plugins";
+import {
+  evalCodeToValue,
+  evalToValue,
+  getDynamicConfigDef,
+  getPlugin,
+  listPlugins,
+  OUTBOUND_HEADERS_UNSUPPORTED,
+  runPluginQuery,
+  validatePluginDataSourceConfig,
+} from "./plugin";
 
 const action1 = {
   actionName: "action1",
@@ -242,4 +253,68 @@ test("B16: a saved query naming a removed AppConfig action is a 400 from the que
   } finally {
     runSpy.mockRestore();
   }
+});
+
+describe("the user's request headers around a plugin call", () => {
+  const PLUGIN_ID = "e2eOutboundProbe";
+  const CTX = { languages: ["en"] };
+  const seen: Record<string, unknown> = {};
+  const probe: any = {
+    id: PLUGIN_ID,
+    queryConfig: async () => {
+      seen.queryConfig = currentOutbound();
+      return { type: "query", actions: [{ actionName: "read", params: [] }] };
+    },
+    dataSourceConfig: {
+      extra: async () => ({ seen: currentOutbound() }),
+    },
+    validateDataSourceConfig: async () => ({ success: true, seen: currentOutbound() }),
+    run: async () => currentOutbound(),
+  };
+  const dataSource = { headers: [{ key: "X-Ds", value: "{{ literal }}" }] };
+
+  beforeAll(() => {
+    (plugins as any[]).push(probe);
+  });
+  afterAll(() => {
+    (plugins as any[]).splice((plugins as any[]).indexOf(probe), 1);
+  });
+
+  test("a query runs with its evaluated headers and the data source's literal ones, its configuration too", async () => {
+    const queryDsl = { actionName: "read", headers: [{ key: "X-{{ part }}", value: "q-{{ id }}" }, null] };
+    const values = [
+      { key: " part ", value: "Query" },
+      { key: " id ", value: 7 },
+    ];
+
+    const { result } = await runPluginQuery(PLUGIN_ID, queryDsl, values, { ...dataSource }, CTX);
+
+    const expected = { datasourceHeaders: { "X-Ds": "{{ literal }}" }, queryHeaders: { "X-Query": "q-7" } };
+    expect(result).toEqual(expected);
+    expect(seen.queryConfig).toEqual(expected);
+  });
+
+  test("query headers that are not a list are ignored", async () => {
+    const { result } = await runPluginQuery(PLUGIN_ID, { actionName: "read", headers: "X: 1" }, [], { headers: {} }, CTX);
+    expect(result).toEqual({ datasourceHeaders: {}, queryHeaders: {} });
+  });
+
+  test("the connection test and a dynamic configuration see the data source's headers only", async () => {
+    const expected = { datasourceHeaders: { "X-Ds": "{{ literal }}" }, queryHeaders: {} };
+    const validated: any = await validatePluginDataSourceConfig(PLUGIN_ID, dataSource, CTX);
+    const dynamic: any = await getDynamicConfigDef(PLUGIN_ID, "$.dataSourceConfig.extra", dataSource, CTX);
+    expect(validated.seen).toEqual(expected);
+    expect(dynamic.seen).toEqual(expected);
+    expect(currentOutbound()).toBeUndefined();
+  });
+});
+
+describe("listPlugins and the plugins that can send no headers", () => {
+  test("marks exactly duckdb, firebird and firebase", () => {
+    const metas = listPlugins({ languages: ["en"] }) as unknown as { id: string; outboundHeaders?: string }[];
+    const marked = metas.filter((meta) => meta.outboundHeaders !== undefined);
+    expect(marked.map((meta) => meta.id).sort()).toEqual(["duckdb", "firebase", "firebird"]);
+    expect(new Set(marked.map((meta) => meta.outboundHeaders))).toEqual(new Set([OUTBOUND_HEADERS_UNSUPPORTED]));
+    expect(metas.length).toBeGreaterThan(marked.length);
+  });
 });

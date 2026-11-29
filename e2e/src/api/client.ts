@@ -40,6 +40,7 @@ import {
   orgRemoveMemberPath,
   orgRolePath,
   publicToAllPath,
+  publicToMarketplacePath,
   publishPath,
   recyclePath,
   restorePath,
@@ -54,6 +55,7 @@ import {
   type AppRole,
   type OrgRole,
 } from "../constants";
+import type { MysqlConnection } from "../datasource/mysql";
 
 /** A Lowcoder API call that did not answer with `code === API_OK`. The message carries the response body. */
 export class LowcoderApiError extends Error {
@@ -291,6 +293,14 @@ export async function setPublicToAll(request: APIRequestContext, appId: string, 
   );
 }
 
+/** Lists the app in the marketplace of the instance, or takes it out; the server shows it there only while it is also public. */
+export async function setPublicToMarketplace(request: APIRequestContext, appId: string, publicToMarketplace: boolean): Promise<void> {
+  await unwrap<unknown>(
+    `set public-to-marketplace of ${appId}`,
+    await request.put(publicToMarketplacePath(appId), { data: { publicToMarketplace } }),
+  );
+}
+
 export interface AppSummary {
   applicationId: string;
   name: string;
@@ -395,6 +405,37 @@ export async function createPostgresDatasource(
       },
     }),
   );
+  return data.id;
+}
+
+/** The request body of a MySQL data source: no SSL (the sidecar of the run), no extra parameters. */
+export function mysqlDatasourceBody(params: { orgId: string; name: string; connection: MysqlConnection }): object {
+  return {
+    name: params.name,
+    type: "mysql",
+    organizationId: params.orgId,
+    datasourceConfig: { ...params.connection, usingSsl: false, extParams: {} },
+  };
+}
+
+/** Creates a MySQL data source in the workspace; returns its id. */
+export async function createMysqlDatasource(
+  request: APIRequestContext,
+  params: { orgId: string; name: string; connection: MysqlConnection },
+): Promise<string> {
+  const data = await unwrap<{ id: string }>(`create datasource ${params.name}`, await request.post(API_PATHS.DATASOURCES, { data: mysqlDatasourceBody(params) }));
+  return data.id;
+}
+
+/** The request body of an SMTP data source without credentials; `tlsMode` is sent only when given. */
+export function smtpDatasourceBody(params: { orgId: string; name: string; host: string; port: number; tlsMode?: string }): object {
+  const { orgId, name, host, port, tlsMode } = params;
+  return { name, type: "smtp", organizationId: orgId, datasourceConfig: { host, port, ...(tlsMode === undefined ? {} : { tlsMode }) } };
+}
+
+/** Creates an SMTP data source in the workspace; returns its id. */
+export async function createSmtpDatasource(request: APIRequestContext, params: Parameters<typeof smtpDatasourceBody>[0]): Promise<string> {
+  const data = await unwrap<{ id: string }>(`create datasource ${params.name}`, await request.post(API_PATHS.DATASOURCES, { data: smtpDatasourceBody(params) }));
   return data.id;
 }
 

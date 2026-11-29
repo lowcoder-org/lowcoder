@@ -134,6 +134,10 @@ public class ClickHouseResultContractTest {
         cases.put("selectWithRepeatedLabel", () -> List.of(new Rows(FakeJdbc.resultSet(columns, List.of(
                 Arrays.asList(new BigInteger("18446744073709551615"), "žluť", 7, new BigDecimal("1.50"),
                         java.sql.Date.valueOf("2024-02-29"), List.of("a", "b")))))));
+        cases.put("selectUnsafeIntegers", () -> List.of(new Rows(FakeJdbc.resultSet(
+                List.of(new Column("big", "UInt64"), new Column("bigs", "Array(UInt64)")),
+                List.of(Arrays.asList(new BigInteger("18446744073709551615"),
+                        new BigInteger[] {new BigInteger("18446744073709551615"), BigInteger.ONE}))))));
         cases.put("insert", () -> List.of(new UpdateCount(3, null)));
         cases.put("noUpdateCount", () -> List.of(new UpdateCount(FakeJdbc.NO_UPDATE_COUNT, null)));
         return cases;

@@ -3,6 +3,7 @@ import SwaggerClient from "swagger-client";
 import SwaggerParser from "@apidevtools/swagger-parser";
 import openApiPlugin, { runOpenApi } from ".";
 import { ServiceError } from "../../common/error";
+import { runWithOutbound } from "../../common/outbound";
 import { ConfigKeySplit } from "./util";
 
 const TEST_TIMEOUT_MS = 30000;
@@ -553,5 +554,37 @@ describe("openApi plugin object", () => {
         openApiPlugin.dataSourceConfig.extra!({ url: "file:///etc/passwd", serverURL: "" } as any)
       ).rejects.toMatchObject({ code: STATUS_BAD_REQUEST });
     });
+  });
+});
+
+describe("runOpenApi with the headers of the data source and the query", () => {
+  test("a header of the operation beats the query and the data source, and the query beats the data source", async () => {
+    const spec: any = {
+      swagger: "2.0",
+      info: { title: "t", version: "1" },
+      host: "old.test",
+      schemes: ["http"],
+      paths: { "/h": { get: { operationId: "getH", parameters: [{ name: "X-E2E-Key", in: "header", type: "string" }], ...okResponse } } },
+    };
+    let received: Record<string, any> = {};
+    nock(OLD_HOST)
+      .get("/h")
+      .reply(function () {
+        received = this.req.headers;
+        return [STATUS_OK, {}, { "content-type": MEDIA_JSON }];
+      });
+    const settings = {
+      datasourceHeaders: { "X-E2E-Key": "from-datasource", "X-E2E-Shared": "from-datasource", "X-E2E-Datasource-Only": "d" },
+      queryHeaders: { "x-e2e-key": "from-query", "X-E2E-Shared": "from-query" },
+    };
+
+    await runWithOutbound(settings, () =>
+      runOpenApi({ actionName: "getH", [keyOf("header", "X-E2E-Key")]: "from-operation" } as any, { url: "", serverURL: "" } as any, spec)
+    );
+
+    const first = (name: string) => [received[name]].flat()[0];
+    expect(first("x-e2e-key")).toBe("from-operation");
+    expect(first("x-e2e-shared")).toBe("from-query");
+    expect(first("x-e2e-datasource-only")).toBe("d");
   });
 });

@@ -71,6 +71,26 @@ public class SmtpDatasourceConfigTest {
         assertNull(replaced.getUsername(), "the user always comes from the update");
     }
 
+    @Test
+    public void mergeTakesTheTlsModeFromTheUpdate() {
+        SmtpDatasourceConfig stored = config(Map.of("host", HOST, "tlsMode", "SSL_TLS"));
+        SmtpDatasourceConfig changed = (SmtpDatasourceConfig) stored.mergeWithUpdatedConfig(config(Map.of("host", HOST, "tlsMode", "STARTTLS_REQUIRED")));
+        assertEquals("STARTTLS_REQUIRED", changed.getTlsMode());
+        SmtpDatasourceConfig removed = (SmtpDatasourceConfig) stored.mergeWithUpdatedConfig(config(Map.of("host", HOST)));
+        assertNull(removed.getTlsMode(), "the mode always comes from the update");
+        assertEquals(SmtpTlsMode.STARTTLS, removed.getTlsModeOrDefault());
+    }
+
+    @Test
+    public void validateConfigNamesAnUnknownTlsMode() {
+        for (String valid : new String[] {"STARTTLS", "STARTTLS_REQUIRED", "SSL_TLS", "", "  "}) {
+            assertEquals(Set.of(), engine.validateConfig(config(Map.of("host", HOST, "tlsMode", valid))), "'" + valid + "'");
+        }
+        for (String invalid : new String[] {"TLS9", "ssl_tls"}) {
+            assertEquals(Set.of("INVALID_SMTP_TLS_MODE"), engine.validateConfig(config(Map.of("host", HOST, "tlsMode", invalid))), invalid);
+        }
+    }
+
     /** A config of another datasource type. */
     static final class Foreign implements DatasourceConnectionConfig {
         @Override

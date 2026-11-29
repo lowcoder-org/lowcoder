@@ -39,8 +39,9 @@ jest.mock("ali-oss", () => {
     listV2(query: Recorded, options: Recorded) {
       return mockOss.listV2(query, options);
     }
-    putStream(name: string, stream: Readable) {
-      return mockOss.putStream(name, stream);
+    // every argument is passed on, so a test sees whether the call carried options
+    putStream(...args: [name: string, stream: Readable, options?: Recorded]) {
+      return mockOss.putStream(...args);
     }
     signatureUrl(name: string) {
       return mockOss.signatureUrl(name);
@@ -516,5 +517,45 @@ describe("validateDataSourceConfig", () => {
     const { plugin } = load();
     mockOss.assumeRole.mockRejectedValue(new Error(STS_FAILURE));
     expect(await plugin.validateDataSourceConfig(dataSource)).toEqual({ success: false, message: expect.stringContaining(STS_FAILURE) });
+  });
+});
+
+describe("custom headers of the data source and the query", () => {
+  const HEADERS = {
+    dataSource: [{ key: "X-Datasource", value: "from-datasource" }],
+    query: [
+      { key: "X-Query", value: "from-query" },
+      { key: "x-oss-meta-e2e", value: "query" },
+      { key: "Content-Type", value: "application/x-user" },
+      { key: "User-Agent", value: "from-query" },
+      { key: "x-oss-security-token", value: "from-query" },
+    ],
+  };
+  const SENT = { "X-Datasource": "from-datasource", "X-Query": "from-query", "x-oss-meta-e2e": "query" };
+
+  /** `runPluginQuery` of the plugin service, loaded fresh like the plugin modules above. */
+  function loadService(): typeof import("../../services/plugin") {
+    let service!: typeof import("../../services/plugin");
+    jest.isolateModules(() => {
+      service = require("../../services/plugin");
+    });
+    return service;
+  }
+  const runWithHeaders = (actionName: string, action: Record<string, unknown>) =>
+    loadService().runPluginQuery("oss", { actionName, action, headers: HEADERS.query }, [], { ...dataSource, headers: HEADERS.dataSource }, { languages: ["en"] } as any);
+
+  test("listObjects passes them to listV2; a user Content-Type is sent, a user User-Agent or security token is not", async () => {
+    mockOss.listV2.mockResolvedValue({ objects: [] });
+    await runWithHeaders("listObjects", { bucket: BUCKET, prefix: "", delimiter: "", limit: "10" });
+    expect(mockOss.listV2).toHaveBeenCalledTimes(1);
+    expect(mockOss.listV2.mock.calls[0][1]).toEqual({ headers: { ...SENT, "Content-Type": "application/x-user" } });
+  });
+
+  test("uploadData passes them to putStream, without the user's Content-Type (ali-oss derives it from the name)", async () => {
+    mockOss.putStream.mockResolvedValue({});
+    mockOss.signatureUrl.mockReturnValue("https://signed.example");
+    await runWithHeaders("uploadData", { bucket: BUCKET, fileName: "file.txt", data: "aGVsbG8=" });
+    expect(mockOss.putStream).toHaveBeenCalledTimes(1);
+    expect(mockOss.putStream.mock.calls[0][2]).toEqual({ headers: SENT });
   });
 });

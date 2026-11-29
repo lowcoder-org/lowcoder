@@ -73,7 +73,10 @@
       "/0/interval" : "java.lang.String",
       "/0/uuid" : "java.util.UUID",
       "/0/numeric" : "java.math.BigDecimal",
-      "/0/int8" : "java.lang.Long",
+      "/0/int8" : "java.lang.String",
+      "/0/int8$safe" : "java.lang.Long",
+      "/0/_int8" : "[Ljava.lang.Object;",
+      "/0/numeric$wholeUnsafe" : "java.lang.String",
       "/0/float8" : "java.lang.Double",
       "/0/bool" : "java.lang.Boolean",
       "/0/bytea" : "[B"
@@ -88,8 +91,8 @@
       "/0/json" : [ "zeta", "int", "negativeInt", "intMax", "intMaxPlusOne", "intMinMinusOne", "longMax", "longMaxPlusOne", "longMinMinusOne", "decimal", "trailingZeroDecimal", "zeroPointZero", "negativeZero", "exponent", "exponentUpperCase", "negativeExponent", "longDecimal", "true", "false", "null", "emptyObject", "emptyArray", "nested", "unicode", "escapes", "key with escaped name", "alpha" ],
       "/0/jsonb" : [ "zeta", "alpha" ],
       "/0/json$array/2" : [ "three" ],
-      "/0" : [ "json", "jsonb", "json$array", "json$scalar", "json$null", "_int4", "_text", "_numeric", "citext", "timestamptz", "timestamp", "date", "time", "timetz", "interval", "uuid", "numeric", "int8", "float8", "bool", "bytea" ]
+      "/0" : [ "json", "jsonb", "json$array", "json$scalar", "json$null", "_int4", "_text", "_numeric", "citext", "timestamptz", "timestamp", "date", "time", "timetz", "interval", "uuid", "numeric", "int8", "int8$safe", "_int8", "numeric$wholeUnsafe", "float8", "bool", "bytea" ]
     }
   },
-  "written" : {"queryCode":"OK","data":[{"json":{"zeta":"first key, so that sorted output would differ from input order","int":1,"negativeInt":-40003,"intMax":2147483647,"intMaxPlusOne":2147483648,"intMinMinusOne":-2147483649,"longMax":9223372036854775807,"longMaxPlusOne":9223372036854775808,"longMinMinusOne":-9223372036854775809,"decimal":1.5,"trailingZeroDecimal":1.5,"zeroPointZero":0.0,"negativeZero":0,"exponent":100.0,"exponentUpperCase":100.0,"negativeExponent":0.0025,"longDecimal":0.1,"true":true,"false":false,"null":null,"emptyObject":{},"emptyArray":[],"nested":{"array":[1,"two",[3,{"four":4.0}],null,true,3000000001],"object":{"z":1,"a":{"deeper":[[],{}]}}},"unicode":"žluťoučký kůň 🐎 中文","escapes":"é \u0000 \n \t \" \\ / 😀","key with escaped name":"escaped key","alpha":"last key"},"jsonb":{"zeta":1,"alpha":[1.5,3000000001,null]},"json$array":[1,"two",{"three":3.0}],"json$scalar":"žluť","json$null":null,"_int4":[1,null,3],"_text":["a","žluť"],"_numeric":[1.50],"citext":"Case Insensitive","timestamptz":"2024-02-29T13:14:15.123+05:30","timestamp":"2024-02-29 13:14:15","date":"2024-02-29","time":"13:14:15","timetz":"13:14:15+02","interval":"1 years 2 mons 3 days 4 hours 5 mins 6.5 secs","uuid":"123e4567-e89b-12d3-a456-426614174000","numeric":10.50,"int8":9223372036854775807,"float8":0.1,"bool":true,"bytea":"AAH/"}],"success":true}
+  "written" : {"queryCode":"OK","data":[{"json":{"zeta":"first key, so that sorted output would differ from input order","int":1,"negativeInt":-40003,"intMax":2147483647,"intMaxPlusOne":2147483648,"intMinMinusOne":-2147483649,"longMax":9223372036854775807,"longMaxPlusOne":9223372036854775808,"longMinMinusOne":-9223372036854775809,"decimal":1.5,"trailingZeroDecimal":1.5,"zeroPointZero":0.0,"negativeZero":0,"exponent":100.0,"exponentUpperCase":100.0,"negativeExponent":0.0025,"longDecimal":0.1,"true":true,"false":false,"null":null,"emptyObject":{},"emptyArray":[],"nested":{"array":[1,"two",[3,{"four":4.0}],null,true,3000000001],"object":{"z":1,"a":{"deeper":[[],{}]}}},"unicode":"žluťoučký kůň 🐎 中文","escapes":"é \u0000 \n \t \" \\ / 😀","key with escaped name":"escaped key","alpha":"last key"},"jsonb":{"zeta":1,"alpha":[1.5,3000000001,null]},"json$array":[1,"two",{"three":3.0}],"json$scalar":"žluť","json$null":null,"_int4":[1,null,3],"_text":["a","žluť"],"_numeric":[1.50],"citext":"Case Insensitive","timestamptz":"2024-02-29T13:14:15.123+05:30","timestamp":"2024-02-29 13:14:15","date":"2024-02-29","time":"13:14:15","timetz":"13:14:15+02","interval":"1 years 2 mons 3 days 4 hours 5 mins 6.5 secs","uuid":"123e4567-e89b-12d3-a456-426614174000","numeric":10.50,"int8":"9223372036854775807","int8$safe":42,"_int8":["9223372036854775807",42],"numeric$wholeUnsafe":"12345678901234567890","float8":0.1,"bool":true,"bytea":"AAH/"}],"success":true}
 }
