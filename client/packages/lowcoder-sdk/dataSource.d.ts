@@ -335,6 +335,8 @@ export interface DataSourcePluginMeta extends DataSourcePluginBasicInfo {
   >;
   queryConfig: DynamicConfigObject | QueryConfig;
   shouldValidateDataSourceConfig: boolean;
+  /** Set when the plugin's client cannot carry headers: the forms then offer none. */
+  outboundHeaders?: "unsupported";
 }
 
 export interface DynamicConfigObject {

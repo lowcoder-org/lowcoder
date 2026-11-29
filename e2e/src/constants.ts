@@ -37,6 +37,8 @@ export const API_PATHS = {
   BUNDLE_LIST: "/api/bundles/list",
   FOLDERS: "/api/folders",
   FOLDER_ELEMENTS: "/api/folders/elements",
+  /** The local marketplace feed. */
+  MARKETPLACE_APPS: "/api/applications/marketplace-apps",
   ORGANIZATIONS: "/api/organizations",
   GROUPS: "/api/groups",
   GROUP_LIST: "/api/groups/list",
@@ -90,6 +92,15 @@ export const ECHO_IP_ENV = "E2E_ECHO_IP";
 
 /** The control routes of the echo sidecar; every other path is recorded and answered `{}`. */
 export const ECHO_PATHS = { HEALTH: "/__e2e/health", REQUESTS: "/__e2e/requests", MAILS: "/__e2e/mails", ANSWERS: "/__e2e/answers" } as const;
+/** The mail ports of the echo sidecar: plain, implicit TLS with the certificate the app trusts, and with one it does not. Equal MAIL_PORT, SMTPS_PORT and SMTPS_UNTRUSTED_PORT of scripts/run-in-docker.sh. */
+export const ECHO_PORTS = { MAIL: 2525, SMTPS: 2465, SMTPS_UNTRUSTED: 2466 } as const;
+/** The `transport` of a message of the mail sink (scripts/echo-server.js). */
+export const MAIL_TRANSPORT = { PLAIN: "smtp", IMPLICIT_TLS: "smtps" } as const;
+export type MailTransport = (typeof MAIL_TRANSPORT)[keyof typeof MAIL_TRANSPORT];
+/** The SAN of the run's TLS certificates: the echo's alias on the run network. */
+export const SMTPS_SERVER_NAME = "e2e-echo";
+/** The run's TLS material as scripts/run-in-docker.sh hands it to the runner. */
+export const TLS_MATERIAL_ENV = { DIR: "E2E_TLS_DIR", PFX_PASSWORD: "E2E_SMTPS_PFX_PASSWORD" } as const;
 
 /** Path prefix of the echo targets: a test's own target is `<ECHO_TARGET_PREFIX><worker>-<unique id>`, so parallel tests never read each other's records. */
 export const ECHO_TARGET_PREFIX = "/t/";
@@ -141,12 +152,17 @@ export function publishPath(appId: string): string {
 export const APP_PAGE = {
   EDIT: (appId: string) => `/apps/${appId}/edit`,
   VIEW: (appId: string) => `/apps/${appId}/view`,
+  PREVIEW: (appId: string) => `/apps/${appId}/preview`,
+  ADMIN: (appId: string) => `/apps/${appId}/admin`,
+  VIEW_MARKETPLACE: (appId: string) => `/apps/${appId}/view_marketplace`,
 } as const;
 
 export const UI_PATHS = {
   REGISTER: "/user/auth/register",
   APP_LIST_PATH: "/apps",
   APP_LIST: /\/apps/,
+  TRASH: "/trash",
+  MARKETPLACE: "/marketplace",
   LOGIN: /\/user\/auth\/login/,
   /** Where a visitor who may not see an app lands: the sign-in page of the app's workspace. */
   LOGIN_IN_ORG: /\/org\/[^/]+\/auth\/login/,
@@ -240,6 +256,11 @@ export const TAGS = {
    * `E2E_INCLUDE_NODE_SERVICE_SIDECARS` (see src/run-selection.ts and scripts/run-in-docker.sh).
    */
   NODE_SERVICE_SIDECAR: "@node-service-sidecar",
+  /**
+   * Opt-in like `@node-service-sidecar`: a Java data source test that needs a real database server of its own (today MySQL). Out of the
+   * default run, in only with `E2E_INCLUDE_SQL_SIDECARS` (see src/run-selection.ts and scripts/run-in-docker.sh).
+   */
+  SQL_SIDECAR: "@sql-sidecar",
 } as const;
 
 /** Environment variables that widen the run beyond the default selection (read by playwright.config.ts). */
@@ -254,6 +275,8 @@ export const RUN_FLAGS = {
    * their `@node-service-sidecar` tests. Without it the run starts none of them.
    */
   INCLUDE_NODE_SERVICE_SIDECARS: "E2E_INCLUDE_NODE_SERVICE_SIDECARS",
+  /** Default stack only: also start the MySQL sidecar and run the `@sql-sidecar` tests. Without it the run starts none. */
+  INCLUDE_SQL_SIDECARS: "E2E_INCLUDE_SQL_SIDECARS",
 } as const;
 
 /** Environment variable that picks the stack a run is made for; `run-in-docker.sh` sets it for the runner (read by playwright.config.ts). */
@@ -304,6 +327,20 @@ export const POSTGRES = {
   DATABASE: "shop",
   USERNAME: "postgres",
   PASSWORD: "e2e-postgres-password",
+} as const;
+
+/**
+ * The MySQL sidecar that scripts/run-in-docker.sh starts on the run's network ONLY when `E2E_INCLUDE_SQL_SIDECARS` is set (data of
+ * fixtures/mysql/init.sql). The run script passes the host name (the sidecar's network alias); the rest is fixed there and must equal the
+ * `MYSQL_*` values of the script. The password is the throw-away one of the sidecar (the container is removed when the run ends): never a
+ * real secret.
+ */
+export const MYSQL = {
+  HOST_ENV: "E2E_MYSQL_HOST",
+  PORT: 3306,
+  DATABASE: "e2e",
+  USERNAME: "root",
+  PASSWORD: "e2e-mysql-password",
 } as const;
 
 /**

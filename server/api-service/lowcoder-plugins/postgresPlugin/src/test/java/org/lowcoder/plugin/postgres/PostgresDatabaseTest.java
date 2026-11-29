@@ -244,7 +244,8 @@ public class PostgresDatabaseTest {
                       timestamptz '2024-02-29 13:14:15.123+05:30' as tz, timestamp '2024-02-29 13:14:15.123' as ts, date '2024-02-29' as d,
                       time '13:14:15' as t, timetz '13:14:15+02' as ttz, interval '1 year 2 mons 3 days 04:05:06.5' as iv,
                       '123e4567-e89b-12d3-a456-426614174000'::uuid as u, 10.50::numeric as n, 9223372036854775807::int8 as i8, 0.1::float8 as f8,
-                      true as b, '\\x0001ff'::bytea as by""", Map.of());
+                      true as b, '\\x0001ff'::bytea as by,
+                      array[9223372036854775807, 42]::int8[] as al, 12345678901234567890.00::numeric as nw""", Map.of());
             assertEquals("{\"zeta\":1,\"alpha\":[1.5,3000000001,null]}", String.valueOf(cell(data, "jb")));
             assertEquals("{\"a\":1}", String.valueOf(cell(data, "js")));
             assertEquals(null, cell(data, "jn"));
@@ -260,7 +261,9 @@ public class PostgresDatabaseTest {
             assertEquals("1 years 2 mons 3 days 4 hours 5 mins 6.5 secs", cell(data, "iv"));
             assertEquals(java.util.UUID.fromString("123e4567-e89b-12d3-a456-426614174000"), cell(data, "u"));
             assertEquals(new java.math.BigDecimal("10.50"), cell(data, "n"));
-            assertEquals(Long.MAX_VALUE, cell(data, "i8"));
+            assertEquals("9223372036854775807", cell(data, "i8"), "a whole number a browser would round is its digits");
+            assertEquals(List.of("9223372036854775807", 42L), Arrays.asList((Object[]) cell(data, "al")), "array elements one by one");
+            assertEquals("12345678901234567890", cell(data, "nw"));
             assertEquals(0.1d, cell(data, "f8"));
             assertEquals(true, cell(data, "b"));
             assertTrue(Arrays.equals(new byte[] {0, 1, (byte) 0xFF}, (byte[]) cell(data, "by")));

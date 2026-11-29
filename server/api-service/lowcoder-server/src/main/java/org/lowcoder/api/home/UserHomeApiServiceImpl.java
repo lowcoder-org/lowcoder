@@ -195,9 +195,32 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                 });
     }
 
+    /** The name filter of an application list: without a text everything passes. */
+    private Mono<Boolean> matchesName(Application application, @Nullable String name, AppListNameMatch nameMatch) {
+        if (name == null) {
+            return Mono.just(true);
+        }
+        boolean byName = Strings.CI.contains(application.getName(), name);
+        // the title is read only when it can change the answer
+        if (byName || nameMatch == AppListNameMatch.NAME) {
+            return Mono.just(byName);
+        }
+        return application.getTitle(applicationRecordService)
+                .map(title -> AppListSearch.matches(application.getName(), title, name))
+                .defaultIfEmpty(false);
+    }
+
     @Override
     public Flux<ApplicationInfoView> getAllAuthorisedApplications4CurrentOrgMember(@Nullable ApplicationType applicationType,
                                                                                    @Nullable ApplicationStatus applicationStatus, boolean withContainerSize, @Nullable String name, @Nullable String category) {
+        return getAllAuthorisedApplications4CurrentOrgMember(applicationType, applicationStatus, withContainerSize, name, category,
+                AppListNameMatch.NAME);
+    }
+
+    @Override
+    public Flux<ApplicationInfoView> getAllAuthorisedApplications4CurrentOrgMember(@Nullable ApplicationType applicationType,
+                                                                                   @Nullable ApplicationStatus applicationStatus, boolean withContainerSize, @Nullable String name, @Nullable String category,
+                                                                                   AppListNameMatch nameMatch) {
 
         return sessionUserService.getVisitorOrgMemberCache()
                 .flatMapMany(orgMember -> {
@@ -209,11 +232,11 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                                     return applicationService.findByOrganizationIdWithDsl(currentOrgId);
                                 }
                                 return applicationService.findByOrganizationIdWithoutDsl(currentOrgId);
-                            }).flatMap(application -> application.getCategory(applicationRecordService)
+                            }).filterWhen(application -> matchesName(application, name, nameMatch))
+                            .flatMap(application -> application.getCategory(applicationRecordService)
                                     .map(categoryValue -> Map.entry(application, categoryValue)))
                             .filter(entry -> (isNull(applicationType) || applicationType == ApplicationType.ALL || entry.getKey().getApplicationType() == applicationType.getValue())
                                     && (isNull(applicationStatus) || entry.getKey().getApplicationStatus() == applicationStatus)
-                                    && (isNull(name) || Strings.CI.contains(entry.getKey().getName(), name))
                                     && (isNull(category) || Strings.CI.contains(entry.getValue(), category)))
                             .map(Map.Entry::getKey)
                             .cache()

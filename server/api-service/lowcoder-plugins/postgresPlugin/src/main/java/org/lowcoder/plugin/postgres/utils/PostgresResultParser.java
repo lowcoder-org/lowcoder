@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import org.lowcoder.sdk.plugin.common.sql.JsonSafeIntegers;
 import org.apache.commons.lang3.StringUtils;
 import org.lowcoder.sdk.models.DatasourceStructure;
 import org.lowcoder.sdk.models.DatasourceStructure.Table;
@@ -222,7 +223,7 @@ public class PostgresResultParser {
             return resultSet.getObject(i).toString();
         }
         if (typeName.startsWith("_")) {
-            return resultSet.getArray(i).getArray();
+            return JsonSafeIntegers.toJsonSafe(resultSet.getArray(i).getArray());
         }
         if (JSON_TYPE_NAME.equalsIgnoreCase(typeName)
                 || JSONB_TYPE_NAME.equalsIgnoreCase(typeName)) {
@@ -241,6 +242,6 @@ public class PostgresResultParser {
         if (value instanceof PGobject pgObject) {
             return pgObject.getValue();
         }
-        return value;
+        return JsonSafeIntegers.toJsonSafe(value);
     }
 }

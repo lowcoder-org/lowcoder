@@ -8,6 +8,7 @@ import {
   S3ServiceException,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { withOutboundHeaders } from "../../common/awsOutbound";
 import { ServiceError } from "../../common/error";
 import { DataSourceDataType } from "./dataSourceConfig";
 import { S3I18nTranslator } from "./i18n";
@@ -41,6 +42,7 @@ function getFileUrl(dataSourceConfig: DataSourceDataType, bucket: string, fileKe
   return `https://s3.${dataSourceConfig.region}.amazonaws.com/${bucket}/${fileKey}`;
 }
 
+/** `client` must not add the user's headers: the browser fetches the URL and cannot send them. */
 async function getFileSignedUrl(bucket: string, fileName: string, client: S3Client) {
   const command = new GetObjectCommand({
     Bucket: bucket,
@@ -51,7 +53,7 @@ async function getFileSignedUrl(bucket: string, fileName: string, client: S3Clie
 
 export async function validateDataSourceConfig(dataSourceConfig: DataSourceDataType) {
   try {
-    const client = getClient(dataSourceConfig);
+    const client = withOutboundHeaders(getClient(dataSourceConfig));
     await client.send(new ListBucketsCommand({}));
     return {
       success: true,
@@ -72,7 +74,8 @@ export default async function run(
   dataSourceConfig: DataSourceDataType,
   i18n: S3I18nTranslator
 ) {
-  const client = getClient(dataSourceConfig);
+  const client = withOutboundHeaders(getClient(dataSourceConfig));
+  const presignClient = getClient(dataSourceConfig);
   const bucket = getBucket(action, dataSourceConfig);
 
   // list buckets
@@ -100,7 +103,7 @@ export default async function run(
     for (const i of res.Contents || []) {
       let signedUrl: string = "";
       if (action.returnSignedUrl && i.Key) {
-        signedUrl = await getFileSignedUrl(bucket, i.Key, client);
+        signedUrl = await getFileSignedUrl(bucket, i.Key, presignClient);
       }
       files.push({
         name: i.Key || "",
@@ -143,7 +146,7 @@ export default async function run(
 
     let signedUrl: string = "";
     if (action.returnSignedUrl) {
-      signedUrl = await getFileSignedUrl(bucket, action.fileName, client);
+      signedUrl = await getFileSignedUrl(bucket, action.fileName, presignClient);
     }
     return {
       fileName: action.fileName,

@@ -2,6 +2,8 @@ import http from "http";
 import { AddressInfo } from "net";
 import { ServiceError } from "../../common/error";
 import tursoPlugin from "./index";
+import { runPluginQuery } from "../../services/plugin";
+import { runWithOutbound } from "../../common/outbound";
 
 /**
  * turso plugin. The plugin calls the global `fetch` (nock does not intercept it), so the real HTTP
@@ -176,5 +178,45 @@ describe("includeRaw", () => {
     reply = { status: STATUS_OK, body: { baton: null, base_url: null, results: [{ type: "ok", response: { type: "execute" } }] } };
     await expect(runQuery(SQL, true)).resolves.toBeUndefined();
     await expect(runQuery(SQL, false)).resolves.toBeUndefined();
+  });
+});
+
+describe("custom headers of the data source and the query", () => {
+  test("are sent next to the plugin's own, and a user Authorization does not replace the token", async () => {
+    await runPluginQuery(
+      "turso",
+      {
+        actionName: "Query",
+        action: { queryString: SQL, includeRaw: false },
+        headers: [
+          { key: "X-Query", value: "from-query" },
+          { key: "authorization", value: "Bearer from-query" },
+        ],
+      },
+      [],
+      {
+        url: baseUrl,
+        token: TOKEN,
+        headers: [
+          { key: "X-Datasource", value: "from-datasource" },
+          { key: "Authorization", value: "Bearer from-datasource" },
+        ],
+      },
+      CTX
+    );
+    expect(captured).toHaveLength(1);
+    expect(captured[0].headers["x-datasource"]).toBe("from-datasource");
+    expect(captured[0].headers["x-query"]).toBe("from-query");
+    expect(captured[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+});
+
+describe("run with the headers of the running call", () => {
+  test("adds them below the plugin's own", async () => {
+    await runWithOutbound({ datasourceHeaders: { "X-Direct": "d", Authorization: "u" }, queryHeaders: {} }, () =>
+      tursoPlugin.run({ actionName: "Query", queryString: SQL, includeRaw: false } as any, { url: baseUrl, token: TOKEN } as any, CTX)
+    );
+    expect(captured[0].headers["x-direct"]).toBe("d");
+    expect(captured[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
   });
 });

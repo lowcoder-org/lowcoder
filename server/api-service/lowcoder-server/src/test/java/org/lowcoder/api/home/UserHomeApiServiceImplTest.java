@@ -24,6 +24,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
@@ -411,6 +412,45 @@ class UserHomeApiServiceImplTest {
         System.out.println("[UserHomeApiServiceImplTest] filters " + type + "/" + status + "/" + name + "/" + category + " -> "
                 + views.stream().map(ApplicationInfoView::getApplicationId).toList());
         assertThat(views).extracting(ApplicationInfoView::getApplicationId).containsExactlyInAnyOrderElementsOf(expected);
+    }
+
+    /** What a search finds among an app with a plain title and one whose title is an expression. */
+    @ParameterizedTest
+    @CsvSource({
+            "NAME_OR_PLAIN_TITLE, Plain title, a-plain",
+            "NAME_OR_PLAIN_TITLE, Hidden, ''",
+            "NAME_OR_PLAIN_TITLE, n-expression, a-expression",
+            "NAME, Plain title, ''",
+            "NAME, n-plain, a-plain",
+    })
+    void getAllAuthorisedApplications_searchesAPlainTitleOnlyWhenAsked(AppListNameMatch nameMatch, String query, String expected) {
+        Application plain = app("a-plain", "n-plain", ApplicationType.APPLICATION, ApplicationStatus.NORMAL, null, "u-creator", ORG);
+        Application expression = app("a-expression", "n-expression", ApplicationType.APPLICATION, ApplicationStatus.NORMAL, null, "u-creator", ORG);
+        stubApplications(plain, expression);
+        stubDsl("a-plain", Map.of("settings", Map.of("title", "Plain title")));
+        stubDsl("a-expression", Map.of("settings", Map.of("title", "{{ \"Hidden\" }}")));
+
+        List<ApplicationInfoView> views = collect(service.getAllAuthorisedApplications4CurrentOrgMember(null, null, false, query, null, nameMatch));
+
+        System.out.println("[UserHomeApiServiceImplTest] " + nameMatch + " '" + query + "' -> "
+                + views.stream().map(ApplicationInfoView::getApplicationId).toList());
+        assertThat(views).extracting(ApplicationInfoView::getApplicationId)
+                .containsExactlyElementsOf(expected.isEmpty() ? List.of() : List.of(expected));
+    }
+
+    /** Trash and the application API call the method without a match: a title is never searched there. */
+    @ParameterizedTest
+    @CsvSource({"Plain title, ''", "n-plain, a-plain"})
+    void getAllAuthorisedApplications_withoutAMatch_searchesTheNameOnly(String query, String expected) {
+        Application plain = app("a-plain", "n-plain", ApplicationType.APPLICATION, ApplicationStatus.NORMAL, null, "u-creator", ORG);
+        stubApplications(plain);
+        stubDsl("a-plain", Map.of("settings", Map.of("title", "Plain title")));
+
+        List<ApplicationInfoView> views = collect(service.getAllAuthorisedApplications4CurrentOrgMember(null, null, false, query, null));
+
+        System.out.println("[UserHomeApiServiceImplTest] no match given, '" + query + "' -> " + views.size() + " applications");
+        assertThat(views).extracting(ApplicationInfoView::getApplicationId)
+                .containsExactlyElementsOf(expected.isEmpty() ? List.of() : List.of(expected));
     }
 
     /** Catches the view fields: role, creator name (blank for an unknown creator), last view time, folder, DSL settings. */

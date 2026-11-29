@@ -376,7 +376,7 @@ public class MssqlDatabaseTest {
                 assertEquals("žluťoučký", first.get("c_nv"));
                 assertArrayEquals(new byte[] {0, 1, (byte) 0xFF}, (byte[]) first.get("c_bin"));
                 assertEquals(new BigDecimal("12345678.12"), first.get("c_dec"));
-                assertEquals(Long.MAX_VALUE, first.get("c_big"));
+                assertEquals("9223372036854775807", first.get("c_big"), "a whole number a browser would round is its digits");
                 Map<String, Object> second = data.get(1);
                 assertEquals(13, second.size());
                 second.forEach((name, value) -> assertNull(value, name));

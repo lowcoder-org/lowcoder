@@ -5,6 +5,8 @@ import { ServiceError } from "../../common/error";
 import gitlabPlugin from "../gitlab";
 import shopifyPlugin from "../shopify";
 import { runGraphQL } from "./run";
+import { runPluginQuery } from "../../services/plugin";
+import { runWithOutbound } from "../../common/outbound";
 
 /**
  * GraphQL plugins: runGraphQL (graphql-request) and the gitlab and shopify plugins on top of it.
@@ -127,10 +129,13 @@ describe("gitlab", () => {
   });
 
   test("headers: data source defaults, then query headers, then PRIVATE-TOKEN; later sources override earlier ones, the token always wins", async () => {
-    await gitlabPlugin.run(
-      actionOf({ headers: [kv("X-Shared", "from-query"), kv("X-Query", "q"), kv("PRIVATE-TOKEN", "user-supplied"), kv("X-Blank", "")] }),
-      dataSource([kv("X-Shared", "from-default"), kv("X-Default", "d")]),
-      CTX
+    // the data source's headers arrive through the running call's settings, not through run (common/outbound.ts)
+    await runWithOutbound({ datasourceHeaders: { "X-Shared": "from-default", "X-Default": "d" }, queryHeaders: {} }, () =>
+      gitlabPlugin.run(
+        actionOf({ headers: [kv("X-Shared", "from-query"), kv("X-Query", "q"), kv("PRIVATE-TOKEN", "user-supplied"), kv("X-Blank", "")] }),
+        dataSource(),
+        CTX
+      )
     );
     const headers = captured[0].headers;
     expect(headers["x-default"]).toBe("d");
@@ -205,5 +210,62 @@ describe("shopify", () => {
       CTX
     );
     expect(captured[0].headers["x-shopify-access-token"]).toBe("from-query");
+  });
+});
+
+describe("custom headers of the data source and the query", () => {
+  /** The saved form of a query of both plugins: the action's params under `action`, the generic query headers beside it. */
+  const savedQuery = (headers: ReturnType<typeof kv>[], actionHeaders: ReturnType<typeof kv>[] = []) => ({
+    actionName: "query",
+    action: { query: QUERY, variables: [kv("id", "7")], headers: actionHeaders },
+    headers,
+  });
+
+  test("GitLab: the token beats the action's header, which beats the generic query header, which beats the data source's", async () => {
+    await runPluginQuery(
+      "gitlab",
+      savedQuery(
+        [kv("X-Query", "from-query"), kv("X-Shared", "from-query"), kv("X-Action", "from-query"), kv("private-token", "from-query")],
+        [kv("X-Action", "from-action")]
+      ),
+      [],
+      {
+        endpoint,
+        token: GITLAB_TOKEN,
+        headers: [kv("X-Datasource", "from-datasource"), kv("X-Shared", "from-datasource"), kv("PRIVATE-TOKEN", "from-datasource")],
+      },
+      CTX
+    );
+    expect(captured).toHaveLength(1);
+    expect(captured[0].headers["x-query"]).toBe("from-query");
+    expect(captured[0].headers["x-shared"]).toBe("from-query");
+    expect(captured[0].headers["x-action"]).toBe("from-action");
+    expect(captured[0].headers["x-datasource"]).toBe("from-datasource");
+    expect(captured[0].headers["private-token"]).toBe(GITLAB_TOKEN);
+  });
+
+  test("Shopify: both lists are sent, and the access token beats a user X-Shopify-Access-Token", async () => {
+    await runPluginQuery(
+      "shopify",
+      savedQuery([kv("X-Query", "from-query"), kv("x-shopify-access-token", "from-query")]),
+      [],
+      { endpoint, accessToken: SHOPIFY_TOKEN, headers: [kv("X-Datasource", "from-datasource"), kv("X-Shopify-Access-Token", "from-datasource")] },
+      CTX
+    );
+    expect(captured).toHaveLength(1);
+    expect(captured[0].headers["x-datasource"]).toBe("from-datasource");
+    expect(captured[0].headers["x-query"]).toBe("from-query");
+    expect(captured[0].headers["x-shopify-access-token"]).toBe(SHOPIFY_TOKEN);
+  });
+});
+
+describe("runGraphQL with the headers of the running call", () => {
+  test("adds them below the request's own, and never the content type", async () => {
+    await runWithOutbound({ datasourceHeaders: { "X-Direct": "d", "X-Own": "u", "Content-Type": "text/plain" }, queryHeaders: {} }, () =>
+      runGraphQL(endpoint, QUERY, {}, { "x-own": "own" })
+    );
+    expect(captured[0].headers["x-direct"]).toBe("d");
+    expect(captured[0].headers["x-own"]).toBe("own");
+    expect(captured[0].headers["content-type"]).toContain("application/json");
   });
 });

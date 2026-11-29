@@ -1,4 +1,6 @@
 import huggingFaceInferencePlugin from "./index";
+import { runPluginQuery } from "../../services/plugin";
+import { runWithOutbound } from "../../common/outbound";
 
 /**
  * huggingFaceInference plugin. The host is hard-coded HTTPS, so global fetch is spied on (only the
@@ -59,5 +61,51 @@ describe("queryConfig", () => {
     const queryConfig = huggingFaceInferencePlugin.queryConfig as any;
     expect(await queryConfig({ specVersion: "v1.0" })).toBe(await queryConfig({}));
     expect(await queryConfig({ specVersion: "v9.9" })).toBeUndefined();
+  });
+});
+
+describe("custom headers of the data source and the query", () => {
+  test("are sent next to the Bearer token; a user Authorization or Content-Type does not replace the request's own", async () => {
+    const fetchSpy = jest.spyOn(global, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+    await runPluginQuery(
+      "huggingFaceInference",
+      {
+        actionName: "InvokeInferenceApi",
+        action: { model: MODEL, body: JSON.stringify(BODY) },
+        headers: [
+          { key: "X-Query", value: "from-query" },
+          { key: "authorization", value: "Bearer from-query" },
+          { key: "Content-Type", value: "application/xml" },
+        ],
+      },
+      [],
+      {
+        token: TOKEN,
+        headers: [
+          { key: "X-Datasource", value: "from-datasource" },
+          { key: "Authorization", value: "Bearer from-datasource" },
+        ],
+      },
+      CTX
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const sent = new Headers((fetchSpy.mock.calls[0] as [string, RequestInit])[1].headers);
+    expect(sent.get("x-datasource")).toBe("from-datasource");
+    expect(sent.get("x-query")).toBe("from-query");
+    expect(sent.get("authorization")).toBe(`Bearer ${TOKEN}`);
+    // a string body: fetch derives its own content type, which a user header must not replace
+    expect(sent.get("content-type")).toBeNull();
+  });
+});
+
+describe("run with the headers of the running call", () => {
+  test("adds them below the plugin's own", async () => {
+    const fetchSpy = jest.spyOn(global, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+    await runWithOutbound({ datasourceHeaders: { "X-Direct": "d", Authorization: "u" }, queryHeaders: {} }, () =>
+      (huggingFaceInferencePlugin.run as any)({ model: MODEL, body: BODY }, { token: TOKEN })
+    );
+    const sent = new Headers((fetchSpy.mock.calls[0] as [string, RequestInit])[1].headers);
+    expect(sent.get("x-direct")).toBe("d");
+    expect(sent.get("authorization")).toBe(`Bearer ${TOKEN}`);
   });
 });

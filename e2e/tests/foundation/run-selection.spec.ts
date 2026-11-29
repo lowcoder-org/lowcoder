@@ -58,6 +58,7 @@ function flagsOf(overrides: Partial<RunFlags> = {}): RunFlags {
     includeInsertAll: false,
     includeSuperAdmin: false,
     includeNodeServiceSidecars: false,
+    includeSqlSidecars: false,
     includeEnterpriseTakeover: false,
     stackProfile: DEFAULT_STACK,
     ...overrides,
@@ -79,42 +80,42 @@ const COMBINATIONS: Combination[] = [
   {
     description: "neither flag (the default run)",
     flags: flagsOf(),
-    expectedSource: "@quarantine|@insert-all|@superadmin|@node-service-sidecar|@enterprise|@enterprise-takeover|@signup-disabled",
+    expectedSource: "@quarantine|@insert-all|@superadmin|@node-service-sidecar|@sql-sidecar|@enterprise|@enterprise-takeover|@signup-disabled",
     expectedGrepSource: undefined,
     kept: [TITLE_PLAIN, TITLE_NPM],
   },
   {
     description: "only E2E_INCLUDE_QUARANTINE (the quarantined tests without the 112 S1 tests)",
     flags: flagsOf({ includeQuarantine: true }),
-    expectedSource: "@insert-all|@superadmin|@node-service-sidecar|@enterprise|@enterprise-takeover|@signup-disabled",
+    expectedSource: "@insert-all|@superadmin|@node-service-sidecar|@sql-sidecar|@enterprise|@enterprise-takeover|@signup-disabled",
     expectedGrepSource: undefined,
     kept: [TITLE_PLAIN, TITLE_NPM, TITLE_QUARANTINE],
   },
   {
     description: "only E2E_INCLUDE_INSERT_ALL (S1 without the quarantined tests)",
     flags: flagsOf({ includeInsertAll: true }),
-    expectedSource: "@quarantine|@superadmin|@node-service-sidecar|@enterprise|@enterprise-takeover|@signup-disabled",
+    expectedSource: "@quarantine|@superadmin|@node-service-sidecar|@sql-sidecar|@enterprise|@enterprise-takeover|@signup-disabled",
     expectedGrepSource: undefined,
     kept: [TITLE_PLAIN, TITLE_NPM, TITLE_INSERT_ALL],
   },
   {
     description: "only E2E_INCLUDE_SUPERADMIN (the super admin tests that are not quarantined)",
     flags: flagsOf({ includeSuperAdmin: true }),
-    expectedSource: "@quarantine|@insert-all|@node-service-sidecar|@enterprise|@enterprise-takeover|@signup-disabled",
+    expectedSource: "@quarantine|@insert-all|@node-service-sidecar|@sql-sidecar|@enterprise|@enterprise-takeover|@signup-disabled",
     expectedGrepSource: undefined,
     kept: [TITLE_PLAIN, TITLE_NPM, TITLE_SUPERADMIN],
   },
   {
     description: "E2E_INCLUDE_SUPERADMIN and E2E_INCLUDE_QUARANTINE (all four SEC-R16 tests)",
     flags: flagsOf({ includeQuarantine: true, includeSuperAdmin: true }),
-    expectedSource: "@insert-all|@node-service-sidecar|@enterprise|@enterprise-takeover|@signup-disabled",
+    expectedSource: "@insert-all|@node-service-sidecar|@sql-sidecar|@enterprise|@enterprise-takeover|@signup-disabled",
     expectedGrepSource: undefined,
     kept: [TITLE_PLAIN, TITLE_NPM, TITLE_QUARANTINE, TITLE_SUPERADMIN, TITLE_SUPERADMIN_QUARANTINE],
   },
   {
     description: "all flags on the default stack, the takeover flag included (everything except the enterprise tests)",
     flags: flagsOf({ includeQuarantine: true, includeInsertAll: true, includeSuperAdmin: true, includeEnterpriseTakeover: true }),
-    expectedSource: "@node-service-sidecar|@enterprise|@enterprise-takeover|@signup-disabled",
+    expectedSource: "@node-service-sidecar|@sql-sidecar|@enterprise|@enterprise-takeover|@signup-disabled",
     expectedGrepSource: undefined,
     kept: DEFAULT_ONLY_TITLES,
   },
@@ -168,7 +169,7 @@ function everyFlagCombination(stackProfile: RunFlags["stackProfile"]): RunFlags[
   return bools.flatMap((includeQuarantine) =>
     bools.flatMap((includeInsertAll) =>
       bools.flatMap((includeSuperAdmin) =>
-        bools.map((includeEnterpriseTakeover) => ({ includeQuarantine, includeInsertAll, includeSuperAdmin, includeNodeServiceSidecars: false, includeEnterpriseTakeover, stackProfile })),
+        bools.map((includeEnterpriseTakeover) => ({ includeQuarantine, includeInsertAll, includeSuperAdmin, includeNodeServiceSidecars: false, includeSqlSidecars: false, includeEnterpriseTakeover, stackProfile })),
       ),
     ),
   );
@@ -233,12 +234,13 @@ test.describe("run selection: grep and grepInvert from the opt-in flags and the 
   });
 
   test("excludedTags lists each opt-in tag unless its own flag is set, and the enterprise tags on the default stack", () => {
-    expect(excludedTags(flagsOf())).toEqual([TAGS.QUARANTINE, TAGS.INSERT_ALL, TAGS.SUPERADMIN, TAGS.NODE_SERVICE_SIDECAR, TAGS.ENTERPRISE, TAGS.ENTERPRISE_TAKEOVER, TAGS.SIGNUP_DISABLED]);
-    expect(excludedTags(flagsOf({ includeQuarantine: true }))).toEqual([TAGS.INSERT_ALL, TAGS.SUPERADMIN, TAGS.NODE_SERVICE_SIDECAR, TAGS.ENTERPRISE, TAGS.ENTERPRISE_TAKEOVER, TAGS.SIGNUP_DISABLED]);
-    expect(excludedTags(flagsOf({ includeInsertAll: true }))).toEqual([TAGS.QUARANTINE, TAGS.SUPERADMIN, TAGS.NODE_SERVICE_SIDECAR, TAGS.ENTERPRISE, TAGS.ENTERPRISE_TAKEOVER, TAGS.SIGNUP_DISABLED]);
-    expect(excludedTags(flagsOf({ includeSuperAdmin: true }))).toEqual([TAGS.QUARANTINE, TAGS.INSERT_ALL, TAGS.NODE_SERVICE_SIDECAR, TAGS.ENTERPRISE, TAGS.ENTERPRISE_TAKEOVER, TAGS.SIGNUP_DISABLED]);
+    expect(excludedTags(flagsOf())).toEqual([TAGS.QUARANTINE, TAGS.INSERT_ALL, TAGS.SUPERADMIN, TAGS.NODE_SERVICE_SIDECAR, TAGS.SQL_SIDECAR, TAGS.ENTERPRISE, TAGS.ENTERPRISE_TAKEOVER, TAGS.SIGNUP_DISABLED]);
+    expect(excludedTags(flagsOf({ includeQuarantine: true }))).toEqual([TAGS.INSERT_ALL, TAGS.SUPERADMIN, TAGS.NODE_SERVICE_SIDECAR, TAGS.SQL_SIDECAR, TAGS.ENTERPRISE, TAGS.ENTERPRISE_TAKEOVER, TAGS.SIGNUP_DISABLED]);
+    expect(excludedTags(flagsOf({ includeInsertAll: true }))).toEqual([TAGS.QUARANTINE, TAGS.SUPERADMIN, TAGS.NODE_SERVICE_SIDECAR, TAGS.SQL_SIDECAR, TAGS.ENTERPRISE, TAGS.ENTERPRISE_TAKEOVER, TAGS.SIGNUP_DISABLED]);
+    expect(excludedTags(flagsOf({ includeSuperAdmin: true }))).toEqual([TAGS.QUARANTINE, TAGS.INSERT_ALL, TAGS.NODE_SERVICE_SIDECAR, TAGS.SQL_SIDECAR, TAGS.ENTERPRISE, TAGS.ENTERPRISE_TAKEOVER, TAGS.SIGNUP_DISABLED]);
     expect(excludedTags(flagsOf({ includeQuarantine: true, includeInsertAll: true, includeSuperAdmin: true, includeEnterpriseTakeover: true }))).toEqual([
       TAGS.NODE_SERVICE_SIDECAR,
+      TAGS.SQL_SIDECAR,
       TAGS.ENTERPRISE,
       TAGS.ENTERPRISE_TAKEOVER,
       TAGS.SIGNUP_DISABLED,
@@ -281,6 +283,7 @@ test.describe("run selection: grep and grepInvert from the opt-in flags and the 
         [RUN_FLAGS.INCLUDE_SUPERADMIN]: "",
         [RUN_FLAGS.INCLUDE_ENTERPRISE_TAKEOVER]: "",
         [RUN_FLAGS.INCLUDE_NODE_SERVICE_SIDECARS]: "",
+        [RUN_FLAGS.INCLUDE_SQL_SIDECARS]: "",
         [STACK_PROFILE_ENV]: "",
       }),
       "the empty strings run-in-docker.sh passes when the variables are unset",
@@ -290,6 +293,7 @@ test.describe("run selection: grep and grepInvert from the opt-in flags and the 
     expect(runFlagsFromEnv({ [RUN_FLAGS.INCLUDE_SUPERADMIN]: "1" }), "super admin only").toEqual({ ...off, includeSuperAdmin: true });
     expect(runFlagsFromEnv({ [RUN_FLAGS.INCLUDE_ENTERPRISE_TAKEOVER]: "1" }), "takeover only").toEqual({ ...off, includeEnterpriseTakeover: true });
     expect(runFlagsFromEnv({ [RUN_FLAGS.INCLUDE_NODE_SERVICE_SIDECARS]: "1" }), "node-service sidecars only").toEqual({ ...off, includeNodeServiceSidecars: true });
+    expect(runFlagsFromEnv({ [RUN_FLAGS.INCLUDE_SQL_SIDECARS]: "1" }), "SQL sidecars only").toEqual({ ...off, includeSqlSidecars: true });
     expect(runFlagsFromEnv({ [STACK_PROFILE_ENV]: "enterprise" }), "enterprise profile").toEqual({ ...off, stackProfile: ENTERPRISE_STACK });
     expect(runFlagsFromEnv({ [STACK_PROFILE_ENV]: "default" }), "default profile named").toEqual(off);
   });
@@ -661,5 +665,42 @@ test.describe("run selection: every test that needs a sidecar carries the opt-in
     expect(untaggedSidecarTests(`const c = dynamodbConnection();\ntest.describe("g", { tag: [TAGS.NODE_SERVICE, TAGS.NODE_SERVICE_SIDECAR] }, () => { test("a", async () => {}); });`), "and accepts its describe tag").toEqual([]);
     expect(untaggedSidecarTests(`const c = s3Connection();\ntest("a", async () => {});`), "the S3 helper is asked too").toEqual(["line 2"]);
     expect(untaggedSidecarTests(`const c = s3Connection();\ntest.describe("g", { tag: [TAGS.NODE_SERVICE, TAGS.NODE_SERVICE_SIDECAR] }, () => { test("a", async () => {}); });`), "and accepts its describe tag").toEqual([]);
+  });
+});
+
+test.describe("run selection: the SQL sidecar tests are opt-in", () => {
+  const TITLE_SQL_SIDECAR = `a MySQL test ${TAGS.SQL_SIDECAR}`;
+  const kept = (flags: RunFlags): boolean => !(grepInvertFor(flags)?.test(TITLE_SQL_SIDECAR) ?? false) && (grepFor(flags)?.test(TITLE_SQL_SIDECAR) ?? true);
+
+  test("only its own flag, on the default stack, includes a SQL sidecar test", () => {
+    expect(excludedTags(flagsOf()), "excluded by default").toContain(TAGS.SQL_SIDECAR);
+    expect(excludedTags(flagsOf({ includeSqlSidecars: true })), "excluded with the flag").not.toContain(TAGS.SQL_SIDECAR);
+    for (const stack of [DEFAULT_STACK, ENTERPRISE_STACK, SIGNUP_DISABLED_STACK]) {
+      for (const flags of everyFlagCombination(stack)) {
+        for (const includeSqlSidecars of [false, true]) {
+          const combination = { ...flags, includeSqlSidecars };
+          expect(kept(combination), `the SQL sidecar test under ${JSON.stringify(combination)}`).toBe(stack === DEFAULT_STACK && includeSqlSidecars);
+        }
+      }
+    }
+  });
+
+  test("a quarantined SQL sidecar test, as the MySQL one is, runs only with both flags", () => {
+    const title = `a quarantined MySQL test ${TAGS.SQL_SIDECAR} ${TAGS.QUARANTINE}`;
+    for (const includeQuarantine of [false, true]) {
+      for (const includeSqlSidecars of [false, true]) {
+        const flags = flagsOf({ includeQuarantine, includeSqlSidecars });
+        expect(!(grepInvertFor(flags)?.test(title) ?? false), `kept under ${JSON.stringify(flags)}`).toBe(includeQuarantine && includeSqlSidecars);
+      }
+    }
+  });
+
+  test("the MySQL spec wears the tag, and every spec that calls mysqlConnection() is tagged", () => {
+    const dir = join(__dirname, "..", "datasource");
+    const users = readdirSync(dir).filter((file) => file.endsWith(".spec.ts") && readFileSync(join(dir, file), "utf8").includes("mysqlConnection("));
+    expect(users, "the specs that need the MySQL sidecar").toEqual(["mysql-sidecar.spec.ts"]);
+    for (const file of users) {
+      expect(readFileSync(join(dir, file), "utf8"), `${file} wears TAGS.SQL_SIDECAR`).toMatch(/\{ tag: \[TAGS\.SQL_SIDECAR[,\]]/);
+    }
   });
 });

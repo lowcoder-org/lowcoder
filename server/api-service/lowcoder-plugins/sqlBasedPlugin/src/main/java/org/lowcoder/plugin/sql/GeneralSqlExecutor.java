@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.Pair;
 import org.lowcoder.sdk.exception.PluginException;
 import org.lowcoder.sdk.models.QueryExecutionResult;
+import org.lowcoder.sdk.plugin.common.sql.JsonSafeIntegers;
 import org.lowcoder.sdk.plugin.common.sql.ResultSetParser;
 import org.lowcoder.sdk.plugin.common.sql.SqlBasedQueryExecutionContext;
 import org.lowcoder.sdk.plugin.sqlcommand.GuiSqlCommand;
@@ -304,7 +305,7 @@ public class GeneralSqlExecutor {
         }
         List<Object> array = newArrayList();
         while (generatedKeys.next()) {
-            array.add(generatedKeys.getObject(1));
+            array.add(JsonSafeIntegers.toJsonSafe(generatedKeys.getObject(1)));
         }
         return array;
     }

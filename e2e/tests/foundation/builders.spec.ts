@@ -1,5 +1,7 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
+import { API_OK, API_PATHS } from "../../src/constants";
 import {
+  nodePluginQuery,
   appDsl,
   barChart,
   button,
@@ -16,6 +18,7 @@ import {
   moduleInstance,
   N8N_NAME_PARAM_KEY,
   n8nWorkflowsQuery,
+  mysqlQuery, smtpQuery, showMessage,
   postgresQuery,
   recordedHookOf,
   runScript,
@@ -30,7 +33,8 @@ import {
 } from "../../src/dsl/builders";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { RECORDED_N8N_DIR, RecordedFixtureError, recordedBaseHooks, recordedItem, recordedN8nDatasource, recordedN8nQuery } from "../../src/dsl/recorded";
+import { RECORDED_N8N_DIR, RecordedFixtureError, recordedBaseHooks, recordedItem, recordedN8nDatasource, recordedN8nQuery, recordedPluginQuery } from "../../src/dsl/recorded";
+import { createSmtpDatasource, smtpDatasourceBody } from "../../src/api/client";
 
 const RECORDED_N8N_FILES = ["n8nQuery.json", "n8nDatasource.json"];
 
@@ -188,6 +192,73 @@ test.describe("existing builders keep their output", () => {
     expect(query.triggerType, "trigger").toBe("automatic");
     expect(query.datasourceId, "data source").toBe("ds1");
     expect((query.comp as Record<string, unknown>).sql, "sql").toBe("SELECT 1");
+  });
+
+  test("a MySQL query has the shape of a PostgreSQL query under the mysql plugin", () => {
+    const params = { id: "q1", name: "q", datasourceId: "ds1", sql: "SELECT 1", trigger: "manual" as const };
+    const query = mysqlQuery(params) as Record<string, unknown>;
+
+    expect(query.compType, "plugin").toBe("mysql");
+    expect(query.datasourceId, "data source").toBe("ds1");
+    expect(query.triggerType, "trigger").toBe("manual");
+    expect((query.comp as Record<string, unknown>).sql, "sql").toBe("SELECT 1");
+    expect({ ...query, compType: "postgres" }, "nothing else differs").toEqual(postgresQuery(params));
+  });
+
+  test("an SMTP query keeps the mail's fields as text, has no attachments and runs on request", () => {
+    const query = smtpQuery({ id: "q1", name: "q", datasourceId: "ds1", from: "a@example.test", to: "b@example.test", subject: "s", content: "c" }) as Record<string, unknown>;
+
+    expect(query.compType, "plugin").toBe("smtp");
+    expect(query.datasourceId, "data source").toBe("ds1");
+    expect(query.triggerType, "trigger").toBe("manual");
+    expect(query.comp, "the form's fields").toEqual({ from: "a@example.test", to: "b@example.test", cc: "", bcc: "", subject: "s", content: "c", attachmentsType: "OBJECT", attachments: "" });
+  });
+
+  test("an SMTP data source body carries the TLS mode only when one is given", () => {
+    const base = { orgId: "org1", name: "ds", host: "e2e-echo", port: 2525 };
+
+    expect(smtpDatasourceBody(base), "no mode").toEqual({ name: "ds", type: "smtp", organizationId: "org1", datasourceConfig: { host: "e2e-echo", port: 2525 } });
+    expect(smtpDatasourceBody({ ...base, tlsMode: "SSL_TLS" }), "with a mode").toEqual({
+      name: "ds",
+      type: "smtp",
+      organizationId: "org1",
+      datasourceConfig: { host: "e2e-echo", port: 2525, tlsMode: "SSL_TLS" },
+    });
+  });
+
+  test("createSmtpDatasource posts that body to the data sources and returns the new id", async () => {
+    const posted: { url: string; data: unknown }[] = [];
+    const answer = { ok: () => true, status: () => 200, text: async () => JSON.stringify({ code: API_OK, data: { id: "ds-new" } }) };
+    const request = {
+      post: async (url: string, options: { data: unknown }) => {
+        posted.push({ url, data: options.data });
+        return answer;
+      },
+    } as unknown as APIRequestContext;
+    const params = { orgId: "org1", name: "ds", host: "e2e-echo", port: 2465, tlsMode: "SSL_TLS" };
+
+    expect(await createSmtpDatasource(request, params), "the id").toBe("ds-new");
+    expect(posted, "one request").toEqual([{ url: API_PATHS.DATASOURCES, data: smtpDatasourceBody(params) }]);
+  });
+
+  test("a table column takes a replacement render, and the table a selection mode and edit clicks, only when given", () => {
+    const render = { compType: "link", comp: { text: "Open" } };
+    const base = { id: "t", name: "table1", data: "[]", testId: "t" };
+    const compOf = (item: ReturnType<typeof table>) => (item.item as { comp: Record<string, any> }).comp;
+
+    const given = compOf(table({ ...base, columns: [{ dataIndex: "a", render }], selectionMode: "close", editModeClicks: "double" }));
+    const omitted = compOf(table({ ...base, columns: [{ dataIndex: "a" }] }));
+
+    expect(given.columns[0].render, "the column's render").toEqual(render);
+    expect(given.selection, "selection").toEqual({ mode: "close" });
+    expect(given.editModeClicks, "edit clicks").toBe("double");
+    expect(omitted.columns[0].render.compType, "the recorded render otherwise").toBe("text");
+    expect(omitted.selection, "the recorded selection").toEqual({ mode: "single" });
+    expect(omitted.editModeClicks, "the recorded edit clicks").toBe("single");
+  });
+
+  test("showMessage is the notification action with the text", () => {
+    expect(showMessage("hello")).toEqual({ compType: "message", comp: { text: "hello" } });
   });
 
   test("appDsl writes ui, queries and tempStates, and nothing for parts left out", () => {
@@ -578,5 +649,40 @@ test.describe("n8n recordings and query builder", () => {
   test("n8nWorkflowsQuery does not change the recording of the next call", () => {
     n8nWorkflowsQuery({ id: "q1", name: "a", datasourceId: "d", nameParam: "first" });
     expect(recordedN8nQuery().comp.action[N8N_NAME_PARAM_KEY]).not.toBe("first");
+  });
+});
+
+test.describe("nodePluginQuery headers", () => {
+  const base = { id: "q1", name: "q", datasourceId: "d1" };
+  const headersOf = (query: object): unknown => (query as { comp: { headers?: unknown } }).comp.headers;
+
+  test("a given list replaces the recording's, and an omitted one keeps it", () => {
+    const recorded = recordedPluginQuery("openApi");
+    const given = [{ key: "X-A", value: "1" }];
+    expect(headersOf(nodePluginQuery({ ...base, recorded, headers: given }))).toEqual(given);
+    expect(headersOf(nodePluginQuery({ ...base, recorded }))).toEqual(recorded.comp.headers);
+  });
+
+  test("a call changes neither the recording nor the caller's list", () => {
+    const recorded = recordedPluginQuery("openApi");
+    const before = structuredClone(recorded);
+    const given = [{ key: "X-A", value: "1" }];
+    const query = nodePluginQuery({ ...base, recorded, headers: given });
+    given[0]!.value = "changed";
+    expect(headersOf(query), "the query holds its own copy").toEqual([{ key: "X-A", value: "1" }]);
+    expect(recorded).toEqual(before);
+  });
+});
+
+test.describe("table column and toolbar options", () => {
+  test("a column's hide and the toolbar overrides are written, and absent when not given", () => {
+    type Built = { columns: { hide?: unknown }[]; toolbar: Record<string, unknown> };
+    const base = { id: "t", name: "table1", testId: "t", data: "[]" };
+    const plain = table({ ...base, columns: [{ dataIndex: "id" }] }).item.comp as unknown as Built;
+    const changed = table({ ...base, columns: [{ dataIndex: "id", hide: "true" }], toolbar: { columnSetting: true } }).item.comp as unknown as Built;
+
+    expect(changed.columns[0]!.hide).toBe("true");
+    expect(changed.toolbar, "merged over the recorded toolbar").toEqual({ ...plain.toolbar, columnSetting: true });
+    expect(plain.columns[0]!.hide, "the recorded column's own value").not.toBe("true");
   });
 });

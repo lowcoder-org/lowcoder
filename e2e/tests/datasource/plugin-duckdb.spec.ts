@@ -1,11 +1,15 @@
 import { randomBytes } from "node:crypto";
 import type { Page } from "@playwright/test";
-import { createApp, createNodePluginDatasource, executeAppQueryRaw, type RawAnswer, type RegisteredUser } from "../../src/api/client";
-import { API_OK, TAGS } from "../../src/constants";
+import { apiRaw, createApp, createNodePluginDatasource, executeAppQueryRaw, supportedDatasourceTypes, type RawAnswer, type RegisteredUser } from "../../src/api/client";
+import { API_OK, datasourcePath, TAGS } from "../../src/constants";
+import { OPEN_API_FIXTURE_SPEC } from "../../src/datasource/node-plugins";
 import { appDsl, button, nodePluginQuery, stackItems } from "../../src/dsl/builders";
 import { recordedPluginDatasource, recordedPluginQuery } from "../../src/dsl/recorded";
 import { boundText, boundTextTestId, openSeededView } from "../../src/components/scenario";
 import { expect, test } from "../../src/fixtures";
+import { DatasourcePage } from "../../src/pages/DatasourcePage";
+import { EditorPage } from "../../src/pages/EditorPage";
+import { QueryPanel } from "../../src/pages/QueryPanel";
 
 /**
  * D4: the DuckDB plugin of node-service (`server/node-service/src/plugins/duckdb/index.ts`), run through the app container
@@ -166,5 +170,85 @@ test.describe("DuckDB data source", NODE_SERVICE_DETAILS, () => {
     expect(envelopeOf(answer).queryCode, "the query code").toBe(QUERY_CODE_FAILED);
     expect(envelopeOf(answer).message, "the message names the syntax error").toContain(`syntax error at or near "SELEC"`);
     expect(envelopeOf(answer).data, "no rows").toBeNull();
+  });
+});
+
+/** The plugins whose clients cannot carry custom headers: an embedded engine, a database wire protocol, and the Firebase SDK's own transports. */
+const PLUGINS_WITHOUT_HEADERS = ["duckdb", "firebird", "firebase"];
+const HEADERS_LABEL = "Headers";
+
+test.describe("DuckDB, Firebird and Firebase send no custom headers", NODE_SERVICE_DETAILS, () => {
+  test("D4f: the plugin list marks DuckDB, Firebird and Firebase as sending no headers", async ({ page, apiUser }) => {
+    const types = await supportedDatasourceTypes(page.request, apiUser.orgId);
+    const definitionOf = (id: string) => types.find((type) => type.id === id)?.definition as (Record<string, unknown> | null | undefined);
+    for (const id of [...PLUGINS_WITHOUT_HEADERS, "openApi"]) expect(definitionOf(id), `control: ${id} is listed with a definition`).toBeTruthy();
+
+    for (const id of PLUGINS_WITHOUT_HEADERS) expect(definitionOf(id)?.outboundHeaders, `${id} is marked`).toBe("unsupported");
+    expect(definitionOf("openApi")?.outboundHeaders, "openApi is not marked").toBeUndefined();
+  });
+
+  test("D4g: the DuckDB data source form has no Headers field, new or edited, the Open API form keeps it", async ({ page, apiUser }) => {
+    const datasourceId = await duckdbDatasource(page, apiUser);
+    const datasources = new DatasourcePage(page);
+    const headers = page.getByText(HEADERS_LABEL, { exact: true });
+
+    await datasources.openNewForm("openApi");
+    await expect(headers, "control: the Open API form has the field").toHaveCount(1);
+
+    await datasources.openEditForm(datasourceId);
+    await expect(datasources.nameInput, "the edit form of the seeded data source").toHaveValue("duckdb");
+    await expect(page.locator("#databaseFile"), "its own fields are shown").toBeVisible();
+    await expect(headers, "the edit form of a DuckDB data source has no Headers field").toHaveCount(0);
+
+    await datasources.openNewForm("duckdb");
+    await expect(page.locator("#databaseFile"), "the new form's own fields are shown").toBeVisible();
+    await expect(headers, "the new DuckDB form has no Headers field").toHaveCount(0);
+  });
+
+  test("D4h: a DuckDB query has no Headers field in the editor, an Open API query keeps it", async ({ page, apiUser, echo }) => {
+    const duckdbId = await duckdbDatasource(page, apiUser);
+    await echo.answer("/spec.json", { status: HTTP_OK, contentType: "application/json", body: JSON.stringify(OPEN_API_FIXTURE_SPEC) });
+    const openApiId = await createNodePluginDatasource(page.request, {
+      orgId: apiUser.orgId,
+      recorded: recordedPluginDatasource("openApi"),
+      config: { url: `${echo.url}/spec.json` },
+    });
+    const { appId } = await createApp(page.request, {
+      orgId: apiUser.orgId,
+      name: "e2e-duckdb-headers",
+      dsl: appDsl([], {
+        queries: [
+          nodePluginQuery({ id: "q1", name: "duckQuery", datasourceId: duckdbId, recorded: recordedPluginQuery("duckdb"), action: { queryString: "SELECT 1" } }),
+          nodePluginQuery({ id: "q2", name: "apiQuery", datasourceId: openApiId, recorded: recordedPluginQuery("openApi"), action: {} }),
+        ],
+      }),
+    });
+    await new EditorPage(page).open(appId);
+    const panel = new QueryPanel(page);
+
+    await panel.selectQuery("apiQuery");
+    await expect(panel.configLabel(HEADERS_LABEL), "control: the Open API query has the field").toHaveCount(1);
+
+    await panel.selectQuery("duckQuery");
+    await expect(panel.configLabel(HEADERS_LABEL), "the DuckDB query has no Headers field").toHaveCount(0);
+  });
+
+  test("D4i: editing and saving a DuckDB data source keeps its stored headers", async ({ page, apiUser }) => {
+    const stored = [{ key: "X-E2E-Stored", value: "kept" }];
+    const datasourceId = await createNodePluginDatasource(page.request, { orgId: apiUser.orgId, recorded: recordedPluginDatasource("duckdb"), config: { headers: stored } });
+    const read = async () => {
+      const answer = await apiRaw(page.request, "GET", datasourcePath(datasourceId));
+      const data = (answer.json as { data: { datasource?: { name: string; datasourceConfig: Record<string, unknown> }; name?: string; datasourceConfig?: Record<string, unknown> } }).data;
+      const datasource = data.datasource ?? data;
+      return { name: datasource.name, headers: datasource.datasourceConfig?.headers };
+    };
+    expect((await read()).headers, "control: the data source holds the headers").toEqual(stored);
+    const datasources = new DatasourcePage(page);
+
+    await datasources.openEditForm(datasourceId);
+    await datasources.nameInput.fill("duckdb renamed");
+    expect(await datasources.saveEdited(datasourceId), "the save is accepted").toEqual({ status: HTTP_OK, code: API_OK });
+
+    expect(await read(), "the new name, and the stored headers unchanged").toEqual({ name: "duckdb renamed", headers: stored });
   });
 });

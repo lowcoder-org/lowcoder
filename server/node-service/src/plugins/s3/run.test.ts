@@ -8,6 +8,7 @@ import {
   S3ServiceException,
 } from "@aws-sdk/client-s3";
 import { ServiceError } from "../../common/error";
+import { runWithOutbound } from "../../common/outbound";
 import getI18nTranslator from "./i18n";
 import run, { validateDataSourceConfig } from "./run";
 
@@ -322,5 +323,23 @@ describe("validateDataSourceConfig", () => {
       throw failure;
     });
     await expect(validateDataSourceConfig(baseDataSource)).rejects.toBe(failure);
+  });
+});
+
+describe("run with the headers of the data source and the query", () => {
+  const settings = { datasourceHeaders: { "x-e2e-datasource": "d", "x-amz-meta-e2e": "m" }, queryHeaders: {} };
+
+  test.each([
+    ["listObjects", { actionName: "listObjects", bucket: BUCKET, prefix: "", delimiter: "", limit: 10, returnSignedUrl: true }],
+    ["uploadData", { actionName: "uploadData", bucket: BUCKET, fileName: FILE_KEY, data: "ZGF0YQ==", returnSignedUrl: true }],
+  ])("%s: the presigned URL carries none of them", async (_label, action) => {
+    respondTo(ListObjectsCommand, () => ({ Contents: [{ Key: FILE_KEY }] }));
+    respondTo(PutObjectCommand, () => ({}));
+
+    const result: any = await runWithOutbound(settings, () => run(act(action), baseDataSource, i18nEn));
+
+    const url = new URL(Array.isArray(result) ? result[0].signedUrl : result.signedUrl);
+    expect(url.searchParams.get("X-Amz-SignedHeaders")).toBe("host");
+    expect(Array.from(url.searchParams.keys()).map((key) => key.toLowerCase())).not.toContain("x-amz-meta-e2e");
   });
 });

@@ -49,6 +49,7 @@ const ACTION_TYPES = {
   RUN_SCRIPT: "runScript",
   EXECUTE_COMP: "executeComp",
   TRIGGER_MODULE_EVENT: "triggerModuleEvent",
+  MESSAGE: "message",
 } as const;
 const CLICK_EVENT = "click";
 const SET_VALUE_METHOD = "setValue";
@@ -113,6 +114,11 @@ export function setTempState(stateName: string, value: string): EventAction {
       params: [{ compType: JSON_VALUE_PARAM, comp: value, name: VALUE_PARAM_NAME }],
     },
   };
+}
+
+/** "Show a notification": a message toast with the text, at the default level. */
+export function showMessage(text: string): EventAction {
+  return { compType: ACTION_TYPES.MESSAGE, comp: { text } };
 }
 
 /** "Run JavaScript". The script is not async: no top-level `await`. */
@@ -264,6 +270,10 @@ export interface TableColumn {
   filterable?: boolean;
   /** Cells can be edited in place; edits collect in `<name>.changeSet` until "Save Changes". */
   editable?: boolean;
+  /** The column's "Hide" property: an expression string, `"true"` hides the column for good. */
+  hide?: string;
+  /** Replaces the recorded column's render, e.g. `{ compType: "link", comp: { text: "Open" } }`. */
+  render?: { compType: string; comp: Record<string, unknown> };
 }
 
 function recordedColumnOf(column: TableColumn): Record<string, unknown> {
@@ -275,6 +285,8 @@ function recordedColumnOf(column: TableColumn): Record<string, unknown> {
     ...(column.sortable === undefined ? {} : { sortable: column.sortable }),
     ...(column.filterable === undefined ? {} : { filterable: column.filterable }),
     ...(column.editable === undefined ? {} : { editable: column.editable }),
+    ...(column.hide === undefined ? {} : { hide: column.hide }),
+    ...(column.render === undefined ? {} : { render: column.render }),
   };
 }
 
@@ -294,6 +306,12 @@ export function table(
     columns: (string | TableColumn)[];
     testId: string;
     onEvent?: EventBinding[];
+    /** Row selection mode; the recorded table selects a single row. */
+    selectionMode?: "single" | "multiple" | "close";
+    /** Clicks that open an editable cell; the recorded table uses a single click. */
+    editModeClicks?: "single" | "double";
+    /** Toolbar properties merged over the recorded toolbar, e.g. `{ columnSetting: true }`. */
+    toolbar?: Record<string, unknown>;
   } & Placement,
 ): DslItem {
   const columns = params.columns.map((column) =>
@@ -313,6 +331,9 @@ export function table(
     columns,
     dataTestId: params.testId,
     ...(params.onEvent === undefined ? {} : { onEvent: params.onEvent }),
+    ...(params.selectionMode === undefined ? {} : { selection: { mode: params.selectionMode } }),
+    ...(params.editModeClicks === undefined ? {} : { editModeClicks: params.editModeClicks }),
+    ...(params.toolbar === undefined ? {} : { toolbar: { ...(recordedItem("table").comp.toolbar as Record<string, unknown> | undefined), ...params.toolbar } }),
   };
   return {
     id: params.id,
@@ -430,6 +451,24 @@ export function postgresQuery(
   };
 }
 
+/** A mail query on an SMTP data source, run on request: the text fields the editor's form saves, without attachments. */
+export function smtpQuery(
+  params: { id: string; name: string; datasourceId: string; from: string; to: string; subject: string; content: string } & QueryOptions,
+): object {
+  const { from, to, subject, content } = params;
+  return {
+    compType: "smtp",
+    comp: { from, to, cc: "", bcc: "", subject, content, attachmentsType: "OBJECT", attachments: "" },
+    datasourceId: params.datasourceId,
+    ...queryDefaults({ ...params, trigger: "manual" }),
+  };
+}
+
+/** A query on a MySQL data source: the same shape as a PostgreSQL query, for the `mysql` plugin. */
+export function mysqlQuery(params: Parameters<typeof postgresQuery>[0]): object {
+  return { ...postgresQuery(params), compType: "mysql" };
+}
+
 /** A JavaScript query ("Run JavaScript Code"); its result is `<name>.data`. */
 export function jsQuery(
   params: { id: string; name: string; script: string; trigger?: JsQueryTrigger } & QueryOptions,
@@ -478,12 +517,18 @@ export function nodePluginQuery(
     recorded: RecordedPluginQuery;
     action?: Record<string, unknown>;
     trigger?: PostgresQueryTrigger;
+    /** The query's own "Headers" list; replaces the recorded one when given. */
+    headers?: { key: string; value: string }[];
   } & QueryOptions,
 ): object {
   const recorded = structuredClone(params.recorded);
   return {
     compType: recorded.compType,
-    comp: { ...recorded.comp, action: { ...recorded.comp.action, ...structuredClone(params.action ?? {}) } },
+    comp: {
+      ...recorded.comp,
+      action: { ...recorded.comp.action, ...structuredClone(params.action ?? {}) },
+      ...(params.headers === undefined ? {} : { headers: structuredClone(params.headers) }),
+    },
     datasourceId: params.datasourceId,
     ...queryDefaults({ ...params, trigger: params.trigger ?? "manual" }),
   };

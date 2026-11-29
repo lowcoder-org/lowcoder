@@ -2,6 +2,7 @@ import {
   AppTypeEnum,
   ApplicationCategoriesEnum,
 } from "constants/applicationConstants";
+import { appListLabel } from "../appListLabel";
 
 export type MarketplaceSource = "community" | "local";
 
@@ -22,7 +23,8 @@ export interface MarketplaceApp {
   orgName?: string;
 }
 
-export const appTitle = (app: MarketplaceApp) => app.title?.trim() || app.name;
+/** The text a marketplace app is shown, sorted and searched by: the rule of the app lists. */
+export const appTitle = (app: MarketplaceApp) => appListLabel(app);
 export const appCreator = (app: MarketplaceApp) =>
   app.creatorEmail?.trim() || "";
 export const appCategory = (app: MarketplaceApp) => {

@@ -30,6 +30,7 @@ import { default as Input } from "antd/es/input";
 import { default as AntdTypographyText } from "antd/es/typography/Text";
 import { MultiIconDisplay } from "@lowcoder-ee/comps/comps/multiIconDisplay";
 import { FormStyled } from "../setting/idSource/styledComponents";
+import { appListLabel, isPlainAppTitle } from "./appListLabel";
 
 const ExecButton = styled(TacoButton)`
   width: 52px;
@@ -198,7 +199,7 @@ export function UpdateAppModal({ visible, onCancel, onOk, res, folderId }: Updat
         style={{ maxWidth: '100%' }}
         autoComplete="off"
       >
-        {res.title && 
+        {isPlainAppTitle(res.title) &&
           <Alert label={trans("home.titleUpdateWarning")} type="warning" />}
         <br/>
 
@@ -206,7 +207,7 @@ export function UpdateAppModal({ visible, onCancel, onOk, res, folderId }: Updat
           <Input/>
         </Form.Item>
 
-        {res.title && (
+        {isPlainAppTitle(res.title) && (
           <Form.Item label={trans("title")} name="title">
             <Input disabled />
           </Form.Item>
@@ -320,7 +321,7 @@ export function HomeResCard(props: { res: HomeRes; onMove: (res: HomeRes) => voi
             }}
           >
             <StyledTypographyText> 
-              {res.title || res.name}
+              {appListLabel(res)}
             </StyledTypographyText>
 
             {res?.description 

@@ -1,4 +1,5 @@
 import nock from "nock";
+import { runWithOutbound } from "../../common/outbound";
 import slackPlugin from "./index";
 import run from "./run";
 
@@ -82,5 +83,24 @@ describe("plugin object (index.ts)", () => {
   test("run re-throws errors unchanged", async () => {
     nock(ORIGIN).post(PATH).replyWithError("boom");
     await expect(slackPlugin.run(action, dataSource, CTX)).rejects.toThrow(/boom/);
+  });
+});
+
+describe("run with the headers of the data source and the query", () => {
+  test("they are posted to the webhook, and the form content type stays", async () => {
+    let received: Record<string, any> = {};
+    nock(ORIGIN)
+      .post(PATH)
+      .reply(function () {
+        received = this.req.headers;
+        return [STATUS_OK, "ok"];
+      });
+    const settings = { datasourceHeaders: { "X-Ds": "d", "Content-Type": "text/plain" }, queryHeaders: { "X-Query": "q" } };
+
+    await runWithOutbound(settings, () => run(action, dataSource));
+
+    expect([received["x-ds"]].flat()).toEqual(["d"]);
+    expect([received["x-query"]].flat()).toEqual(["q"]);
+    expect(String([received["content-type"]].flat()[0])).toContain("application/x-www-form-urlencoded");
   });
 });

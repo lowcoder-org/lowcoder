@@ -125,7 +125,7 @@ interface ExpectedStorageRequest {
   rawBody?: string;
   /** The `content-type` of a request that has a body (JSON requests default to `application/json`). */
   contentType?: string;
-  /** Further stable headers (`cache-control`, `x-upsert`). */
+  /** Further stable headers (`cache-control`, `x-upsert`, the data source's and query's own). */
   extraHeaders?: Record<string, string>;
 }
 
@@ -183,18 +183,27 @@ function expiresInOf(record: EchoRecord, label: string): number {
 }
 
 /** A data source from the recording whose project URL is the echo target's `/sb` (`suffix` appended, e.g. a slash) and whose key is `key`. */
-async function supabaseDatasource(page: Page, apiUser: RegisteredUser, echo: EchoTarget, key: string, suffix = ""): Promise<string> {
+async function supabaseDatasource(page: Page, apiUser: RegisteredUser, echo: EchoTarget, key: string, suffix = "", config: Record<string, unknown> = {}): Promise<string> {
   return createNodePluginDatasource(page.request, {
     orgId: apiUser.orgId,
     recorded: recordedPluginDatasource(SUPABASE_PLUGIN),
-    config: { projectUrl: `${echo.url}${PROJECT_PATH}${suffix}`, apiKey: key },
+    config: { projectUrl: `${echo.url}${PROJECT_PATH}${suffix}`, apiKey: key, ...config },
   });
 }
 
 /** A saved app with one manual query of the recorded `variant` (not published: the draft runs with `viewMode: false`). */
-async function supabaseApp(page: Page, apiUser: RegisteredUser, echo: EchoTarget, key: string, variant: string, action: Record<string, unknown>, suffix = ""): Promise<string> {
-  const datasourceId = await supabaseDatasource(page, apiUser, echo, key, suffix);
-  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded: recordedPluginQuery(SUPABASE_PLUGIN, variant), action });
+async function supabaseApp(
+  page: Page,
+  apiUser: RegisteredUser,
+  echo: EchoTarget,
+  key: string,
+  variant: string,
+  action: Record<string, unknown>,
+  suffix = "",
+  headers: { datasource?: Record<string, unknown>; query?: { key: string; value: string }[] } = {},
+): Promise<string> {
+  const datasourceId = await supabaseDatasource(page, apiUser, echo, key, suffix, headers.datasource);
+  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded: recordedPluginQuery(SUPABASE_PLUGIN, variant), action, headers: headers.query });
   const { appId } = await createApp(page.request, { orgId: apiUser.orgId, name: "e2e-supabase", dsl: appDsl([], { queries: [query] }) });
   return appId;
 }
@@ -242,6 +251,29 @@ test.describe("Supabase Storage data source against the echo", NODE_SERVICE_DETA
     expectStorageRequest(onlyRecord(records), echo, { method: "GET", path: "/bucket", key }, "listBuckets");
     expectKeyOnlyInItsHeaders(records, key, [answer], "listBuckets");
     expect(envelopeOf(answer).data, "the buckets exactly as the API answered").toEqual(BUCKETS);
+  });
+
+  test("D11r: listBuckets sends the data source and query headers, and the key headers stay the plugin's", async ({ page, apiUser, echo }) => {
+    const id = uniqueMarker();
+    const key = keyOf(id);
+    await answerStorage(echo, "/bucket", HTTP_OK, BUCKETS);
+    const appId = await supabaseApp(page, apiUser, echo, key, "", {}, "", {
+      datasource: {
+        headers: [
+          { key: "X-E2E-Datasource", value: `ds-${id}` },
+          { key: "apikey", value: "wrong" },
+        ],
+      },
+      query: [{ key: "X-E2E-Query", value: `q-${id}` }],
+    });
+    expect(await echo.received(), "before the run the echo holds nothing of this test").toEqual([]);
+
+    const answer = await runDraft(page, appId);
+
+    expectSucceeded(answer);
+    const record = onlyRecord(await echo.received());
+    const headers = { "x-e2e-datasource": `ds-${id}`, "x-e2e-query": `q-${id}` };
+    expectStorageRequest(record, echo, { method: "GET", path: "/bucket", key, extraHeaders: headers }, "listBuckets");
   });
 
   for (const row of [

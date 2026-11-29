@@ -19,6 +19,7 @@ import { default as AntdTypographyText } from "antd/es/typography/Text";
 import { HomeRes } from "./HomeLayout";
 import { HomeResOptions } from "./HomeResOptions";
 import { MoveToFolderModal } from "./MoveToFolderModal";
+import { appListLabel, compareAppListLabels } from "./appListLabel";
 import { trans } from "../../i18n";
 import { useParams } from "react-router-dom";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
@@ -138,12 +139,7 @@ export const HomeTableView = (props: { resources: HomeRes[], setModify?: any, mo
             title: trans("home.name"),
             dataIndex: "name",
             ellipsis: true,
-            sorter: (a: any, b: any) => {
-              if (a.name === b.name) {
-                return 0;
-              }
-              return a.name > b.name ? 1 : -1;
-            },
+            sorter: (a: any, b: any) => compareAppListLabels(a, b),
             render: (_, record) => {
               const item = record as HomeRes;
               const Icon = HomeResInfo[item.type].icon;
@@ -169,7 +165,7 @@ export const HomeTableView = (props: { resources: HomeRes[], setModify?: any, mo
                     </BrandedIcon>
                   )}
                   <StyledTypographyText> 
-                    {item.title || item.name}
+                    {appListLabel(item)}
                   </StyledTypographyText>
                 </NameWrapper>
               );

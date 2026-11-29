@@ -97,18 +97,26 @@ async function cannedPipeline(echo: EchoTarget, answer: { status: number; body: 
 }
 
 /** A Turso data source from the recording, pointed at the echo target; returns its id. */
-async function tursoDatasource(page: Page, apiUser: RegisteredUser, echo: EchoTarget, token: string): Promise<string> {
+async function tursoDatasource(page: Page, apiUser: RegisteredUser, echo: EchoTarget, token: string, config: Record<string, unknown> = {}): Promise<string> {
   return createNodePluginDatasource(page.request, {
     orgId: apiUser.orgId,
     recorded: recordedPluginDatasource("turso"),
-    config: { url: echo.url, token },
+    config: { url: echo.url, token, ...config },
   });
 }
 
 /** A saved app with one manual Turso query (not published: the draft runs with `viewMode: false`). */
-async function tursoApp(page: Page, apiUser: RegisteredUser, echo: EchoTarget, token: string, action: Record<string, unknown>): Promise<{ appId: string }> {
-  const datasourceId = await tursoDatasource(page, apiUser, echo, token);
-  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded: recordedPluginQuery("turso"), action });
+async function tursoApp(
+  page: Page,
+  apiUser: RegisteredUser,
+  echo: EchoTarget,
+  token: string,
+  action: Record<string, unknown>,
+  headers?: { key: string; value: string }[],
+  datasourceConfig?: Record<string, unknown>,
+): Promise<{ appId: string }> {
+  const datasourceId = await tursoDatasource(page, apiUser, echo, token, datasourceConfig);
+  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded: recordedPluginQuery("turso"), action, headers });
   return createApp(page.request, { orgId: apiUser.orgId, name: "e2e-turso", dsl: appDsl([], { queries: [query] }) });
 }
 
@@ -147,6 +155,39 @@ test.describe("Turso data source against the echo", NODE_SERVICE_DETAILS, () => 
     });
     // an `integer` cell becomes a number, a `text` cell stays text; the keys are the column names
     expect(envelopeOf(answer).data, "the rows").toEqual([{ id: ROW_ID, name: ROW_NAME }]);
+  });
+
+  test("D5g: a Turso query sends the data source and query headers next to the token, and a user Authorization does not replace it", async ({ page, apiUser, echo }) => {
+    const id = uniqueMarker();
+    const token = `e2e-token-${id}`;
+    await cannedPipeline(echo);
+    const { appId } = await tursoApp(
+      page,
+      apiUser,
+      echo,
+      token,
+      { queryString: "SELECT 1" },
+      [
+        { key: "X-E2E-Query", value: `e2e-q-${id}` },
+        { key: "authorization", value: "Bearer from-query" },
+      ],
+      {
+        headers: [
+          { key: "X-E2E-DS", value: `e2e-ds-${id}` },
+          { key: "Authorization", value: "Bearer from-datasource" },
+        ],
+      },
+    );
+    expect(await echo.received(), "before the run the echo holds nothing of this test").toEqual([]);
+
+    const answer = await runDraft(page, appId);
+
+    expectRan(answer);
+    const record = onlyRecord(await echo.received());
+    expect(record.path, "the request path").toBe(`${echo.path}${PIPELINE_PATH}`);
+    expect(record.headers["x-e2e-ds"], "the header of the data source").toBe(`e2e-ds-${id}`);
+    expect(record.headers["x-e2e-query"], "the header of the query").toBe(`e2e-q-${id}`);
+    expect(record.headers.authorization, "the bearer token of the data source").toBe(`Bearer ${token}`);
   });
 
   test("D5b: includeRaw answers the values and the raw result", async ({ page, apiUser, echo }) => {
@@ -245,5 +286,43 @@ test.describe("Slack data source against the echo", NODE_SERVICE_DETAILS, () => 
     const payload = new URLSearchParams(record.body).get("payload");
     expect(JSON.parse(payload ?? "null"), "the decoded payload").toEqual({ channel, text: message });
     expect(envelopeOf(answer).data, "the answer is the webhook's text").toBe(SLACK_ANSWER);
+  });
+
+  test("D5h: a Slack query sends the data source and query headers to the webhook, and the form content type stays", async ({ page, apiUser, echo }) => {
+    const id = uniqueMarker();
+    const channel = `#e2e-${id}`;
+    const message = `e2e-message-${id}`;
+    await echo.answer(HOOK_PATH, { status: HTTP_OK, contentType: TEXT_CONTENT_TYPE, body: SLACK_ANSWER });
+    const datasourceId = await createNodePluginDatasource(page.request, {
+      orgId: apiUser.orgId,
+      recorded: recordedPluginDatasource("slack"),
+      config: {
+        webhookURL: `${echo.url}${HOOK_PATH}`,
+        headers: [
+          { key: "X-E2E-Datasource", value: `ds-${id}` },
+          { key: "Content-Type", value: TEXT_CONTENT_TYPE },
+        ],
+      },
+    });
+    const query = nodePluginQuery({
+      id: QUERY_ID,
+      name: QUERY_NAME,
+      datasourceId,
+      recorded: recordedPluginQuery("slack"),
+      action: { message, channel },
+      headers: [{ key: "X-E2E-Query", value: `q-${id}` }],
+    });
+    const { appId } = await createApp(page.request, { orgId: apiUser.orgId, name: "e2e-slack", dsl: appDsl([], { queries: [query] }) });
+    expect(await echo.received(), "before the run the echo holds nothing of this test").toEqual([]);
+
+    const answer = await runDraft(page, appId);
+
+    expectRan(answer);
+    expect(envelopeOf(answer).success, "the query succeeded").toBe(true);
+    const record = onlyRecord(await echo.received());
+    expect(record.path, "the request path").toBe(`${echo.path}${HOOK_PATH}`);
+    expect(record.headers["x-e2e-datasource"], "the data source's header").toBe(`ds-${id}`);
+    expect(record.headers["x-e2e-query"], "the query's header").toBe(`q-${id}`);
+    expect(String(record.headers["content-type"]), "the body is still a form").toBe(FORM_CONTENT_TYPE);
   });
 });

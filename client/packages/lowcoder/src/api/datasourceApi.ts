@@ -27,6 +27,17 @@ export interface SQLConfig extends PreparedStatementConfig {
   usingSsl: boolean;
 }
 
+/** The values of the SMTP data source's `tlsMode` (the server's `SmtpTlsMode`). */
+export type SmtpTlsMode = "STARTTLS" | "STARTTLS_REQUIRED" | "SSL_TLS";
+
+export interface SmtpConfig {
+  host: string;
+  port: string;
+  username: string;
+  password: string;
+  tlsMode?: SmtpTlsMode;
+}
+
 export interface MongoConfig extends SQLConfig {
   uri: string;
   usingUri: boolean;
@@ -121,6 +132,7 @@ export interface HttpConfig {
 
 export type DatasourceConfigType =
   | SQLConfig
+  | SmtpConfig
   | HttpConfig
   | MongoConfig
   | OAuthBasicConfig

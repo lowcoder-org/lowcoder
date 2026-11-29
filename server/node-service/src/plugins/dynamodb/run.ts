@@ -11,6 +11,7 @@ import {
 } from "@aws-sdk/client-dynamodb";
 //@ts-ignore
 import { AttributeValue as attr } from "dynamodb-data-types";
+import { withOutboundHeaders } from "../../common/awsOutbound";
 import { badRequest } from "../../common/error";
 import _ from "lodash";
 import { DataSourceDataType } from "./dataSourceConfig";
@@ -55,14 +56,14 @@ export async function runDynamoDbQuery(
   const { actionName, params } = actionData;
   const { region, endpointUrl, accessKey, secretKey } = dataSourceConfig;
 
-  const client = new DynamoDBClient({
+  const client = withOutboundHeaders(new DynamoDBClient({
     credentials: {
       accessKeyId: accessKey,
       secretAccessKey: secretKey,
     },
     region,
     endpoint: endpointUrl || undefined,
-  });
+  }));
 
   const Command = commandMap[actionName];
   if (!Command) {

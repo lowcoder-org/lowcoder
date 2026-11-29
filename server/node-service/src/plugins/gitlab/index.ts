@@ -39,10 +39,10 @@ const gitlabPlugin: DataSourcePlugin<
   dataSourceConfig,
   queryConfig: graphQLQueryConfig,
   run: function (actionData, dataSourceConfig, context: PluginContext): Promise<any> {
-    const { endpoint, token, headers: defaultHeaders } = dataSourceConfig;
+    // the data source's headers are added by runGraphQL, below the query's (common/outbound.ts)
+    const { endpoint, token } = dataSourceConfig;
     const { query, variables: variableKvs, headers: queryHeaders } = actionData;
     const headers = {
-      ...kvToRecord(defaultHeaders),
       ...kvToRecord(queryHeaders),
       "PRIVATE-TOKEN": token,
     };

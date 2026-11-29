@@ -111,10 +111,10 @@ async function wrapperDatasource(page: Page, apiUser: RegisteredUser, plugin: st
 }
 
 /** A saved app with the recorded query of `plugin` (or a variant of it) on the data source (not published: the draft runs with `viewMode: false`). */
-async function wrapperApp(page: Page, apiUser: RegisteredUser, plugin: string, datasourceId: string, variant: QueryVariant = {}): Promise<string> {
+async function wrapperApp(page: Page, apiUser: RegisteredUser, plugin: string, datasourceId: string, variant: QueryVariant = {}, headers?: { key: string; value: string }[]): Promise<string> {
   const recorded = recordedPluginQuery(plugin);
   if (variant.actionName) recorded.comp.actionName = variant.actionName;
-  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded, action: variant.action });
+  const query = nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded, action: variant.action, headers });
   const { appId } = await createApp(page.request, { orgId: apiUser.orgId, name: `e2e-${plugin}`, dsl: appDsl([], { queries: [query] }) });
   return appId;
 }
@@ -293,6 +293,95 @@ test.describe("Lowcoder API spec versions", NODE_SERVICE_DETAILS, () => {
     LOWCODER_SPEC_VERSIONS.forEach((version, index) => {
       expectRequest(records[index] as EchoRecord, echo, { path: `${echo.path}/${version}/api/users/currentUser`, headers: { authorization: `Bearer ${token}` } }, version);
     });
+  });
+});
+
+test.describe("Lowcoder API headers", NODE_SERVICE_DETAILS, () => {
+  test("D9n lowcoder: the data source and query headers reach the server URL next to the token", async ({ page, apiUser, echo }) => {
+    const id = uniqueMarker();
+    const token = `e2e-lowcoder-${id}`;
+    const version = LOWCODER_SPEC_VERSIONS[0]!;
+    await echo.answer(`/${version}/api/users/currentUser`, canned({ version }));
+    const datasourceId = await wrapperDatasource(page, apiUser, "lowcoder", {
+      serverURL: `${echo.url}/${version}`,
+      "bearerAuth.value": token,
+      specVersion: version,
+      headers: [{ key: "X-E2E-Datasource", value: `ds-${id}` }],
+    });
+    const appId = await wrapperApp(page, apiUser, "lowcoder", datasourceId, {}, [{ key: "X-E2E-Query", value: `q-${id}` }]);
+    expect(await echo.received(), "before the run the echo holds nothing of this test").toEqual([]);
+
+    expectSucceeded(await runDraft(page, appId));
+
+    const records = await echo.received();
+    expect(records, "one request").toHaveLength(1);
+    const record = records[0] as EchoRecord;
+    const headers = { authorization: `Bearer ${token}`, "x-e2e-datasource": `ds-${id}`, "x-e2e-query": `q-${id}` };
+    expectRequest(record, echo, { path: `${echo.path}/${version}/api/users/currentUser`, headers }, version);
+  });
+});
+
+/** The labels of the Lowcoder API actions, as the editor gets them. */
+const MISSPELLED_ACTION = "listLibrartQueriesByOrg";
+
+interface ActionConfig {
+  actionName: string;
+  label: string;
+  params: { key: string }[];
+}
+
+/** The actions of the Lowcoder plugin's query configuration for a spec version; the request reads the bundled spec and sends nothing. */
+async function lowcoderActions(page: Page, echo: EchoTarget, specVersion: string): Promise<ActionConfig[]> {
+  const answer = await pluginDynamicConfigRaw(page.request, [{ pluginName: "lowcoder", path: QUERY_CONFIG_PATH, dataSourceConfig: { serverURL: echo.url, specVersion, authConfigType: "NO_AUTH" } }]);
+  expect({ status: answer.status, code: answer.code }, `${specVersion}: control: the configuration is answered`).toEqual({ status: HTTP_OK, code: API_OK });
+  const actions = (answer.json as { data: { actions: ActionConfig[] }[] }).data[0]!.actions;
+  expect(actions.length, `${specVersion}: control: it has actions`).toBeGreaterThan(0);
+  return actions;
+}
+
+function actionNamed(actions: ActionConfig[], actionName: string): ActionConfig {
+  const action = actions.find((candidate) => candidate.actionName === actionName);
+  expect(action, `control: the action ${actionName} exists under its saved name`).toBeDefined();
+  return action!;
+}
+
+/** The names of an action's parameters, from their keys (`<position>_@_<name>`). */
+const paramNames = (action: ActionConfig): string[] => action.params.map((param) => param.key.split("_@_").pop()!);
+
+test.describe("Lowcoder API action labels", NODE_SERVICE_DETAILS, () => {
+  test("D9o lowcoder: no action label of any spec version is misspelled", async ({ page, apiUser: _user, echo }) => {
+    for (const version of LOWCODER_SPEC_VERSIONS) {
+      const actions = await lowcoderActions(page, echo, version);
+      expect(actionNamed(actions, MISSPELLED_ACTION).label, `${version}: the label`).toBe("ListLibraryQueriesByOrg");
+      expect(actions.filter((action) => action.label.includes("Librart")).map((action) => action.label), `${version}: no misspelled label`).toEqual([]);
+    }
+  });
+
+  test("D9p lowcoder: the application record actions are labelled after what they answer", async ({ page, apiUser: _user, echo }) => {
+    for (const version of ["v1.2", "v1.3"]) {
+      const actions = await lowcoderActions(page, echo, version);
+      const one = actionNamed(actions, "listApplicationRecords");
+      expect(paramNames(one), `${version}: control: it asks for one record`).toEqual(["applicationId", "applicationRecordId"]);
+      const list = actionNamed(actions, "getApplicationRecord");
+      expect(paramNames(list), `${version}: control: it asks for the records of an application`).toEqual(["applicationId"]);
+      expect(one.label, `${version}: the label of the single record`).toBe("GetApplicationRecord");
+      expect(list.label, `${version}: the label of the list`).toBe("ListApplicationRecords");
+    }
+  });
+
+  test("D9q lowcoder: a saved query with the misspelled action name still runs", async ({ page, apiUser, echo }) => {
+    const marker = uniqueMarker();
+    const data = { marker };
+    await echo.answer("/api/library-queries/listByOrg", canned(data));
+    const datasourceId = await wrapperDatasource(page, apiUser, "lowcoder", { serverURL: echo.url, "bearerAuth.value": `e2e-lowcoder-${marker}` });
+    const appId = await wrapperApp(page, apiUser, "lowcoder", datasourceId, { actionName: MISSPELLED_ACTION });
+    expect(await echo.received(), "before the run the echo holds nothing of this test").toEqual([]);
+
+    const answer = await runDraft(page, appId);
+
+    expectSucceeded(answer);
+    expect(envelopeOf(answer).data).toEqual(data);
+    expect(onlyRecord(await echo.received(), "one request").path).toBe(`${echo.path}/api/library-queries/listByOrg`);
   });
 });
 

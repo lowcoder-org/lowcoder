@@ -44,6 +44,15 @@ final class SmtpGreenMailSupport {
         return server;
     }
 
+    /** A started open relay that speaks TLS from the first byte, with the certificate of GreenMail's own keystore. */
+    static GreenMail startImplicitTls() {
+        GreenMail server = new GreenMail(new ServerSetup(0, LOOPBACK, ServerSetup.PROTOCOL_SMTPS));
+        server.withConfiguration(GreenMailConfiguration.aConfig().withDisabledAuthentication());
+        server.start();
+        System.out.println("[SmtpGreenMailSupport] implicit-TLS server on " + LOOPBACK + ":" + server.getSmtps().getPort());
+        return server;
+    }
+
     /** The datasource config map of a server, with the credentials given (null: absent). */
     static Map<String, Object> configMap(GreenMail server, String username, String password) {
         Map<String, Object> values = new HashMap<>();

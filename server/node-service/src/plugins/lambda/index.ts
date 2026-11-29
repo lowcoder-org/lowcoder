@@ -9,16 +9,17 @@ import {
 } from "@aws-sdk/client-lambda";
 import _ from "lodash";
 import { safeJsonParse } from "../../common/util";
+import { withOutboundHeaders } from "../../common/awsOutbound";
 
 function getClient(dataSourceConfig: DataSourceDataType) {
   const { accessKey, secretKey, region } = dataSourceConfig;
-  const client = new LambdaClient({
+  const client = withOutboundHeaders(new LambdaClient({
     credentials: {
       accessKeyId: accessKey,
       secretAccessKey: secretKey,
     },
     region,
-  });
+  }));
   return client;
 }
 

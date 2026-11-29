@@ -11,6 +11,7 @@ import { ViewQuery } from "../comps/queries/viewQuery";
 import { GoogleSheetsQuery } from "../comps/queries/googleSheetsQuery";
 import { GraphqlQuery } from "../comps/queries/httpQuery/graphqlQuery";
 import { toPluginQuery } from "comps/queries/pluginQuery/pluginQuery";
+import { OUTBOUND_HEADERS_UNSUPPORTED } from "constants/datasourceConstants";
 import { MultiCompConstructor } from "lowcoder-core";
 import { DataSourcePluginMeta } from "lowcoder-sdk/dataSource";
 import { AlaSqlQuery } from "@lowcoder-ee/comps/queries/httpQuery/alasqlQuery";
@@ -75,7 +76,9 @@ export function registryDataSourcePlugin(
   if (!queryConfig || queryConfig.type === "dynamic") {
     return;
   }
-  JsPluginQueryMap[type] = toPluginQuery(queryConfig) as MultiCompConstructor;
+  JsPluginQueryMap[type] = toPluginQuery(queryConfig, {
+    showHeaders: dataSourcePlugin.outboundHeaders !== OUTBOUND_HEADERS_UNSUPPORTED,
+  }) as MultiCompConstructor;
 }
 
 // Initialized as write mode, need to switch to the manually executed query when creating a new query or switching data sources

@@ -1,10 +1,12 @@
-import { ECHO_PATHS, INVITE_LINK_PATH, MAIL_SUBJECTS, RESET_PASSWORD_PAGE, RESET_TOKEN_PARAM } from "../constants";
+import { ECHO_PATHS, INVITE_LINK_PATH, MAIL_SUBJECTS, RESET_PASSWORD_PAGE, RESET_TOKEN_PARAM, type MailTransport } from "../constants";
 
 /** One message as the mail sink answers it (scripts/echo-server.js): `data` is the message bytes as latin1 text. */
 export interface SinkMail {
   from: string;
   to: string[];
   data: string;
+  /** How the message came in; the sink always sets it (optional so that a hand-written message of a unit test needs none). */
+  transport?: MailTransport;
 }
 
 /** A leaf of the MIME tree: its content type, and its body decoded from the transfer encoding and the charset. */
@@ -19,6 +21,8 @@ export interface ParsedMail {
   subject: string;
   /** The decoded text of every text/* leaf, in message order. */
   parts: MailPart[];
+  /** The `transport` of the sink's record. */
+  transport: MailTransport | undefined;
 }
 
 /** A transfer encoding the parser does not decode (nothing the server sends today uses one). */
@@ -172,7 +176,7 @@ export function parseMail(mail: SinkMail): ParsedMail {
   const { headers, body } = splitMessage(mail.data);
   const parts: MailPart[] = [];
   walk(headers, body, 0, parts);
-  return { from: mail.from, to: mail.to, subject: decodeHeaderWords(headers.get("subject") ?? ""), parts };
+  return { from: mail.from, to: mail.to, subject: decodeHeaderWords(headers.get("subject") ?? ""), parts, transport: mail.transport };
 }
 
 /** All text parts joined, one per line. */
