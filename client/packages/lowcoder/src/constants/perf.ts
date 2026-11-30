@@ -14,9 +14,14 @@ export const ENABLE_ACTION_PRIORITY = true;
 export const CLEAR_ACTION_QUEUE_TIMEOUT = 500;
 
 /**
- * debounce when RootComp updates view, closed as 0
+ * debounce when RootComp updates view
  */
-export const UPDATE_ROOT_VIEW_DEBOUNCE = 0;
+export const ROOT_VIEW_UPDATE_DEBOUNCE = 50;
+
+/**
+ * the longest RootComp waits to update its view while actions keep arriving within the debounce, as from a running timer
+ */
+export const ROOT_VIEW_UPDATE_MAX_WAIT = 100;
 
 /**
  * app is regarded as CalmDown if no action is dispatched within this time interval

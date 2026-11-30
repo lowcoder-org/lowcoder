@@ -230,7 +230,16 @@ public class OrgMemberServiceImpl implements OrgMemberService {
 
     @Override
     public Mono<List<OrgMember>> getAllOrgAdmins(String orgId) {
-        return biRelationService.getBySourceIdAndRelation(ORG_MEMBER, orgId, MemberRole.ADMIN.getValue())
+        return getOrgMembersByRole(orgId, MemberRole.ADMIN);
+    }
+
+    @Override
+    public Mono<List<OrgMember>> getAllOrgSuperAdmins(String orgId) {
+        return getOrgMembersByRole(orgId, MemberRole.SUPER_ADMIN);
+    }
+
+    private Mono<List<OrgMember>> getOrgMembersByRole(String orgId, MemberRole role) {
+        return biRelationService.getBySourceIdAndRelation(ORG_MEMBER, orgId, role.getValue())
                 .map(OrgMember::from)
                 .collectList();
     }

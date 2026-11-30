@@ -930,6 +930,39 @@ class OrgApiServiceImplTest {
         say("leaveOrganization: %s -> leaves=%s", label, leaves);
     }
 
+    static Stream<Arguments> superAdminLeaveCases() {
+        return Stream.of(
+                Arguments.of("no other administrator", List.of(), List.of(VISITOR_ID), false),
+                Arguments.of("an ADMIN stays", List.of("other-admin"), List.of(VISITOR_ID), true),
+                Arguments.of("another SUPER_ADMIN stays", List.of(), List.of(VISITOR_ID, "other-super"), true));
+    }
+
+    /**
+     * Issue #2164: a SUPER_ADMIN who is the only administrator of the organization cannot leave it, which could leave the
+     * deployment without any and open forced registration again; with an ADMIN or another SUPER_ADMIN left, the leave passes.
+     */
+    @ParameterizedTest(name = "{0}: leaves {3}")
+    @MethodSource("superAdminLeaveCases")
+    void leaveOrganization_theOnlyAdministratorCannotLeaveAsSuperAdmin(String label, List<String> adminIds, List<String> superAdminIds,
+            boolean leaves) {
+        stubVisitorRole(ORG_ID, MemberRole.SUPER_ADMIN);
+        when(orgMemberService.getAllOrgAdmins(ORG_ID)).thenReturn(Mono.just(adminIds.stream().map(OrgApiServiceImplTest::admin).toList()));
+        lenient().when(orgMemberService.getAllOrgSuperAdmins(ORG_ID)).thenReturn(Mono.just(superAdminIds.stream()
+                .map(userId -> orgMember(ORG_ID, userId, MemberRole.SUPER_ADMIN, OrgMemberState.NORMAL)).toList()));
+        lenient().when(orgMemberService.removeMember(ORG_ID, VISITOR_ID)).thenReturn(counting(true));
+
+        if (leaves) {
+            StepVerifier.create(service.leaveOrganization(ORG_ID)).expectNext(true).verifyComplete();
+            assertThat(mutations).hasValue(1);
+        } else {
+            StepVerifier.create(service.leaveOrganization(ORG_ID))
+                    .expectErrorSatisfies(error -> assertBizError(error, BizError.LAST_ADMIN_CANNOT_LEAVE_ORG, "LAST_ADMIN_CANNOT_LEAVE_ORG"))
+                    .verify();
+            assertThat(mutations).hasValue(0);
+        }
+        say("leaveOrganization as SUPER_ADMIN: %s -> leaves=%s", label, leaves);
+    }
+
     /**
      * Catches a spurious leave event: {@code OrgMemberLeftEvent(orgId, visitorId)} is published only when the removal
      * returned true, and the result mirrors the removal.

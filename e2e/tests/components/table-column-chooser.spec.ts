@@ -50,10 +50,8 @@ test("a hidden column is not offered in the table's column chooser", async ({ pa
 test("a hidden column is not offered in the table lite's column chooser", async ({ page, apiUser }) => {
   const view = await openTable(page, apiUser, tableLiteWithHidden(), "tableLite1");
 
-  // The lite toolbar's icon is drawn 0 by 0 (its SVG has no size), so it cannot be clicked: the event is sent to it.
-  // This test covers what the chooser offers, not that a user can open it.
-  await view.scope.locator(".column-setting").dispatchEvent("click");
-  await view.columnChooser.waitFor();
+  // the chooser's icon is the only one of this toolbar
+  await view.openColumnChooser();
 
   await expectChooserWithoutHidden(view);
 });

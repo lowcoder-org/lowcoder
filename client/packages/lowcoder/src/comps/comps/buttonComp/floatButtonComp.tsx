@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useContext } from "react";
 import { RecordConstructorToView } from "lowcoder-core";
 import { BoolControl } from "comps/controls/boolControl";
 import { stringExposingStateControl } from "comps/controls/codeStateControl";
@@ -18,6 +18,7 @@ import styled from "styled-components";
 import { ButtonEventHandlerControl } from "comps/controls/eventHandlerControl";
 import { manualOptionsControl } from "comps/controls/optionsControl";
 import { useCompClickEventHandler } from "@lowcoder-ee/comps/utils/useCompClickEventHandler";
+import { ExternalEditorContext } from "util/context/ExternalEditorContext";
 
 const StyledFloatButton = styled(FloatButton)<{
   $animationStyle: AnimationStyleType;
@@ -131,7 +132,14 @@ const FloatButtonItem = React.memo(({
     );
 });
 
-const FloatButtonView = (props: RecordConstructorToView<typeof childrenMap>) => {
+/**
+ * export for test only
+ *
+ * The buttons are `position: fixed`, so the zero height the view mode layout gives a hidden component does not hide them:
+ * they are not rendered there. Limit: only the component's own "hidden" counts, not that of a container around it.
+ */
+export const FloatButtonView = (props: RecordConstructorToView<typeof childrenMap> & { hidden: boolean }) => {
+    const { readOnly } = useContext(ExternalEditorContext);
     const renderButton = (button: any, onlyOne?: boolean) => {
         return !button?.hidden ? (
             <FloatButtonItem
@@ -144,6 +152,9 @@ const FloatButtonView = (props: RecordConstructorToView<typeof childrenMap>) => 
                 dot={props.dot}
             />
         ) : '';
+    }
+    if (readOnly && props.hidden) {
+        return null;
     }
     return (
         <Wrapper $badgeStyle={props.badgeStyle} $style={props.style}>

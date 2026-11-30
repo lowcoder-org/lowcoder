@@ -325,25 +325,47 @@ public class OrgApiServiceImpl implements OrgApiService {
                 });
     }
 
+    /**
+     * The visitor leaves the organization. LAST_ADMIN_CANNOT_LEAVE_ORG for the only ADMIN, and for a SUPER_ADMIN who is the
+     * only administrator: no ADMIN and no other SUPER_ADMIN is left (issue #2164: a deployment without any administrator
+     * opens forced registration again, {@code OrgMemberService.doesAtleastOneAdminExist}).
+     * <p>
+     * Limits: the reads and the removal are not atomic, so two administrators leaving at once can both pass.
+     */
     @Override
     public Mono<Boolean> leaveOrganization(String orgId) {
         return checkVisitorMember(orgId).flatMap(visitorMember -> Mono.zip(sessionUserService.getVisitorId(), orgMemberService.getAllOrgAdmins(orgId))
                 .flatMap(tuple -> {
                     String visitorId = tuple.getT1();
                     List<OrgMember> orgAdmins = tuple.getT2();
-                    if (isLastAdmin(orgAdmins, visitorId)) {
-                        return ofError(LAST_ADMIN_CANNOT_LEAVE_ORG, LAST_ADMIN_CANNOT_LEAVE_ORG_KEY);
-                    }
-                    return orgMemberService.removeMember(orgId, visitorId)
-                            .handle((result, sink) -> {
-                                if (result) {
-                                    applicationContext.publishEvent(new OrgMemberLeftEvent(orgId, visitorId));
-                                    sink.next(true);
-                                    return;
+                    return isLastAdministrator(visitorMember, visitorId, orgAdmins)
+                            .flatMap(isLast -> {
+                                if (isLast) {
+                                    return ofError(LAST_ADMIN_CANNOT_LEAVE_ORG, LAST_ADMIN_CANNOT_LEAVE_ORG_KEY);
                                 }
-                                sink.next(false);
+                                return orgMemberService.removeMember(orgId, visitorId)
+                                        .handle((result, sink) -> {
+                                            if (result) {
+                                                applicationContext.publishEvent(new OrgMemberLeftEvent(orgId, visitorId));
+                                                sink.next(true);
+                                                return;
+                                            }
+                                            sink.next(false);
+                                        });
                             });
                 }));
+    }
+
+    /** Whether the visitor's leaving is refused, by the rules of {@link #leaveOrganization}. */
+    private Mono<Boolean> isLastAdministrator(OrgMember visitorMember, String visitorId, List<OrgMember> orgAdmins) {
+        if (isLastAdmin(orgAdmins, visitorId)) {
+            return Mono.just(true);
+        }
+        if (visitorMember.getRole() != MemberRole.SUPER_ADMIN || !orgAdmins.isEmpty()) {
+            return Mono.just(false);
+        }
+        return orgMemberService.getAllOrgSuperAdmins(visitorMember.getOrgId())
+                .map(superAdmins -> isLastAdmin(superAdmins, visitorId));
     }
 
     @Override
@@ -360,8 +382,8 @@ public class OrgApiServiceImpl implements OrgApiService {
     }
 
     /**
-     * Whether {@code userId} is the only member of {@code orgAdmins} ({@link OrgMemberService#getAllOrgAdmins}, the members
-     * whose role is ADMIN; a SUPER_ADMIN is not among them).
+     * Whether {@code userId} is the only member of {@code orgAdmins}, the members of one role
+     * ({@link OrgMemberService#getAllOrgAdmins} or {@link OrgMemberService#getAllOrgSuperAdmins}).
      */
     private static boolean isLastAdmin(List<OrgMember> orgAdmins, String userId) {
         return orgAdmins.size() == 1 && orgAdmins.get(0).getUserId().equals(userId);
@@ -387,10 +409,10 @@ public class OrgApiServiceImpl implements OrgApiService {
     /**
      * Refuses, before anything is removed (BF-072), the removal of a SUPER_ADMIN, with UNSUPPORTED_OPERATION as for a change
      * of that role ({@link #checkSuperAdminRoleUnchanged}), and of the last ADMIN, with LAST_ADMIN_CANNOT_LEAVE_ORG by the
-     * rule of {@link #leaveOrganization}, so an admin cannot remove themselves or be removed when no other ADMIN is left.
+     * ADMIN rule of {@link #leaveOrganization}, so an admin cannot remove themselves or be removed when no other ADMIN is left.
      * Deferred, so the target is read only once the visitor has passed the admin check.
      * <p>
-     * Limits: as in {@link #leaveOrganization}, only the role ADMIN counts, so the last ADMIN is kept even when a SUPER_ADMIN
+     * Limits: as for an ADMIN who {@link #leaveOrganization leaves}, only the role ADMIN counts, so the last ADMIN is kept even when a SUPER_ADMIN
      * is also a member; a target who is not a member is not refused (the removal then answers false). The two reads and the
      * removal are not atomic: two concurrent removals of the last two ADMINs can both pass.
      */

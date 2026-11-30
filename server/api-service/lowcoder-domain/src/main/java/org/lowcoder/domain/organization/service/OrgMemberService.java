@@ -57,7 +57,11 @@ public interface OrgMemberService {
 
     Mono<Boolean> removeCurrentOrgMark(String previousCurrentOrgId, String userId);
 
+    /** The members of the organization whose role is ADMIN; a SUPER_ADMIN is not among them. */
     Mono<List<OrgMember>> getAllOrgAdmins(String orgId);
+
+    /** The members of the organization whose role is SUPER_ADMIN. */
+    Mono<List<OrgMember>> getAllOrgSuperAdmins(String orgId);
 
     Mono<Void> bulkAddToOrgs(Collection<String> orgIds, String userId, MemberRole memberRole);
 
