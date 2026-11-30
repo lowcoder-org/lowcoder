@@ -7,7 +7,10 @@ import { expectCountStays } from "../../src/logic/helpers";
 import { EditorPage } from "../../src/pages/EditorPage";
 import { openSeededApp } from "../../src/simple-components/seed";
 
-/** A floating button and the app's scroll: in the published view it keeps its place on the screen, in the editor it stays in the grid. */
+/**
+ * A floating button's place: in the published view it keeps its place on the screen while the app scrolls and a hidden one is
+ * not drawn; in the editor it stays in the grid.
+ */
 const DEFECT = { tag: [TAGS.QUARANTINE], annotation: { type: "defect", description: "D-96 candidate" } };
 /** How far the app is scrolled. */
 const SCROLL_PX = 600;
@@ -18,6 +21,8 @@ const POSITION_TOLERANCE_PX = 1;
 const TEST_ID = "floating";
 const VIEWPORT_TEST_ID = `${TEST_ID}-viewport`;
 const TOP_MARKER = "Top marker";
+const HIDDEN_ID = "floating-hidden";
+const SHOWN_ID = "floating-shown";
 
 function floatingApp(buttonCount: number) {
   const manual = Array.from({ length: buttonCount }, (_, id) => ({ id, label: `Option ${id + 1}`, badge: "0", description: "", icon: "/icon:antd/filetextoutlined" }));
@@ -71,6 +76,21 @@ test("a floating button keeps its place in the viewport while the app scrolls", 
 
 test("a floating button group keeps its place in the viewport while the app scrolls", DEFECT, async ({ page, apiUser }) => {
   await expectFixedInViewport(page, apiUser, 2);
+});
+
+test("a hidden floating button component is not drawn in the published view and is drawn in the editor", async ({ page, apiUser }) => {
+  const button = (id: string, testId: string, hidden: string) =>
+    component("floatingButton", { id, name: id, testId, comp: { hidden, buttons: { manual: [{ id: 0, label: testId, badge: "0", description: "", icon: "/icon:antd/filetextoutlined" }] } } });
+  // the shown button comes second: it is the control that the app has rendered when the hidden one is looked for
+  const dsl = appDsl(stackItems([button("hiddenOne", HIDDEN_ID, "true"), button("shownOne", SHOWN_ID, "false")]));
+  const { appId } = await openSeededApp(page, page.request, { orgId: apiUser.orgId, name: "e2e-floating-hidden", dsl });
+
+  await expect(page.getByTestId(SHOWN_ID).getByRole("button"), "control: the shown button is drawn").toBeAttached();
+  await expectCountStays(page, page.getByTestId(HIDDEN_ID).getByRole("button"), 0, "the hidden button is not drawn");
+
+  await new EditorPage(page).open(appId);
+
+  await expect(page.getByTestId(HIDDEN_ID).getByRole("button"), "the editor still draws it").toBeAttached();
 });
 
 test("in the editor a floating button stays inside its grid item", async ({ page, apiUser }) => {

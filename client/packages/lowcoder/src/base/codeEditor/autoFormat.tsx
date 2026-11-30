@@ -1,8 +1,8 @@
 import type { CodeType } from "lowcoder-core";
+import type { Plugin } from "prettier";
 import { relaxedJSONToJSON } from "lowcoder-core";
 import { getDynamicStringSegments, isDynamicSegment } from "lowcoder-core";
 import { format as formatSQL } from "sql-formatter";
-import estree from "prettier/plugins/estree";
 import type { Language } from "./codeEditorTypes";
 
 export async function cssFormatter(text: string) {
@@ -17,9 +17,18 @@ export async function htmlFormatter(text: string) {
   return (await prettier.format(text, { parser: "html", plugins: [parserPlugin], semi: false })).trim();
 } 
 
+/**
+ * The printer of the syntax tree that the babel parsers return, JSON's too. Taken as the module itself: it exports `printers`
+ * by name, and its typings declare nothing.
+ */
+async function loadEstreePlugin() {
+  return (await import("prettier/plugins/estree")) as unknown as Plugin;
+}
+
 async function getJavascriptFormatter() {
   const prettier = await import("prettier/standalone");
   const parserBabel = await import("prettier/plugins/babel");
+  const estree = await loadEstreePlugin();
   return async (text: string) =>
     (await prettier.format(text, { parser: "babel", plugins: [parserBabel, estree], semi: false })).trim();
 }
@@ -27,7 +36,9 @@ async function getJavascriptFormatter() {
 export async function getJsonFormatter() {
   const prettier = await import("prettier/standalone");
   const parserBabel = await import("prettier/plugins/babel");
-  return async (text: string) => (await prettier.format(text, { parser: "json", plugins: [parserBabel] })).trim();
+  const estree = await loadEstreePlugin();
+  return async (text: string) =>
+    (await prettier.format(text, { parser: "json", plugins: [parserBabel, estree] })).trim();
 }
 
 async function formatJsSegment(formatter: (text: string) => Promise<string>, script: string): Promise<string> {

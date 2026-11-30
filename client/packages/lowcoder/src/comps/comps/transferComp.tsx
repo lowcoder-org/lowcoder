@@ -75,7 +75,8 @@ const childrenMap = {
 
 type ChildrenType = NewChildren<RecordConstructorToComp<typeof childrenMap>>;
 
-const TransferView = React.memo((props: RecordConstructorToView<typeof childrenMap> & {
+/** export for test only */
+export const TransferView = React.memo((props: RecordConstructorToView<typeof childrenMap> & {
   dispatch: (action: CompAction) => void;
 }) => {
   const conRef = useRef<HTMLDivElement>(null);
@@ -138,7 +139,7 @@ const TransferView = React.memo((props: RecordConstructorToView<typeof childrenM
         }}
         showSearch={props.showSearch}
         dataSource={props.items.value as any}
-        titles={[props.targetTitle, props.sourceTitle]}
+        titles={[props.sourceTitle, props.targetTitle]}
         targetKeys={props.targetKeys.value}
         selectedKeys={props.selectedKeys.value}
         onChange={handleChange}

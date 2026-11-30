@@ -181,10 +181,15 @@ class OrgMemberServiceImplMongoTest extends OrganizationMongoTestBase {
         orgMemberService.addMember(org, newId(), MemberRole.MEMBER).block(TIMEOUT);
         orgMemberService.addMember(org, newId(), MemberRole.MEMBER).block(TIMEOUT);
         orgMemberService.addMember(org, admin, MemberRole.ADMIN).block(TIMEOUT);
-        orgMemberService.addMember(org, newId(), MemberRole.SUPER_ADMIN).block(TIMEOUT);
+        String superAdmin = newId();
+        orgMemberService.addMember(org, superAdmin, MemberRole.SUPER_ADMIN).block(TIMEOUT);
         orgMemberService.addMember(otherOrg, newId(), MemberRole.ADMIN).block(TIMEOUT);
+        orgMemberService.addMember(otherOrg, newId(), MemberRole.SUPER_ADMIN).block(TIMEOUT);
 
         assertThat(orgMemberService.getOrgMemberCount(org).block(TIMEOUT)).isEqualTo(4L);
+        List<OrgMember> superAdmins = orgMemberService.getAllOrgSuperAdmins(org).block(TIMEOUT);
+        System.out.println("[OrgMemberServiceImplMongoTest] super admins of the org: " + superAdmins.stream().map(OrgMember::getUserId).toList());
+        assertThat(superAdmins).extracting(OrgMember::getUserId).containsExactly(superAdmin);
         List<OrgMember> admins = orgMemberService.getAllOrgAdmins(org).block(TIMEOUT);
         System.out.println("[OrgMemberServiceImplMongoTest] admins of the org: " + admins.stream().map(OrgMember::getUserId).toList());
         assertThat(admins).extracting(OrgMember::getUserId).containsExactly(admin);
