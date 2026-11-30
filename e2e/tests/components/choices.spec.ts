@@ -18,9 +18,8 @@ const TRANSFER_ITEM_KEY = "1";
 /** Position (0-based) of the star the rating test clicks, and the value that star stands for. */
 const RATING_STAR_INDEX = 2;
 const RATING_STAR_VALUE = 3;
-/** The title the left list of a transfer must carry if the component were right: the source list is on the left. */
-const TRANSFER_LEFT_TITLE_EXPECTED = "Source Data";
-const TRANSFER_LEFT_TITLE_DEFECT = "Target Data";
+/** The default titles of a transfer: the source list is on the left, the target list on the right. */
+const TRANSFER_TITLES = ["Source Data", "Target Data"] as const;
 
 /** A text per exposed value; `expression` is evaluated by the app. The key is the text's name and the order of the page. */
 const BOUND_EXPRESSIONS = {
@@ -101,7 +100,7 @@ async function expectTexts(view: AppViewPage, expected: Record<TextName, string>
 }
 
 test.describe("S3 choice components", () => {
-  test("one action per component changes its own bound text and no other", async ({ page, apiUser }, testInfo) => {
+  test("one action per component changes its own bound text and no other", async ({ page, apiUser }) => {
     const items = stackItems(
       COMPONENT_TYPES.flatMap((type, index) => {
         const textNames = TEXT_NAMES_OF[type];
@@ -178,16 +177,10 @@ test.describe("S3 choice components", () => {
     expected.treeSelect1 = JSON.stringify([TREE_NODE_VALUE]);
     await expectTexts(view, expected, "treeSelect");
 
-    // transfer, located by position: the view passes its two titles in the order [target, source] (transferComp.tsx:141).
+    // transfer, located by position.
     const lists = within("transfer1").locator(".ant-transfer-list");
-    const leftTitle = (await lists.nth(0).locator(".ant-transfer-list-header").innerText()).replace(/\s+/g, " ");
-    if (leftTitle.includes(TRANSFER_LEFT_TITLE_DEFECT) && !leftTitle.includes(TRANSFER_LEFT_TITLE_EXPECTED)) {
-      testInfo.annotations.push({
-        type: "defect",
-        description:
-          `CD-8 candidate: the left list of transfer is headed "${TRANSFER_LEFT_TITLE_DEFECT}" ` +
-          `and holds the source items; the titles are passed as [targetTitle, sourceTitle] (transferComp.tsx:141). Header read: "${leftTitle}"`,
-      });
+    for (const [index, title] of TRANSFER_TITLES.entries()) {
+      await expect(lists.nth(index).locator(".ant-transfer-list-header"), `transfer: title of list ${index}`).toContainText(title);
     }
     await lists.nth(0).getByText(TRANSFER_ITEM, { exact: true }).click();
     expected.transfer1Selected = JSON.stringify([TRANSFER_ITEM_KEY]);

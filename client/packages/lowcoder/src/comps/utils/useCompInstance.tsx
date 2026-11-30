@@ -3,7 +3,8 @@ import {
   CALM_DOWN_TIMEOUT,
   CLEAR_ACTION_QUEUE_TIMEOUT,
   ENABLE_ACTION_PRIORITY,
-  UPDATE_ROOT_VIEW_DEBOUNCE,
+  ROOT_VIEW_UPDATE_DEBOUNCE,
+  ROOT_VIEW_UPDATE_MAX_WAIT,
 } from "constants/perf";
 import { debounce } from "lodash";
 import log from "loglevel";
@@ -302,13 +303,9 @@ export function useCompInstance<T extends CompConstructor>(
       return () => {};
     }
 
-    let updateHandler = () => setComp(container.comp);
-
-    // if (UPDATE_ROOT_VIEW_DEBOUNCE > 0) {
-      updateHandler = debounce(() => {
-        setComp(container.comp);
-      }, 50 /* UPDATE_ROOT_VIEW_DEBOUNCE */);
-    // }
+    const updateHandler = debounce(() => setComp(container.comp), ROOT_VIEW_UPDATE_DEBOUNCE, {
+      maxWait: ROOT_VIEW_UPDATE_MAX_WAIT,
+    });
 
     const finalHandlers = [...(handlers || []), updateHandler];
     finalHandlers.forEach((handler) => container.addChangeListener(handler));
