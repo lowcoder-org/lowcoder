@@ -190,7 +190,7 @@ public final class ContractTestClient implements AutoCloseable {
             return this;
         }
 
-        /** Adds the production {@link QueryExecuteHttpBodySizeFilter} with these limits (Spring {@code DataSize} text). */
+        /** Adds the production {@link QueryExecuteHttpBodySizeFilter} with these limits (size setting text). */
         public Builder queryBodySizeFilter(String maxRequestSize, String maxResponseSize) {
             querySizeLimits = new CommonConfig();
             querySizeLimits.setMaxQueryRequestSize(maxRequestSize);
