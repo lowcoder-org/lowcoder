@@ -3,6 +3,8 @@ import _ from "lodash";
 import { ServiceError } from "../../common/error";
 import { BODY_RESERVED_HEADERS, userHeadersFor } from "../../common/outbound";
 import { ConfigToType } from "lowcoder-sdk/dataSource";
+import { BASE64_ENCODING, bytesToBase64 } from "../../common/base64";
+import { toJsonSafeInteger } from "../../common/jsonSafeNumbers";
 
 const dataSourceConfig = {
   type: "dataSource",
@@ -55,6 +57,8 @@ type ActionDataType = ConfigToType<typeof queryConfig>;
 type Row = {
   type: "integer" | "text" | "float" | "blob" | "null";
   value?: string;
+  /** a blob cell carries its bytes here, not in `value` */
+  base64?: string;
 };
 type Col = {
   name: string;
@@ -126,6 +130,8 @@ const tursoPlugin: DataSourcePlugin<ActionDataType, DataSourceDataType> = {
 };
 
 
+const MISSING_BLOB_DATA_MESSAGE = "Turso answered a blob cell without base64 data";
+
 function parseValue(val: Col & Row): { [key: string]: any } {
   const name = val.name;
   let value: any = val.value;
@@ -135,7 +141,13 @@ function parseValue(val: Col & Row): { [key: string]: any } {
       value = Boolean(Number.parseInt(value));
       break;
     case val.type === "integer":
-      value = Number.parseInt(value);
+      value = toJsonSafeInteger(value);
+      break;
+    case val.type === "blob":
+      if (typeof val.base64 !== "string") {
+        throw new ServiceError(MISSING_BLOB_DATA_MESSAGE);
+      }
+      value = bytesToBase64(Buffer.from(val.base64, BASE64_ENCODING));
       break;
     case val.type === "float":
       value = Number.parseFloat(value);

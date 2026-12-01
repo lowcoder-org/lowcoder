@@ -1,5 +1,5 @@
 import nock from "nock";
-import { ServiceError } from "../../common/error";
+import { InvalidBase64Error, ServiceError } from "../../common/error";
 import supabasePlugin from "./index";
 import { runWithOutbound } from "../../common/outbound";
 import run from "./run";
@@ -416,5 +416,31 @@ describe("run with the headers of the data source and the query", () => {
     expect([received.apikey].flat()).not.toContain("wrong");
     expect([received["x-ds"]].flat()).toEqual(["d"]);
     expect([received["x-query"]].flat()).toEqual(["q"]);
+  });
+});
+
+describe("uploadData with data that is meant as base64", () => {
+  const upload = (extra: Record<string, unknown>) =>
+    run(act({ actionName: "uploadData", bucket: BUCKET, fileName: "f.bin", ...extra }), dataSource);
+
+  test.each([
+    ["by default", {}],
+    ["when base64 is chosen", { encoding: "base64" }],
+  ])("refuses invalid text %s and sends nothing", async (_case, extra) => {
+    // no interceptor: a request would fail with nock's own error instead
+    await expect(upload({ data: "hello world, this is not base64!", ...extra })).rejects.toBeInstanceOf(InvalidBase64Error);
+  });
+
+  test("uploads the bytes of a data URL without its prefix", async () => {
+    let received: string | undefined;
+    storage()
+      .post(`${STORAGE}/object/${BUCKET}/f.bin`)
+      .reply(STATUS_OK, (_uri, body) => {
+        received = String(body);
+        return { Key: `${BUCKET}/f.bin` };
+      });
+    await upload({ data: "data:text/plain;base64,aGVsbG8=" });
+    expect(received).toContain("hello");
+    expect(received).not.toContain("data:text/plain");
   });
 });

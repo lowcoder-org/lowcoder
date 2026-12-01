@@ -25,8 +25,8 @@ import { expect, test } from "../../src/fixtures";
  *   carries `base64` and no `value`. The column's `decltype` is the declared type as written in the CREATE TABLE (its case is kept),
  *   `null` for an expression.
  * - The plugin makes an `integer` a number (a `boolean` column, written in lower case, a boolean), a `float` a number, a `datetime` or `date`
- *   column's text a `Date` (an ISO string in the answer), a `null` `null`. A blob cell becomes a value of `undefined`, so the key is
- *   missing from the row (D-79 candidate). An integer beyond 2^53 is parsed with `parseInt` and loses its low digits (D-80 candidate).
+ *   column's text a `Date` (an ISO string in the answer), a `null` `null`. A blob cell becomes base64 text, and an integer outside
+ *   the safe range the text of its digits.
  * - A SQL error is answered by the server with HTTP 200 and `results[0] = { type: "error", error: { message, code } }`; the plugin prints it
  *   as `[object Object]` (D-66 candidate, the defect D5d shows against a canned answer).
  * - A bad token is HTTP 401 `Unauthorized`; a read-only token that writes is HTTP 403 `Forbidden`; both fail the query with the plugin's
@@ -37,10 +37,6 @@ import { expect, test } from "../../src/fixtures";
  */
 /** Candidate defect: an `error` result of the pipeline is printed as `${result.error}` (an object): the server's own message never reaches the app. */
 const ERROR_TEXT_DEFECT = { type: "defect", description: "D-66 candidate" } as const;
-/** Candidate defect: the cell of a `blob` has `base64` and no `value`, so the plugin answers the column as `undefined`: the key is missing from the row. */
-const BLOB_DEFECT = { type: "defect", description: "D-79 candidate" } as const;
-/** Candidate defect: an `integer` cell is parsed with `Number.parseInt`, so an integer the JavaScript number cannot hold exactly is rounded. */
-const BIG_INTEGER_DEFECT = { type: "defect", description: "D-80 candidate" } as const;
 
 /** What the plugin prints for an `error` result (measured): the error object is printed as `[object Object]`. */
 const MEASURED_ERROR_TEXT = "Cannot parse result, received error: [object Object]";
@@ -80,7 +76,7 @@ const CONNECT_TIMEOUT_MS = 5000;
 
 /** The largest integer a JavaScript number holds exactly, plus one: the server stores it exactly, the plugin rounds it down to the even neighbour below. */
 const BEYOND_SAFE = "9007199254740993";
-const BEYOND_SAFE_AS_PARSED = 9007199254740992;
+const LARGEST_SAFE = 9007199254740991;
 
 /** The envelope of `POST /api/query/execute` (`QueryResultView`), the fields these tests read. */
 interface QueryEnvelope {
@@ -269,7 +265,7 @@ test.describe("Turso data source against a real libSQL server", { tag: [TAGS.NOD
     expect(envelopeOf(count).data, "both inserts reached the table (a COUNT is an expression: no declared type, still a number)").toEqual([{ n: 2 }]);
   });
 
-  test("D13d: a blob cell is dropped from the row", { annotation: BLOB_DEFECT }, async ({ page, apiUser }) => {
+  test("D13d: a blob cell is returned as base64 text", async ({ page, apiUser }) => {
     const table = uniqueTable();
     await setUpDirect(`CREATE TABLE ${table} (id INTEGER PRIMARY KEY, data BLOB)`);
     await setUpDirect(`INSERT INTO ${table} VALUES (1, x'00ff10')`);
@@ -286,14 +282,14 @@ test.describe("Turso data source against a real libSQL server", { tag: [TAGS.NOD
     const rawData = envelopeOf(raw).data as { raw: { rows: unknown } };
     expect(rawData.raw.rows, "the server's cells").toEqual([[{ type: "integer", value: "1" }, { type: "blob", base64: "AP8Q" }]]);
     expectSucceeded(values);
-    // D-79 candidate: the blob has no `value`, so the column is `undefined` and the key is missing
-    expect(envelopeOf(values).data, "the row holds the id and not the blob").toEqual([{ id: 1 }]);
+    expect(envelopeOf(values).data, "the row holds the id and the blob's bytes as base64").toEqual([{ id: 1, data: "AP8Q" }]);
   });
 
-  test("D13e: an integer beyond 2^53 is rounded by the plugin and exact in the server's result", { annotation: BIG_INTEGER_DEFECT }, async ({ page, apiUser }) => {
+  test("D13e: an integer outside the safe range is returned as its digits, a safe one as a number", async ({ page, apiUser }) => {
+    const queryString = `SELECT ${BEYOND_SAFE} AS big, -${BEYOND_SAFE} AS negative, ${LARGEST_SAFE} AS safe`;
     const appId = await tursoApp(page, apiUser, {
-      values: { queryString: `SELECT ${BEYOND_SAFE} AS big` },
-      raw: { queryString: `SELECT ${BEYOND_SAFE} AS big`, includeRaw: true },
+      values: { queryString },
+      raw: { queryString, includeRaw: true },
     });
 
     const values = await runDraft(page, appId, "values");
@@ -301,10 +297,11 @@ test.describe("Turso data source against a real libSQL server", { tag: [TAGS.NOD
 
     expectSucceeded(raw);
     const rawData = envelopeOf(raw).data as { raw: { rows: unknown } };
-    expect(rawData.raw.rows, "positive control: the server holds the exact integer, as a string").toEqual([[{ type: "integer", value: BEYOND_SAFE }]]);
+    expect(rawData.raw.rows, "positive control: the server holds the exact integers, as strings").toEqual([
+      [{ type: "integer", value: BEYOND_SAFE }, { type: "integer", value: `-${BEYOND_SAFE}` }, { type: "integer", value: String(LARGEST_SAFE) }],
+    ]);
     expectSucceeded(values);
-    // D-80 candidate: 9007199254740993 is not a JavaScript number; parseInt rounds it
-    expect(envelopeOf(values).data, "the plugin's number").toEqual([{ big: BEYOND_SAFE_AS_PARSED }]);
+    expect(envelopeOf(values).data, "the plugin's row").toEqual([{ big: BEYOND_SAFE, negative: `-${BEYOND_SAFE}`, safe: LARGEST_SAFE }]);
   });
 
   test("D13f: a SQL error of the server fails the query with [object Object]", { annotation: ERROR_TEXT_DEFECT }, async ({ page, apiUser }) => {

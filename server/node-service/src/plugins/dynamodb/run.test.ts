@@ -165,7 +165,7 @@ describe("actions", () => {
         id: { S: "1" },
         n: { N: "2" },
         flag: { BOOL: true },
-        tags: { SS: ["a"] },
+        tags: { L: [{ S: "a" }] },
         nested: { M: { x: { N: "1" } } },
       },
     });
@@ -220,6 +220,13 @@ describe("actions", () => {
       UpdateExpression: "set age = :n",
       ExpressionAttributeValues: { ":n": { N: "18" } },
     });
+  });
+
+  test("a typed binary in ExpressionAttributeValues reaches the command as bytes", async () => {
+    respondTo(UpdateItemCommand, () => ({ $metadata: METADATA }));
+    const params = { Key: { id: 1 }, UpdateExpression: "set b = :b", ExpressionAttributeValues: { ":b": { B: "aGVsbG8=" } } };
+    await runDynamoDbQuery(act({ actionName: "UpdateItem", tableName: TABLE, params }), dataSource());
+    expect(sent[0].input.ExpressionAttributeValues).toStrictEqual({ ":b": { B: Buffer.from("hello") } });
   });
 
   test("only one of Key, Item and Items is wrapped, chosen in that order (Key before Item)", async () => {

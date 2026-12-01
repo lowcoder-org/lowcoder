@@ -1,3 +1,4 @@
+import { InvalidBase64Error } from "../../common/error";
 import {
   DeleteObjectCommand,
   GetObjectCommand,
@@ -276,6 +277,42 @@ describe("uploadData", () => {
       i18nEn
     );
     expect(res.url).toBe(`${ENDPOINT_URL}/${BUCKET}/e.txt`);
+  });
+});
+
+describe("uploadData with data that is meant as base64", () => {
+  const upload = (extra: Record<string, unknown>) =>
+    run(act({ actionName: "uploadData", bucket: BUCKET, fileName: "f.bin", ...extra }), baseDataSource, i18nEn);
+
+  test.each([
+    ["by default", {}],
+    ["when base64 is chosen", { encoding: "base64" }],
+  ])("refuses invalid text %s and sends nothing", async (_case, extra) => {
+    await expect(upload({ data: "hello world, this is not base64!", ...extra })).rejects.toBeInstanceOf(InvalidBase64Error);
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
+
+  test("uploads the bytes of a data URL without its prefix", async () => {
+    respondTo(PutObjectCommand, () => ({}));
+    await upload({ data: "data:image/png;base64,iVBORw0KGgo=" });
+    expect(sent[0].input.Body).toEqual(Buffer.from("89504e470d0a1a0a", "hex"));
+  });
+
+  test("keeps the text of a data URL when the data type is text", async () => {
+    respondTo(PutObjectCommand, () => ({}));
+    await upload({ data: "data:text/plain;base64,QQ==", encoding: "utf8" });
+    expect(sent[0].input.Body.toString("utf8")).toBe("data:text/plain;base64,QQ==");
+  });
+});
+
+describe("a file read and uploaded again", () => {
+  test("the data readFile answers is accepted by uploadData and gives the same bytes", async () => {
+    const bytes = Buffer.from([0, 255, 16, 128, 10, 13, 65]);
+    respondTo(GetObjectCommand, () => ({ Body: { transformToString: async (encoding: BufferEncoding) => bytes.toString(encoding) } }));
+    respondTo(PutObjectCommand, () => ({}));
+    const read: any = await run(act({ actionName: "readFile", bucket: BUCKET, fileName: FILE_KEY }), baseDataSource, i18nEn);
+    await run(act({ actionName: "uploadData", bucket: BUCKET, fileName: FILE_KEY, data: read.data }), baseDataSource, i18nEn);
+    expect(sent[1].input.Body).toEqual(bytes);
   });
 });
 
