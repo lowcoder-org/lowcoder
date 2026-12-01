@@ -202,7 +202,8 @@ you do not use the meeting components. Without credentials `/rte/...` answers HT
 | `global.config.superuser.password`      | Lowcoder superadmin password - when set, it replaces the stored password at every start; if not supplied, one is generated at the first start only and printed once into the log              |                |
 | `global.config.apiKeySecret`            | API-KEY secret, should be a string of at least 32 random characters - CHANGE IT   | `5a41b0905...` |
 | `global.config.maxQueryTimeout`         | Maximum query timeout in seconds                                                  | `120`          |
-| `global.config.maxRequestSize`          | Maximum request size                                                              | `20mb`         |
+| `global.config.maxRequestSize`          | Maximum request size of nginx and api-service; node-service keeps its 50 MB default | `20mb`         |
+| `global.config.maxQueryResponseSize`    | Largest answer a REST API or GraphQL query reads; held in memory                  | `20mb`         |
 | `global.config.snapshotRetentionTime`   | Lowcoder application snapshot retention time (in days)                            | `30`           |
 | `global.config.marketplacePrivateMode`  | Controls whether to show Apps on the local Marketplace to anonymous users         | `true`         |
 | `global.config.nodeServiceUrl`          | URL to node-service server if using external one (disabled by default)            |                |

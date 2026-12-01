@@ -3,6 +3,7 @@ package org.lowcoder.sdk.config;
 import lombok.Data;
 import lombok.Getter;
 import lombok.Setter;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.ListUtils;
 import org.apache.commons.lang3.StringUtils;
@@ -11,11 +12,13 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.http.HttpMethod;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+@Slf4j
 @Getter
 @Setter
 @Component
@@ -32,9 +35,19 @@ public class CommonConfig {
     private boolean blockHoundEnable;
     private String cookieName;
     private int maxQueryTimeout = 300;
-    private String maxUploadSize = "20MB";
-    private String maxQueryRequestSize = "20MB";
-    private String maxQueryResponseSize = "20MB";
+    /** The environment variables behind the two size settings, named in errors about them. */
+    public static final String MAX_REQUEST_SIZE_SETTING = "LOWCODER_MAX_REQUEST_SIZE";
+    public static final String MAX_QUERY_RESPONSE_SIZE_SETTING = "LOWCODER_MAX_QUERY_RESPONSE_SIZE";
+    public static final String DEFAULT_MAX_QUERY_SIZE = "20MB";
+    /** A size: a number, decimals included, with an optional unit; every form node-service accepts. */
+    private static final Pattern BUFFER_SIZE_PATTERN =
+            Pattern.compile("^\\s*(?<number>\\d+(\\.\\d+)?)\\s*((?<unit>[kKmMgGtTpP])\\s*)?([bB]\\s*)?$");
+    /** The units in rising order, each 1024 of the one before; no unit is bytes. */
+    private static final String SIZE_UNITS = "KMGTP";
+    private static final BigDecimal UNIT_STEP = BigDecimal.valueOf(1024);
+
+    private String maxQueryRequestSize = DEFAULT_MAX_QUERY_SIZE;
+    private String maxQueryResponseSize = DEFAULT_MAX_QUERY_SIZE;
     private Query query = new Query();
     private Cookie cookie = new Cookie();
     private JsExecutor jsExecutor = new JsExecutor();
@@ -78,21 +91,58 @@ public class CommonConfig {
         return StringUtils.stripEnd(url, "/");
     }
 
-    public void setMaxUploadSize(String size)
-    {
-    	this.maxUploadSize = normalizeDataUnits(size);
-    }
-    
     public void setMaxQueryRequestSize(String size)
     {
-    	this.maxQueryRequestSize = normalizeDataUnits(size);
+        this.maxQueryRequestSize = checkedSize(MAX_REQUEST_SIZE_SETTING, size);
     }
     
     public void setMaxQueryResponseSize(String size)
     {
-    	this.maxQueryResponseSize = normalizeDataUnits(size);
+        this.maxQueryResponseSize = checkedSize(MAX_QUERY_RESPONSE_SIZE_SETTING, size);
+    }
+
+    /** The size as it is stored; refuses, so that the server does not start, a text that is no size. */
+    private static String checkedSize(String settingName, String size) {
+        if (StringUtils.isBlank(size)) {
+            return DEFAULT_MAX_QUERY_SIZE;
+        }
+        bufferLimitBytes(settingName, size);
+        return normalizeDataUnits(size);
     }
     
+    /**
+     * A size setting in bytes, for a codec buffer: units are binary, a blank text is the default, and a size over what a
+     * buffer can hold is cut to {@link Integer#MAX_VALUE}.
+     *
+     * @throws IllegalArgumentException naming the setting, for a text that is no positive size
+     */
+    public static int bufferLimitBytes(String settingName, String size) {
+        Matcher matcher = BUFFER_SIZE_PATTERN.matcher(StringUtils.defaultIfBlank(size, DEFAULT_MAX_QUERY_SIZE));
+        BigDecimal bytes = BigDecimal.ZERO;
+        if (matcher.matches()) {
+            String unit = matcher.group("unit");
+            int power = unit == null ? 0 : SIZE_UNITS.indexOf(unit.toUpperCase(Locale.ROOT)) + 1;
+            bytes = new BigDecimal(matcher.group("number")).multiply(UNIT_STEP.pow(power));
+        }
+        if (bytes.compareTo(BigDecimal.ONE) < 0) {
+            throw new IllegalArgumentException(settingName + " is not a positive size: '" + size
+                    + "'. Write bytes, or a number with k, m or g, for example 20m.");
+        }
+        if (bytes.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0) {
+            log.warn("{} '{}' is more than a buffer can hold; using {} bytes", settingName, size, Integer.MAX_VALUE);
+            return Integer.MAX_VALUE;
+        }
+        return bytes.intValue();
+    }
+
+    public int maxQueryRequestBufferBytes() {
+        return bufferLimitBytes(MAX_REQUEST_SIZE_SETTING, maxQueryRequestSize);
+    }
+
+    public int maxQueryResponseBufferBytes() {
+        return bufferLimitBytes(MAX_QUERY_RESPONSE_SIZE_SETTING, maxQueryResponseSize);
+    }
+
     @Data
     public static class Domain {
         private String defaultValue;

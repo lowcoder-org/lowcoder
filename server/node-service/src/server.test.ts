@@ -434,6 +434,34 @@ describe("listen port", () => {
   });
 });
 
+describe("encrypted bodies under the request size limit (2kb)", () => {
+  const LIMIT_BYTES = 2048;
+  const twoKb = useSharedBoot({ [ENV_LIMIT]: "2kb" });
+  /** A runPluginQuery body of exactly `bytes` bytes that names no plugin. */
+  const bodyOfSize = (bytes: number) => {
+    const empty = JSON.stringify({ pluginName: "enc-size", pad: "" });
+    return JSON.stringify({ pluginName: "enc-size", pad: "x".repeat(bytes - Buffer.byteLength(empty)) });
+  };
+
+  test.each([LIMIT_BYTES - 17, LIMIT_BYTES - 16, LIMIT_BYTES - 1, LIMIT_BYTES])(
+    "an encrypted request of %i bytes is decrypted and reaches the route",
+    async (size) => {
+      const body = encryptLikeSpring(bodyOfSize(size));
+      expect(body.length).toBeGreaterThan(LIMIT_BYTES);
+      const r = await call(twoKb.get(), "POST", RUN_PLUGIN_QUERY, { headers: TEXT_HEADERS, body });
+      expect(r.status).toBe(BAD_REQUEST);
+      expect(r.json()).toEqual({ message: "plugin not found: enc-size" });
+    }
+  );
+
+  test("an encrypted body far over the allowance, and a plain body over the limit, are still refused", async () => {
+    const encrypted = await call(twoKb.get(), "POST", RUN_PLUGIN_QUERY, { headers: TEXT_HEADERS, body: "0".repeat(3 * LIMIT_BYTES) });
+    expect(encrypted.status).toBe(PAYLOAD_TOO_LARGE);
+    const plain = await call(twoKb.get(), "POST", RUN_PLUGIN_QUERY, { headers: JSON_HEADERS, body: bodyOfSize(LIMIT_BYTES * 1.5) });
+    expect(plain.status).toBe(PAYLOAD_TOO_LARGE);
+  });
+});
+
 describe("request size limit end to end (1kb)", () => {
   const oneKb = useSharedBoot({ [ENV_LIMIT]: "1kb" });
 
@@ -482,7 +510,7 @@ describe("request size limit end to end (1kb)", () => {
 
   test("B25: an oversized encrypted text body gets 413", async () => {
     const b = oneKb.get();
-    const r = await call(b, "POST", RUN_PLUGIN_QUERY, { headers: TEXT_HEADERS, body: "ab".repeat(KB) });
+    const r = await call(b, "POST", RUN_PLUGIN_QUERY, { headers: TEXT_HEADERS, body: "ab".repeat(2 * KB) });
     expect(r.status).toBe(PAYLOAD_TOO_LARGE);
     expect(r.json()).toEqual({ message: TOO_LARGE_MESSAGE });
   });

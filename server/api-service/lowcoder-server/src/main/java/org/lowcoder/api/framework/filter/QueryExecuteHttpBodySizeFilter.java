@@ -19,7 +19,6 @@ import org.springframework.http.server.reactive.ServerHttpRequestDecorator;
 import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.http.server.reactive.ServerHttpResponseDecorator;
 import org.springframework.stereotype.Component;
-import org.springframework.util.unit.DataSize;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
 import org.springframework.web.server.WebFilterChain;
@@ -59,9 +58,9 @@ public class QueryExecuteHttpBodySizeFilter implements WebFilter, Ordered {
         if (path.startsWith(NewUrl.QUERY_URL) || path.startsWith(Url.QUERY_URL)) {
 
             String maxSize = configInstance.ofString("maxRequestSize", commonConfig.getMaxQueryRequestSize());
-            long maxRequestSize = DataSize.parse(maxSize).toBytes();
+            long maxRequestSize = CommonConfig.bufferLimitBytes(CommonConfig.MAX_REQUEST_SIZE_SETTING, maxSize);
             maxSize = configInstance.ofString("maxResponseSize", commonConfig.getMaxQueryResponseSize());
-            long maxResponseSize = DataSize.parse(maxSize).toBytes();
+            long maxResponseSize = CommonConfig.bufferLimitBytes(CommonConfig.MAX_QUERY_RESPONSE_SIZE_SETTING, maxSize);
 
             log.info("Setting up maximum query request size to: {} bytes", maxRequestSize);
             log.info("Setting up maximum query response size to: {} bytes", maxResponseSize);

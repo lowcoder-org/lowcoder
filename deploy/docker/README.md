@@ -68,7 +68,8 @@ Image can be configured by setting environment variables.
 | `LOWCODER_DB_ENCRYPTION_SALT`       | Salt used for encrypting password                                       | `lowcoder.org`                                        |
 | `LOWCODER_CORS_DOMAINS`             | CORS allowed domains, comma-separated; only a listed, non-wildcard origin's own script may read a credentialed answer cross-origin (not a CSRF defense) | `*`                                                   |
 | `LOWCODER_PUBLIC_URL`               | The URL of the public User Interface                                    | `localhost:3000`                                      |
-| `LOWCODER_MAX_REQUEST_SIZE`         | Lowcoder max request size                                               | `20m`                                                 |
+| `LOWCODER_MAX_REQUEST_SIZE` | Largest request accepted by nginx, api-service and node-service (bytes, or a number with `k`, `m`, `g`). The services hold a request in memory, so raise their memory with it | `20m` |
+| `LOWCODER_MAX_QUERY_RESPONSE_SIZE` | Largest answer a REST API or GraphQL query reads from the remote service. It is held in memory | `20m` |
 | `LOWCODER_MAX_QUERY_TIMEOUT`        | Lowcoder max query timeout (in seconds)                                 | `120`                                                 |
 | `LOWCODER_DEFAULT_QUERY_TIMEOUT`    | Lowcoder default query timeout (in seconds)                             | `10`                                                  |
 | `LOWCODER_API_RATE_LIMIT`           | Number of max Request per Second                                        | `100`                                                 |
@@ -106,7 +107,7 @@ On linux/mac, generate one eg. with: `head /dev/urandom | head -c 30 | shasum -a
 
 | Environment variable                | Description                                                             | Default-Value                                         |
 |-------------------------------------| ----------------------------------------------------------------------- | ----------------------------------------------------- |
-| `LOWCODER_API_KEY_SECRET`           | String to encrypt/sign API Keys that users may create                   |                                                       |
+| `LOWCODER_API_KEY_SECRET`           | String to encrypt/sign API Keys that users may create. A warning is logged at startup while the value shipped with Lowcoder is in use. Changing it invalidates every API key issued so far. |                                                       |
 
 
 To enable secure Password Reset flow for the users, you need to configure your own SMTP Server. You can do this with the following Variables (from Lowcoder v2.4.x on):
@@ -155,7 +156,8 @@ Image can be configured by setting environment variables.
 | `LOWCODER_MAX_GROUPS_PER_ORG`   | Default maximum groups per organization                             | `100`                                                 |
 | `LOWCODER_MAX_APPS_PER_ORG`     | Default maximum applications per organization                       | `1000`                                                |
 | `LOWCODER_MAX_DEVELOPERS`       | Default maximum developers                                          | `100`                                                 |
-| `LOWCODER_MAX_REQUEST_SIZE`     | Lowcoder max request size                                           | `20m`                                                 |
+| `LOWCODER_MAX_REQUEST_SIZE` | Largest request body api-service accepts. It is held in memory, so raise the memory with it | `20m` |
+| `LOWCODER_MAX_QUERY_RESPONSE_SIZE` | Largest answer a REST API or GraphQL query reads from the remote service. It is held in memory | `20m` |
 | `LOWCODER_MAX_QUERY_TIMEOUT`    | Lowcoder max query timeout (in seconds)                             | `120`                                                 |
 | `LOWCODER_DEFAULT_QUERY_TIMEOUT`| Lowcoder default query timeout (in seconds)                         | `10`                                                  |
 | `LOWCODER_WORKSPACE_MODE`       | SAAS to activate, ENTERPRISE to switch off - Workspaces             | `SAAS`                                                |
@@ -176,7 +178,7 @@ On linux/mac, generate one eg. with: head /dev/urandom | head -c 30 | shasum -a 
 
 | Environment variable                | Description                                                             | Default-Value                                                 |
 |-------------------------------------| ----------------------------------------------------------------------- | ----------------------------------------------------- |
-| `LOWCODER_API_KEY_SECRET`           | String to encrypt/sign API Keys that users may create                   |                                                       |
+| `LOWCODER_API_KEY_SECRET`           | String to encrypt/sign API Keys that users may create. A warning is logged at startup while the value shipped with Lowcoder is in use. Changing it invalidates every API key issued so far. |                                                       |
 
 
 To enable secure Password Reset flow for the users, you need to configure your own SMTP Server. You can do this with the following Variables (from Lowcoder v2.4.x on):
@@ -215,6 +217,7 @@ Image can be configured by setting environment variables.
 | `LOWCODER_PGID`                 | ID of group of the user running services.                           | `9001`                                                  |
 | `LOWCODER_API_SERVICE_URL`      | Lowcoder API service URL                                            | `http://localhost:8080`                                 |
 | `LOWCODER_NODE_SERVICE_SECRET`      | Secret used for encrypting communication between API service and Node service - CHANGE IT! |                                    |
+| `LOWCODER_MAX_REQUEST_SIZE` | Largest request node-service accepts, held in memory; `/runJs` and `/batchRunJs` never take a request above 5 MB before encryption | `50m` |
 | `LOWCODER_NODE_SERVICE_SALT`        | Salt used for encrypting communication between API service and Node service   - CHANGE IT! |                                    |
 
 ## Building web frontend image
@@ -246,7 +249,7 @@ Image can be configured by setting environment variables.
 | `LOWCODER_PUID`                 | ID of user running services. It will own all created logs and data. | `9001`                                                  |
 | `LOWCODER_PGID`                 | ID of group of the user running services.                           | `9001`                                                  |
 | `LOWCODER_MAX_QUERY_TIMEOUT`    | Lowcoder max query timeout (in seconds)                             | `120`                                                 |
-| `LOWCODER_MAX_REQUEST_SIZE`     | Lowcoder max request size                                           | `20m`                                                   |
+| `LOWCODER_MAX_REQUEST_SIZE` | Largest request nginx accepts (`client_max_body_size`) | `20m` |
 | `LOWCODER_API_SERVICE_URL`      | Lowcoder API service URL                                            | `http://localhost:8080`                                 |
 | `LOWCODER_NODE_SERVICE_URL`     | Lowcoder Node service (js executor) URL                             | `http://localhost:6060`                                 |
 | `LOWCODER_PROXY_SERVICE_URL`    | Lowcoder Proxy service URL                                          | `http://localhost:6070`                                 |

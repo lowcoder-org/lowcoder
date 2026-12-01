@@ -597,7 +597,7 @@ export const API_ERRORS = {
 } as const satisfies Record<string, ApiError>;
 
 /**
- * The published default of LOWCODER_API_KEY_SECRET (deploy/docker/default.env:100). Only SEC-A01 uses it, to forge
+ * The published default of LOWCODER_API_KEY_SECRET (deploy/docker/default.env:105). Only SEC-A01 uses it, to forge
  * an API-key token and prove the server refuses one signed with a public value. It is documented public text, not a
  * credential of this throw-away stack; whether the image runs with it does not change A01's expected result.
  */

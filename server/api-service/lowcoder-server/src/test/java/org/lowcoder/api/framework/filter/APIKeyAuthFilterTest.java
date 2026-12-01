@@ -1,5 +1,13 @@
 package org.lowcoder.api.framework.filter;
 
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verifyNoInteractions;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.lowcoder.api.home.SessionUserServiceImpl;
+import org.lowcoder.domain.user.service.UserService;
+import org.lowcoder.sdk.config.AuthProperties;
+import io.jsonwebtoken.security.Keys;
+import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.Claims;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -64,7 +72,7 @@ class APIKeyAuthFilterTest {
         exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/users/me").build());
         propagated = new AtomicReference<>();
         // records whatever identity the filter wrote into the reactor context for the rest of the chain
-        when(chain.filter(exchange)).thenReturn(ReactiveSecurityContextHolder.getContext()
+        lenient().when(chain.filter(exchange)).thenReturn(ReactiveSecurityContextHolder.getContext()
                 .doOnNext(securityContext -> propagated.set(securityContext.getAuthentication()))
                 .then());
     }
@@ -197,6 +205,33 @@ class APIKeyAuthFilterTest {
         runFilter();
 
         verify(chain).filter(exchange);
+        assertNull(propagated.get());
+    }
+
+    /** With the real token parsing and user resolution: a signed token without a user id passes on as anonymous. */
+    @Test
+    void aSignedTokenWithoutAUserIdIsAnonymous() {
+        String secret = "a-sufficiently-long-secret-for-the-hs256-test-signature";
+        AuthProperties properties = new AuthProperties();
+        properties.getApiKey().setSecret(secret);
+        JWTUtils realJwtUtils = new JWTUtils();
+        ReflectionTestUtils.setField(realJwtUtils, "authProperties", properties);
+        realJwtUtils.setup();
+        UserService userService = mock(UserService.class);
+        SessionUserServiceImpl realService = new SessionUserServiceImpl();
+        ReflectionTestUtils.setField(realService, "userService", userService);
+        String token = Jwts.builder().subject("nobody").signWith(Keys.hmacShaKeyFor(secret.getBytes()), Jwts.SIG.HS256).compact();
+        exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/users/me").header("Authorization", "Bearer " + token).build());
+        when(chain.filter(exchange)).thenReturn(ReactiveSecurityContextHolder.getContext()
+                .doOnNext(securityContext -> propagated.set(securityContext.getAuthentication()))
+                .then());
+        filter = new APIKeyAuthFilter(realService, cookieHelper, realJwtUtils);
+        lenient().when(cookieHelper.getCookieToken(exchange)).thenReturn(NO_COOKIE);
+
+        runFilter();
+
+        verify(chain).filter(exchange);
+        verifyNoInteractions(userService);
         assertNull(propagated.get());
     }
 }

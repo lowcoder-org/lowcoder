@@ -40,6 +40,7 @@ global:
     nodeServiceSalt: "lowcoder.org"
     maxQueryTimeout: 120
     maxRequestSize: "20mb"
+    maxQueryResponseSize: "20mb"
     snapshotRetentionTime: 30
     marketplacePrivateMode: true
   cookie:

@@ -356,4 +356,21 @@ class SessionUserServiceImplJwtAndSessionTest {
         StepVerifier.create(service.resolveSessionUserForJWT(claims, JWT)).verifyComplete();
         System.out.println("[SessionUserServiceImplJwtAndSessionTest] deleted and unknown users rejected");
     }
+
+    /** A correctly signed token without a usable user id is an unknown key, not an error, and nobody is looked up. */
+    @ParameterizedTest(name = "userId claim={0}")
+    @MethodSource("unusableUserIds")
+    void resolveSessionUserForJWT_withoutAUsableUserIdClaim_isEmpty(Object userIdClaim) {
+        when(claims.get(CLAIM_USER_ID)).thenReturn(userIdClaim);
+        lenient().when(userService.findById(anyString())).thenReturn(Mono.empty());
+
+        StepVerifier.create(service.resolveSessionUserForJWT(claims, JWT)).verifyComplete();
+
+        verifyNoInteractions(userService);
+        System.out.println("[SessionUserServiceImplJwtAndSessionTest] userId claim " + userIdClaim + " -> nobody");
+    }
+
+    static Stream<Object> unusableUserIds() {
+        return Stream.of(null, "", "  ", 42);
+    }
 }

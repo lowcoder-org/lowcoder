@@ -99,13 +99,10 @@ public class RestApiExecutor implements QueryExecutor<RestApiDatasourceConfig, O
     private final DataUtils dataUtils = DataUtils.getInstance();
     private final CommonConfig commonConfig;
 
-    // Set an unlimited buffer size, because query payload limit will be handled in webFilter
+    // the buffer limit is the response size setting, given to WebClientBuildHelper
     private final ExchangeStrategies exchangeStrategies = ExchangeStrategies
             .builder()
-            .codecs(configurer -> {
-                JacksonClientCodecs.apply(configurer);
-                configurer.defaultCodecs().maxInMemorySize(-1);
-            })
+            .codecs(JacksonClientCodecs::apply)
             .build();
 
     public RestApiExecutor(CommonConfig commonConfig) {
@@ -244,6 +241,7 @@ public class RestApiExecutor implements QueryExecutor<RestApiDatasourceConfig, O
                             .disallowedHosts(commonConfig.getDisallowedHosts())
                             .sslConfig(context.getSslConfig())
                             .timeoutMs(context.getTimeoutMs())
+                            .maxInMemorySize(commonConfig.maxQueryResponseBufferBytes())
                             .toWebClientBuilder();
 
                     Map<String, String> allHeaders = context.getHeaders();

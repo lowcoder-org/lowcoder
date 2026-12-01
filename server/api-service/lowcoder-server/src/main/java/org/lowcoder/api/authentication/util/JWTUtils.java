@@ -23,6 +23,15 @@ import javax.crypto.SecretKey;
 @Slf4j(topic = "JWTUtils")
 public class JWTUtils {
 
+    /** The claim of an API-key token that names its user. */
+    public static final String USER_ID_CLAIM = "userId";
+
+    /** Logged at startup while the secret is a published one; it holds no value, so none can reach the log. */
+    private static final String PUBLISHED_SECRET_WARNING = "LOWCODER_API_KEY_SECRET (auth.api-key.secret) is a value published "
+            + "with Lowcoder. Anyone can sign API-key tokens with it; such tokens are still refused unless they equal a key "
+            + "stored for the user. Set your own secret of at least 32 random characters. Changing it invalidates every API key "
+            + "issued so far: users must create new keys.";
+
     @Autowired
     private AuthProperties authProperties;
 
@@ -45,6 +54,9 @@ public class JWTUtils {
         this.jwtParser = Jwts.parser()
                 .verifyWith(signingKey)
                 .build();
+        if (authProperties.getApiKey().usesPublishedSecret()) {
+            log.warn(PUBLISHED_SECRET_WARNING);
+        }
     }
 
     /**
@@ -60,7 +72,7 @@ public class JWTUtils {
                 .subject(user.getId())
                 .issuedAt(new Date())
                 .id(IDUtils.generate())
-                .add("userId", user.getId())
+                .add(USER_ID_CLAIM, user.getId())
                 .add("createdBy", user.getName())
                 .build();
         return Jwts.builder()

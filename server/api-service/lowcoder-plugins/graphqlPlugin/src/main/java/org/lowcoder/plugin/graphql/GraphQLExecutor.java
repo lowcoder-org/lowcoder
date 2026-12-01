@@ -88,10 +88,7 @@ public class GraphQLExecutor implements QueryExecutor<GraphQLDatasourceConfig, O
             "application/x-binary");
     private final ExchangeStrategies EXCHANGE_STRATEGIES = ExchangeStrategies
             .builder()
-            .codecs(configurer -> {
-                JacksonClientCodecs.apply(configurer);
-                configurer.defaultCodecs().maxInMemorySize(10 * 1024 * 1024);
-            })
+            .codecs(JacksonClientCodecs::apply)
             .build();
     private final Scheduler scheduler = QueryExecutionUtils.querySharedScheduler();
     private final DataUtils dataUtils = DataUtils.getInstance();
@@ -252,6 +249,7 @@ public class GraphQLExecutor implements QueryExecutor<GraphQLDatasourceConfig, O
                     WebClient.Builder webClientBuilder = WebClientBuildHelper.builder()
                             .systemProxy()
                             .disallowedHosts(commonConfig.getDisallowedHosts())
+                            .maxInMemorySize(commonConfig.maxQueryResponseBufferBytes())
                             .toWebClientBuilder();
 
                     Map<String, String> allHeaders = context.getHeaders();
