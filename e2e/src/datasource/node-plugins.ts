@@ -174,3 +174,24 @@ export function parseSigV4Authorization(header: string | string[] | undefined): 
   const [, accessKey, date, region, service, signedHeaders, signature] = match as unknown as [string, string, string, string, string, string, string];
   return { accessKey, date, region, service, signedHeaders: signedHeaders.split(";"), signature };
 }
+
+/** The message a plugin query fails with when the remote service answers outside 200-299 (`openApi/upstreamError.ts`). */
+export const UPSTREAM_FAILURE_PREFIX = "Request failed with status";
+/** How much of an error body that message holds, what marks a cut, and what stands for a masked credential. */
+export const UPSTREAM_BODY_MAX_CHARS = 1000;
+export const UPSTREAM_BODY_TRUNCATED_MARK = " … (truncated)";
+export const UPSTREAM_SECRET_MASK = "[redacted]";
+
+export interface UpstreamFailure {
+  status: number;
+  reason: string;
+  body: string;
+}
+
+const UPSTREAM_FAILURE = new RegExp(`^${UPSTREAM_FAILURE_PREFIX} (\\d{3})(?: ([^:]*))?(?:: ([\\s\\S]*))?$`);
+
+/** The parts of a failure message; `undefined` for any other text. The reason phrase and the body are empty when absent. */
+export function parseUpstreamFailure(message: unknown): UpstreamFailure | undefined {
+  const match = typeof message === "string" ? UPSTREAM_FAILURE.exec(message) : null;
+  return match ? { status: Number(match[1]), reason: match[2] ?? "", body: match[3] ?? "" } : undefined;
+}

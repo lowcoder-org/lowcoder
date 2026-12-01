@@ -6,6 +6,7 @@ import { appDsl, nodePluginQuery } from "../../src/dsl/builders";
 import { recordedPluginDatasource, recordedPluginQuery } from "../../src/dsl/recorded";
 import { expect, test } from "../../src/fixtures";
 import type { EchoRecord, EchoTarget } from "../../src/security/echo";
+import { UPSTREAM_FAILURE_PREFIX } from "../../src/datasource/node-plugins";
 
 /**
  * D9: the plugins of node-service that wrap one bundled OpenAPI document and take a server URL: the Lowcoder API, OpenAI, APITemplate.io,
@@ -29,15 +30,12 @@ import type { EchoRecord, EchoTarget } from "../../src/security/echo";
  */
 const NODE_SERVICE_DETAILS = { tag: [TAGS.NODE_SERVICE] };
 
-/** Candidate defect: an error status answer with a body is returned as the query's successful result (the generic plugin's D7d shows the same). */
-const ERROR_STATUS_SUCCESS_DEFECT = { type: "defect", description: "D-69 candidate" } as const;
-const ERROR_STATUS_DETAILS = { annotation: ERROR_STATUS_SUCCESS_DEFECT };
-
 /** Observation: a Carbone data source sends its token only with the operations whose document entry lists the `bearerAuth` scheme; `get_status` does not. */
 const CARBONE_STATUS_OBSERVATION = { type: "observation", description: "carboneIo get_status sends no Authorization header: the operation lists no security scheme" } as const;
 const CARBONE_STATUS_DETAILS = { annotation: CARBONE_STATUS_OBSERVATION };
 
 const HTTP_OK = 200;
+const QUERY_CODE_FAILED = "FAILED";
 const HTTP_NOT_FOUND = 404;
 const QUERY_CODE_OK = "OK";
 const JSON_CONTENT_TYPE = "application/json";
@@ -438,7 +436,7 @@ test.describe("OpenAI", NODE_SERVICE_DETAILS, () => {
 });
 
 test.describe("an error answer", NODE_SERVICE_DETAILS, () => {
-  test("D9i apiTemplate: an error status answers its body as a successful result", ERROR_STATUS_DETAILS, async ({ page, apiUser, echo }) => {
+  test("D9i apiTemplate: an error status fails the query with its status and body", async ({ page, apiUser, echo }) => {
     const marker = uniqueMarker();
     const row = ROWS.find((candidate) => candidate.plugin === "apiTemplate") as WrapperRow;
     const auth = row.auth(marker);
@@ -453,10 +451,13 @@ test.describe("an error answer", NODE_SERVICE_DETAILS, () => {
     const record = onlyRecord(await echo.received(), "the request reached the echo");
     expectRequest(record, echo, { path: `${echo.path}${requestPathOf(row, marker, "")}`, headers: auth.headers }, row.plugin);
     expectRan(answer);
-    // Measured on the images `3.0.0-e2e` and `3.0.1-e2e`: `runOpenApi` returns the body of an error answer as the result (D-69 candidate, see ERROR_STATUS_SUCCESS_DEFECT), so the 404 is reported as a successful query.
-    expect(envelopeOf(answer).success, "the 404 is reported as success").toBe(true);
-    expect(envelopeOf(answer).queryCode, "the query code of the 404").toBe(QUERY_CODE_OK);
-    expect(envelopeOf(answer).data, "the result is the error body").toEqual(body);
+    const { success, queryCode, message, data } = envelopeOf(answer);
+    expect({ success, queryCode, message, data }, "the query failed").toEqual({
+      success: false,
+      queryCode: QUERY_CODE_FAILED,
+      message: `${UPSTREAM_FAILURE_PREFIX} ${HTTP_NOT_FOUND} Not Found: ${JSON.stringify(body)}`,
+      data: null,
+    });
   });
 });
 

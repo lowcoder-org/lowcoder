@@ -8,6 +8,7 @@ import { recordedPluginDatasource, recordedPluginQuery } from "../../src/dsl/rec
 import { boundText, boundTextTestId, openSeededView } from "../../src/components/scenario";
 import { couchdbAdmin, couchdbConnection, couchdbDirect, type CouchdbConnection } from "../../src/datasource/couchdb";
 import { expect, test } from "../../src/fixtures";
+import { parseUpstreamFailure } from "../../src/datasource/node-plugins";
 
 /**
  * D14: the CouchDB plugin of node-service (`server/node-service/src/plugins/couchdb/index.ts`, the plugin id `couchdb`, an OpenAPI wrapper) run
@@ -23,10 +24,8 @@ import { expect, test } from "../../src/fixtures";
  *
  * Measured on the images `3.0.0-e2e` and `3.0.1-e2e` against CouchDB 3.5.1 (the plugin's bundled document is the 3.1.1 one):
  * - Every operation the plugin runs answers the JSON body of the server's answer as the query's data (`success: true`, `queryCode: "OK"`).
- * - An HTTP error answer that carries a body is ALSO reported as `success: true`, with the error body as the data: 412 (database exists), 404
- *   (missing database or document), 409 (stale revision), 401 (wrong password) all arrive this way (D-69 candidate, the defect D7d shows
- *   against a canned answer). The status code is lost; the body's `error` member is the only sign.
- * - An error answer WITHOUT a body fails the query: a conditional read whose ETag still matches is `304` and the query fails with `status: 304`.
+ * - An answer outside 200-299 fails the query, and its message holds the status and the body: 412 (database exists), 404 (missing database or
+ *   document), 409 (stale revision), 401 (wrong password). A conditional read whose ETag still matches is `304`, which has no body.
  * - `docGet` cannot run without an `If-None-Match` header: the bundled document marks it required (the server treats it as optional: a read
  *   without it answers the document), and the plugin refuses the query with its own message (D-81 candidate). A value that is not the
  *   current ETag (`e2e-no-match` here) reads the document; the current ETag is a 304.
@@ -37,8 +36,6 @@ import { expect, test } from "../../src/fixtures";
  * sessions (the plugin sends the `Authorization` header only); replication, design documents, partitions, attachments, bulk operations and the
  * rest of the document's operations (the query form offers them; these tests run the ones named below).
  */
-/** Candidate defect: an HTTP error answer that carries a body is returned as the query's data with `success: true`. */
-const ERROR_BODY_DEFECT = { type: "defect", description: "D-69 candidate" } as const;
 /** Candidate defect: the bundled document marks the `If-None-Match` header of `docGet` required, so the query cannot run without it, and a matching ETag (304) fails it. */
 const IF_NONE_MATCH_DEFECT = { type: "defect", description: "D-81 candidate" } as const;
 
@@ -87,7 +84,6 @@ const SERVER_ERRORS = {
 
 /** The plugin's text for a query that omits the required header of `docGet`, and for the 304 answer (no body). */
 const MISSING_HEADER_MESSAGE = "Required parameter If-None-Match is not provided";
-const NOT_MODIFIED_MESSAGE = "status: 304";
 
 /** A header value that is not the current ETag of any document: the workaround that lets `docGet` run (D-81 candidate). */
 const NO_MATCH_ETAG = "e2e-no-match";
@@ -222,6 +218,17 @@ function expectFailed(answer: RawAnswer, message: string): void {
     { success: envelopeOf(answer).success, queryCode: envelopeOf(answer).queryCode, message: envelopeOf(answer).message, data: envelopeOf(answer).data },
     "the query failed with the measured message",
   ).toEqual({ success: false, queryCode: QUERY_CODE_FAILED, message, data: null });
+}
+
+/** Runs a query the server refuses: it fails with the server's status and body. The reason phrase is CouchDB's own and not asserted. */
+async function expectRefused(page: Page, appId: string, queryId: string, status: number, body: unknown): Promise<void> {
+  const answer = await runDraft(page, appId, queryId);
+  expectRan(answer);
+  const { success, queryCode, message, data } = envelopeOf(answer);
+  expect({ success, queryCode, data }, `${queryId}: the query failed`).toEqual({ success: false, queryCode: QUERY_CODE_FAILED, data: null });
+  const failure = parseUpstreamFailure(message);
+  expect(failure?.status, `${queryId}: the server's status`).toBe(status);
+  expect(JSON.parse(failure?.body || "null"), `${queryId}: the server's body`).toEqual(body);
 }
 
 /** Runs a query whose answer the test asserts as data: the success state first, then the data. */
@@ -392,7 +399,7 @@ test.describe("CouchDB data source against a real CouchDB server", { tag: [TAGS.
     }
   });
 
-  test("D14c: a stale revision answers a conflict body as a successful query and changes nothing, and the right revision on the same query succeeds", { annotation: ERROR_BODY_DEFECT }, async ({ page, apiUser }) => {
+  test("D14c: a stale revision fails the query as a conflict and changes nothing, and the right revision on the same query succeeds", async ({ page, apiUser }) => {
     const db = uniqueDatabase();
     const docid = "doc-1";
     try {
@@ -424,9 +431,8 @@ test.describe("CouchDB data source against a real CouchDB server", { tag: [TAGS.
         "the server's answers to the refused calls",
       ).toEqual(Array.from({ length: 4 }, () => ({ status: HTTP_CONFLICT, body: SERVER_ERRORS.CONFLICT })));
 
-      // D-69 candidate: the plugin reports the 409 body as the data of a successful query
       for (const query of ["staleWrite", "noRevisionWrite", "staleDelete", "staleIfMatchDelete"]) {
-        expect(await runForData(page, appId, query), `${query}: the error body is the data`).toEqual(SERVER_ERRORS.CONFLICT);
+        await expectRefused(page, appId, query, HTTP_CONFLICT, SERVER_ERRORS.CONFLICT);
       }
       expect((await admin("GET", `/${db}/${docid}`)).body, "none of them changed the document").toEqual({ _id: docid, _rev: revision, n: 1 });
 
@@ -446,7 +452,7 @@ test.describe("CouchDB data source against a real CouchDB server", { tag: [TAGS.
     }
   });
 
-  test("D14d: a missing database or document and an existing database answer their error bodies as successful queries", { annotation: ERROR_BODY_DEFECT }, async ({ page, apiUser }) => {
+  test("D14d: a missing database or document and an existing database fail the query with the server's answer", async ({ page, apiUser }) => {
     const db = uniqueDatabase();
     const missingDb = `${db}_missing`;
     const oldDb = `${db}_old`;
@@ -486,12 +492,11 @@ test.describe("CouchDB data source against a real CouchDB server", { tag: [TAGS.
       ]);
 
       expect(await runForData(page, appId, "readPresent"), "positive control: the document that exists is read").toEqual({ _id: "present", _rev: expect.stringMatching(FIRST_REVISION), here: true });
-      // D-69 candidate: each error body is the data of a successful query
-      expect(await runForData(page, appId, "readMissingDoc"), "a missing document").toEqual(SERVER_ERRORS.DOCUMENT_MISSING);
-      expect(await runForData(page, appId, "readMissingDb"), "a document of a missing database").toEqual(SERVER_ERRORS.DATABASE_MISSING);
-      expect(await runForData(page, appId, "infoMissingDb"), "the information of a missing database").toEqual(SERVER_ERRORS.DATABASE_MISSING);
-      expect(await runForData(page, appId, "deleteMissingDb"), "the delete of a missing database").toEqual(SERVER_ERRORS.DATABASE_MISSING);
-      expect(await runForData(page, appId, "createExisting"), "the create of a database that exists").toEqual(SERVER_ERRORS.DATABASE_EXISTS);
+      await expectRefused(page, appId, "readMissingDoc", HTTP_NOT_FOUND, SERVER_ERRORS.DOCUMENT_MISSING);
+      await expectRefused(page, appId, "readMissingDb", HTTP_NOT_FOUND, SERVER_ERRORS.DATABASE_MISSING);
+      await expectRefused(page, appId, "infoMissingDb", HTTP_NOT_FOUND, SERVER_ERRORS.DATABASE_MISSING);
+      await expectRefused(page, appId, "deleteMissingDb", HTTP_NOT_FOUND, SERVER_ERRORS.DATABASE_MISSING);
+      await expectRefused(page, appId, "createExisting", HTTP_PRECONDITION_FAILED, SERVER_ERRORS.DATABASE_EXISTS);
       expect((await admin("GET", `/${db}/present`)).status, "the refused create did not touch the existing database").toBe(HTTP_OK);
 
       // positive controls through the same operations: the information of an existing database, the delete of an existing one, the create of a new one
@@ -509,7 +514,7 @@ test.describe("CouchDB data source against a real CouchDB server", { tag: [TAGS.
     }
   });
 
-  test("D14e: a wrong password answers an unauthorized body as a successful query and writes nothing, and the right password on the same queries works", { annotation: ERROR_BODY_DEFECT }, async ({ page, apiUser }) => {
+  test("D14e: a wrong password fails the query and writes nothing, and the right password on the same queries works", async ({ page, apiUser }) => {
     const db = uniqueDatabase();
     const sidecar = couchdbConnection();
     const account = await createThrowawayAdmin();
@@ -534,9 +539,8 @@ test.describe("CouchDB data source against a real CouchDB server", { tag: [TAGS.
       ]);
       expect((await couchdbDirect(sidecar, "GET", "/_all_dbs", { credentials: account })).status, "positive control: the account's own password is accepted by the server").toBe(HTTP_OK);
 
-      // D-69 candidate: the wrong password's 401 body is the data of a successful query
-      expect(await runForData(page, wrongApp, "list"), "the listing with the wrong password").toEqual(SERVER_ERRORS.BAD_PASSWORD);
-      expect(await runForData(page, wrongApp, "create"), "the create with the wrong password").toEqual(SERVER_ERRORS.BAD_PASSWORD);
+      await expectRefused(page, wrongApp, "list", HTTP_UNAUTHORIZED, SERVER_ERRORS.BAD_PASSWORD);
+      await expectRefused(page, wrongApp, "create", HTTP_UNAUTHORIZED, SERVER_ERRORS.BAD_PASSWORD);
       expect((await admin("GET", `/${db}`)).status, "the refused create made no database").toBe(HTTP_NOT_FOUND);
 
       // positive control: the same two queries with the right password
@@ -549,7 +553,7 @@ test.describe("CouchDB data source against a real CouchDB server", { tag: [TAGS.
     }
   });
 
-  test("D14j: five wrong passwords lock the account for the client address, and it is refused with its right password too, as a successful query (HTTP 403 body)", { annotation: ERROR_BODY_DEFECT }, async ({ page, apiUser }) => {
+  test("D14j: five wrong passwords lock the account for the client address, and it is refused with its right password too", async ({ page, apiUser }) => {
     const sidecar = couchdbConnection();
     const account = await createThrowawayAdmin();
     try {
@@ -559,18 +563,14 @@ test.describe("CouchDB data source against a real CouchDB server", { tag: [TAGS.
 
       const rightBefore = (await runForData(page, rightApp, "list")) as string[];
       expect(rightBefore, "before the failures the account's right password lists the databases").toEqual(expect.arrayContaining([...COUCHDB.SYSTEM_DATABASES]));
-      const attempts: unknown[] = [];
-      for (let attempt = 0; attempt < LOCKOUT_FAILURES + 1; attempt++) attempts.push(await runForData(page, wrongApp, "list"));
-      // D-69 candidate: every refusal is the data of a successful query; the sixth is the lockout's 403 body
-      expect(attempts, "five wrong passwords are 401 bodies, the next one is the lockout's body").toEqual([
-        ...Array.from({ length: LOCKOUT_FAILURES }, () => SERVER_ERRORS.BAD_PASSWORD),
-        SERVER_ERRORS.ACCOUNT_LOCKED,
-      ]);
-      expect(await runForData(page, rightApp, "list"), "the right password is refused as well").toEqual(SERVER_ERRORS.ACCOUNT_LOCKED);
+      // five wrong passwords are refused as such, the next attempt as a locked account
+      for (let attempt = 0; attempt < LOCKOUT_FAILURES; attempt++) await expectRefused(page, wrongApp, "list", HTTP_UNAUTHORIZED, SERVER_ERRORS.BAD_PASSWORD);
+      await expectRefused(page, wrongApp, "list", HTTP_FORBIDDEN, SERVER_ERRORS.ACCOUNT_LOCKED);
+      await expectRefused(page, rightApp, "list", HTTP_FORBIDDEN, SERVER_ERRORS.ACCOUNT_LOCKED);
       // measured: the server keeps the failures per account AND client address, so the runner, a different address than the app container's, is not locked yet
       const fromRunner = await couchdbDirect(sidecar, "GET", "/_all_dbs", { credentials: account });
       expect(fromRunner.status, "the runner's login of the same account still works").toBe(HTTP_OK);
-      // the same five failures from the runner show the status the plugin hides: 401 five times, then 403 even with the right password
+      // the same five failures from the runner show the server's own statuses: 401 five times, then 403 even with the right password
       const runnerStatuses: number[] = [];
       for (let attempt = 0; attempt < LOCKOUT_FAILURES + 1; attempt++) {
         runnerStatuses.push((await couchdbDirect(sidecar, "GET", "/_all_dbs", { credentials: { ...account, password: WRONG_PASSWORD } })).status);
@@ -605,7 +605,10 @@ test.describe("CouchDB data source against a real CouchDB server", { tag: [TAGS.
       // D-81 candidate
       expectFailed(await runDraft(page, appId, "withoutHeader"), MISSING_HEADER_MESSAGE);
       expect(await runForData(page, appId, "withHeader"), "positive control: with a header of any other value the document is read").toEqual({ _id: docid, _rev: revision, n: 1 });
-      expectFailed(await runDraft(page, appId, "matching"), NOT_MODIFIED_MESSAGE);
+      const matching = await runDraft(page, appId, "matching");
+      expectRan(matching);
+      expect(envelopeOf(matching).success, "the matching ETag fails the query").toBe(false);
+      expect(parseUpstreamFailure(envelopeOf(matching).message), "as a 304, which has no body").toMatchObject({ status: HTTP_NOT_MODIFIED, body: "" });
     } finally {
       await removeDirect(db);
     }
