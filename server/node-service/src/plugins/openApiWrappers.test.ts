@@ -4,7 +4,7 @@ import _ from "lodash";
 import nock from "nock";
 import { parse as parseYaml } from "yaml";
 import "../common/logger";
-import { ServiceError } from "../common/error";
+import { ServiceError, UpstreamStatusError } from "../common/error";
 import { runWithOutbound } from "../common/outbound";
 import { ConfigKeySplit, getOperationId } from "./openApi/util";
 
@@ -54,6 +54,7 @@ import woocommerce, { prepareServerUrl as prepareWooServerUrl } from "./woocomme
 const SUITE_TIMEOUT_MS = 120000;
 jest.setTimeout(SUITE_TIMEOUT_MS);
 
+const STATUS_NOT_FOUND = 404;
 const STATUS_OK = 200;
 const STATUS_BAD_REQUEST = 400;
 const RESPONSE_MARKER_KEY = "wrapperRow";
@@ -253,7 +254,7 @@ interface Captured {
   headers: Record<string, string>;
 }
 
-const captureAll = (body: Json): Captured[] => {
+const captureAll = (body: Json, status = STATUS_OK): Captured[] => {
   const seen: Captured[] = [];
   for (const method of HTTP_METHODS) {
     nock(/.*/)
@@ -267,15 +268,15 @@ const captureAll = (body: Json): Captured[] => {
         });
         const opts = req.options || {};
         seen.push({ method, url: new URL(`${opts.proto || "https"}://${opts.host}${uri}`), headers });
-        return [STATUS_OK, body];
+        return [status, body];
       });
   }
   return seen;
 };
 
-const runRow = async (row: Row) => {
+const runRow = async (row: Row, status = STATUS_OK) => {
   const body = { [RESPONSE_MARKER_KEY]: `${row.name}-${row.actionName}`, items: [1, 2] };
-  const seen = captureAll(body);
+  const seen = captureAll(body, status);
   const params: Json = { actionName: row.actionName };
   Object.entries(row.pathValues || {}).forEach(([k, v]) => (params[`path${ConfigKeySplit}${k}`] = v));
   Object.entries(row.queryValues || {}).forEach(([k, v]) => (params[`query${ConfigKeySplit}${k}`] = v));
@@ -684,6 +685,15 @@ describe("wrapper plugins: run through nock", () => {
         expect(request.headers[name]).toBe(value);
       });
       expected.absentHeaders.forEach((name) => expect(request.headers[name]).toBeUndefined());
+    });
+
+    test("fails the query on an error answer, with its body in the message", async () => {
+      const failure = await runRow(row, STATUS_NOT_FOUND).then(
+        () => undefined,
+        (e) => e
+      );
+      expect(failure).toBeInstanceOf(UpstreamStatusError);
+      expect(failure.message).toContain(`${row.name}-${row.actionName}`);
     });
   });
 });

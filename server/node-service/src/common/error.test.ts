@@ -1,4 +1,4 @@
-import { badRequest, ServiceError } from "./error";
+import { badRequest, ServiceError, STATUS_BAD_REQUEST, UpstreamStatusError } from "./error";
 
 const DEFAULT_CODE = 500;
 const BAD_REQUEST_CODE = 400;
@@ -24,5 +24,17 @@ describe("badRequest", () => {
     expect(err).toBeInstanceOf(Error);
     expect(err.code).toBe(BAD_REQUEST_CODE);
     expect(err.message).toBe("m");
+  });
+});
+
+describe("UpstreamStatusError", () => {
+  test("is a ServiceError answered with 400 that keeps the upstream status and a message for the log", () => {
+    const err = new UpstreamStatusError("for the user", 404, "for the log");
+    expect(err).toBeInstanceOf(ServiceError);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.code).toBe(STATUS_BAD_REQUEST);
+    expect(err.upstreamStatus).toBe(404);
+    expect(err.message).toBe("for the user");
+    expect(err.logMessage).toBe("for the log");
   });
 });

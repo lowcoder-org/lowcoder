@@ -31,6 +31,7 @@ import {
   OPEN_API_FIXTURE_SPEC,
   parseBasicAuthorization,
   parseSigV4Authorization,
+  parseUpstreamFailure,
 } from "../../src/datasource/node-plugins";
 
 /**
@@ -1478,6 +1479,17 @@ test.describe("node-service sidecar helpers", { tag: [TAGS.NODE_SERVICE] }, () =
       await expect(s3DirectKeys(connection, "bkt"), "a refused listing throws").rejects.toThrow("403");
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+test.describe("upstream failure messages", { tag: [TAGS.NODE_SERVICE] }, () => {
+  test("a message splits into status, reason and body, and other texts are not read as one", () => {
+    expect(parseUpstreamFailure('Request failed with status 404 Not Found: {"a":"b: c"}')).toEqual({ status: 404, reason: "Not Found", body: '{"a":"b: c"}' });
+    expect(parseUpstreamFailure("Request failed with status 304 Not Modified")).toEqual({ status: 304, reason: "Not Modified", body: "" });
+    expect(parseUpstreamFailure("Request failed with status 403: first\nsecond")).toEqual({ status: 403, reason: "", body: "first\nsecond" });
+    for (const other of ["status: 304", "", null, undefined, 404]) {
+      expect(parseUpstreamFailure(other), String(other)).toBeUndefined();
     }
   });
 });

@@ -34,6 +34,7 @@ const FIFTY_MB = 52428800;
 const ENCRYPTED_HEADER = "x-encrypted";
 const JSON_HEADERS = { "content-type": "application/json" };
 const TEXT_HEADERS = { "content-type": "text/plain", [ENCRYPTED_HEADER]: "true" };
+const PROXY_ENV_KEYS = ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "npm_config_http_proxy", "npm_config_proxy"];
 const UP_MESSAGE = "Lowcoder Node Service is up and running";
 const KB = 1024;
 const MB = KB * KB;
@@ -275,6 +276,44 @@ describe("server routes and middleware", () => {
     expect(r.status).toBe(BAD_REQUEST);
     expect(r.json()).toEqual({ message: "plugin not found: nope" });
     expect(console.error).toHaveBeenCalled();
+  });
+
+  it("fails a plugin query on an upstream error answer and keeps the body out of the log", async () => {
+    const upstreamBody = '{"message":"e2e-upstream-body"}';
+    const upstream = http.createServer((_req, res) => {
+      res.writeHead(NOT_FOUND, { "content-type": "application/json" });
+      res.end(upstreamBody);
+    });
+    upstream.listen(0, "127.0.0.1");
+    await once(upstream, "listening");
+    const saved = Object.fromEntries(PROXY_ENV_KEYS.map((key) => [key, process.env[key]]));
+    PROXY_ENV_KEYS.forEach((key) => delete process.env[key]);
+    try {
+      const { port } = upstream.address() as { port: number };
+      const spec = {
+        openapi: "3.0.3",
+        info: { title: "t", version: "1" },
+        servers: [{ url: `http://127.0.0.1:${port}` }],
+        paths: { "/thing": { get: { operationId: "getThing", responses: { "200": { description: "ok" } } } } },
+      };
+      const b = shared.get();
+      const r = await call(b, "POST", RUN_PLUGIN_QUERY, {
+        headers: JSON_HEADERS,
+        body: JSON.stringify({
+          pluginName: "openApi",
+          dsl: { actionName: "getThing" },
+          dataSourceConfig: { url: "", serverURL: "", extra: { spec } },
+        }),
+      });
+      expect(r.status).toBe(BAD_REQUEST);
+      expect(r.json()).toEqual({ message: `Request failed with status 404 Not Found: ${upstreamBody}` });
+      const logged = (console.error as jest.Mock).mock.calls.map((args) => args.map(String).join(" "));
+      expect(logged.some((line) => line.includes("Request failed with status 404"))).toBe(true);
+      expect(logged.some((line) => line.includes("e2e-upstream-body"))).toBe(false);
+    } finally {
+      Object.entries(saved).forEach(([key, value]) => (value === undefined ? delete process.env[key] : (process.env[key] = value)));
+      upstream.close();
+    }
   });
 
   it("maps a plain Error to 500 with its message", async () => {
