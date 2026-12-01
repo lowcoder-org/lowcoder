@@ -446,6 +446,23 @@ test.describe("Supabase Storage data source against the echo", NODE_SERVICE_DETA
     expect(envelopeOf(answer).data, "the stored path").toEqual({ path: "up.txt", id: UPLOAD_ANSWER.Id, fullPath: UPLOAD_ANSWER.Key });
   });
 
+  test("D11s: uploadData refuses text that is not base64 without sending it, and posts the bytes of a data URL", async ({ page, apiUser, echo }) => {
+    const key = keyOf(uniqueMarker());
+    await answerStorage(echo, `/object/${BUCKET}`, HTTP_OK, UPLOAD_ANSWER);
+    const invalid = await supabaseApp(page, apiUser, echo, key, "UploadData", { bucket: BUCKET, fileName: "up.txt", data: "hello, not base64" });
+    const dataUrl = await supabaseApp(page, apiUser, echo, key, "UploadData", { bucket: BUCKET, fileName: "up.txt", data: `data:text/plain;base64,${Buffer.from("hello", "utf8").toString("base64")}` });
+
+    expectFailed(await runDraft(page, invalid), "data is not valid base64: it holds a character that base64 does not use. Choose the Text data type for plain text.");
+    expect(await echo.received(), "nothing was sent").toEqual([]);
+    expectSucceeded(await runDraft(page, dataUrl));
+    expectStorageRequest(
+      onlyRecord(await echo.received()),
+      echo,
+      { method: "POST", path: `/object/${BUCKET}/up.txt`, key, rawBody: "hello", contentType: "", extraHeaders: { "cache-control": UPLOAD_CACHE_CONTROL, "x-upsert": UPLOAD_UPSERT } },
+      "uploadData of a data URL",
+    );
+  });
+
   test("D11k: uploadData with returnSignedUrl uploads, then asks for a signed URL of the same name", async ({ page, apiUser, echo }) => {
     const key = keyOf(uniqueMarker());
     const signedPath = `/object/sign/${BUCKET}/up.txt?token=t2`;

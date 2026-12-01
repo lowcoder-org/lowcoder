@@ -35,6 +35,7 @@ With the help of the file upload component, you can now gather the data that you
 
 {% hint style="info" %}
 Binary files are represented in the Browser as base64 encoding. However, after the transport to the S3 Bucket, they will be available as binary files.
+With the Base64 data type, data that is not valid base64 is refused. A data URL (`data:image/png;base64,...`) is accepted and its prefix removed.
 {% endhint %}
 
 From the possible actions of the S3 Datasource Plugin you can choose "Upload file" and fill in the settings.&#x20;

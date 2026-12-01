@@ -54,7 +54,7 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-type Cell = { type: string; value?: string };
+type Cell = { type: string; value?: string; base64?: string };
 function pipelineOf(cols: { name: string; decltype: string }[], rows: Cell[][]) {
   return {
     baton: null,
@@ -140,9 +140,51 @@ describe("value parsing", () => {
     expect(await valuesOf("text", { type: "null" })).toEqual([{ c: null }]);
   });
 
-  test("other types pass through (plain text, blob)", async () => {
+  test("plain text passes through", async () => {
     expect(await valuesOf("text", { type: "text", value: "hello" })).toEqual([{ c: "hello" }]);
-    expect(await valuesOf("blob", { type: "blob", value: "AAEC" })).toEqual([{ c: "AAEC" }]);
+  });
+
+  test.each<[string, number | string]>([
+    ["9007199254740991", 9007199254740991],
+    ["9007199254740992", "9007199254740992"],
+    ["9007199254740993", "9007199254740993"],
+    ["-9007199254740993", "-9007199254740993"],
+    ["9223372036854775807", "9223372036854775807"],
+    ["-0", 0],
+  ])("integer %s is answered as %j", async (value, expected) => {
+    const [row] = await valuesOf("integer", { type: "integer", value });
+    expect(row.c).toBe(expected);
+  });
+
+  test.each([
+    ["padded", "AP8Q", "AP8Q"],
+    ["unpadded, padded in the answer", "AP8", "AP8="],
+    ["empty", "", ""],
+  ])("a blob cell (%s) is answered as base64 text", async (_case, base64, expected) => {
+    expect(await valuesOf("blob", { type: "blob", base64 })).toEqual([{ c: expected }]);
+  });
+
+  test("a blob cell without its data is an error", async () => {
+    await expect(valuesOf("blob", { type: "blob" })).rejects.toThrow("Turso answered a blob cell without base64 data");
+  });
+
+  test("a mixed row keeps every column through JSON", async () => {
+    reply = {
+      status: STATUS_OK,
+      body: pipelineOf(
+        ["id", "big", "data", "note", "gone"].map((name) => ({ name, decltype: "" })),
+        [[
+          { type: "integer", value: "1" },
+          { type: "integer", value: "9007199254740993" },
+          { type: "blob", base64: "AP8Q" },
+          { type: "text", value: "t" },
+          { type: "null" },
+        ]]
+      ),
+    };
+    expect(JSON.parse(JSON.stringify(await runQuery(SQL, false)))).toEqual([
+      { id: 1, big: "9007199254740993", data: "AP8Q", note: "t", gone: null },
+    ]);
   });
 
   test("columns of a row are merged by name, one object per row", async () => {

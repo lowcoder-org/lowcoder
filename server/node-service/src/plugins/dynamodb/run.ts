@@ -9,8 +9,7 @@ import {
   UpdateItemCommand,
   GetItemCommand,
 } from "@aws-sdk/client-dynamodb";
-//@ts-ignore
-import { AttributeValue as attr } from "dynamodb-data-types";
+import { binariesToBase64, fromAttributeMap, toAttributeMap, typedBinariesToBytes } from "./attributeValues";
 import { withOutboundHeaders } from "../../common/awsOutbound";
 import { badRequest } from "../../common/error";
 import _ from "lodash";
@@ -82,8 +81,8 @@ export async function runDynamoDbQuery(
   const res = await client.send(
     new Command({
       TableName: tableName,
-      ...processItems(params, attr.wrap),
+      ...typedBinariesToBytes(processItems(params, (item) => toAttributeMap(item))),
     })
   );
-  return _.omit(processItems(res as DataWithTypeWrappedData, attr.unwrap), "$metadata");
+  return binariesToBase64(_.omit(processItems(res as DataWithTypeWrappedData, fromAttributeMap), "$metadata"));
 }
