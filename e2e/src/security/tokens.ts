@@ -39,6 +39,13 @@ export function forgeApiKeyToken(secret: string, userId: string, createdBy: stri
   return `${header}.${payload}.${signJwtParts(header, payload, secret)}`;
 }
 
+/** As `forgeApiKeyToken`, but without the `userId` claim that names the user: correctly signed, and naming nobody (SEC-A01c). */
+export function forgeApiKeyTokenWithoutUserId(secret: string, createdBy: string): string {
+  const header = encodeJwtPart({ alg: JWT_ALGORITHM });
+  const payload = encodeJwtPart({ createdBy, iat: Math.floor(Date.now() / 1000), jti: randomBytes(JTI_BYTES).toString("hex") });
+  return `${header}.${payload}.${signJwtParts(header, payload, secret)}`;
+}
+
 /**
  * True when `token` is a three-part token whose signature is the HS256 signature of its own header and payload under
  * `secret`. Tells whether the server of a test run signs with a given secret (a token it issued must verify).

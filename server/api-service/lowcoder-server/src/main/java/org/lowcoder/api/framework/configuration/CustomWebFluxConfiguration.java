@@ -2,7 +2,9 @@ package org.lowcoder.api.framework.configuration;
 
 import tools.jackson.databind.json.JsonMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.lowcoder.sdk.config.CommonConfig;
 import org.lowcoder.api.framework.plugin.endpoint.ReloadableRouterFunctionMapping;
 import org.lowcoder.sdk.util.JsonUtils;
 import org.springframework.beans.factory.annotation.Value;
@@ -13,7 +15,6 @@ import org.springframework.context.i18n.SimpleLocaleContext;
 import org.springframework.http.codec.ServerCodecConfigurer;
 import org.springframework.http.codec.json.JacksonJsonDecoder;
 import org.springframework.http.codec.json.JacksonJsonEncoder;
-import org.springframework.util.unit.DataSize;
 import org.springframework.web.reactive.config.DelegatingWebFluxConfiguration;
 import org.springframework.web.reactive.function.server.support.RouterFunctionMapping;
 import org.springframework.web.server.ServerWebExchange;
@@ -22,12 +23,15 @@ import org.springframework.web.server.i18n.LocaleContextResolver;
 import java.util.List;
 import java.util.Locale;
 
+@Slf4j
 @RequiredArgsConstructor
 @Configuration
 public class CustomWebFluxConfiguration extends DelegatingWebFluxConfiguration
 {
-	@Value("${spring.http.codecs.max-in-memory-size:${spring.codec.max-in-memory-size:20MB}}")
-	private String codecMaxInMemorySize = "20MB";
+	/** The codec properties of Spring win when set; otherwise the request size setting. */
+	@Value("${spring.http.codecs.max-in-memory-size:${spring.codec.max-in-memory-size:${common.max-query-request-size:"
+			+ CommonConfig.DEFAULT_MAX_QUERY_SIZE + "}}}")
+	private String codecMaxInMemorySize = CommonConfig.DEFAULT_MAX_QUERY_SIZE;
 
 	@Bean
 	public JsonMapper objectMapper() {
@@ -43,8 +47,10 @@ public class CustomWebFluxConfiguration extends DelegatingWebFluxConfiguration
 
 	@Override
 	protected void configureHttpMessageCodecs(ServerCodecConfigurer configurer) {
+		int maxRequestBytes = CommonConfig.bufferLimitBytes(CommonConfig.MAX_REQUEST_SIZE_SETTING, codecMaxInMemorySize);
+		log.info("request bodies are decoded up to {} bytes", maxRequestBytes);
 		configurer.defaultCodecs()
-				.maxInMemorySize((int)DataSize.parse(codecMaxInMemorySize).toBytes());
+				.maxInMemorySize(maxRequestBytes);
 		configurer.defaultCodecs()
 				.jacksonJsonDecoder(new JacksonJsonDecoder(objectMapper()));
 		configurer.defaultCodecs()

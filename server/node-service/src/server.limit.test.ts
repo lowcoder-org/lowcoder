@@ -23,6 +23,8 @@ const KB = 1024;
 const MB = KB * KB;
 // /runJs and /batchRunJs take at most this much, or the configured limit when that is smaller
 const RUN_JS_LIMIT = 5 * MB;
+/** What the text parser of encrypted bodies is given for a limit: hex doubles the bytes, plus the IV and one block. */
+const encryptedLimit = (limit: number) => 2 * limit + 64;
 const RUN_JS_PATH = "/node-service/api/runJs";
 
 jest.setTimeout(TEST_TIMEOUT_MS);
@@ -209,7 +211,7 @@ describe("request size limit (parseRequestLimitNoLib)", () => {
     expect(b.limits.urlencoded).toEqual([Math.min(RUN_JS_LIMIT, expected), expected]);
     expect(b.limits.expressJson).toEqual([expected]);
     expect(b.limits.parserJson).toEqual([expected, expected]);
-    expect(b.limits.parserText).toEqual([expected]);
+    expect(b.limits.parserText).toEqual([encryptedLimit(expected)]);
   });
 
   it.each([

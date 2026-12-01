@@ -144,6 +144,8 @@ test_new_services_default() {
     check_eq "frontend nginx reaches agora-token-service" "http://${RELEASE}-agora-token-service:80" \
         "$(env_value "$out" "${RELEASE}-frontend" LOWCODER_AGORA_TOKEN_SERVICE_URL)"
     check_eq "SMTP port default" "587" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_ADMIN_SMTP_PORT)"
+    check_eq "request size default" "20mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "query response size default" "20mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_QUERY_RESPONSE_SIZE)"
     check_eq "redis image from bitnamilegacy" "docker.io/bitnamilegacy/redis:7.2.4-debian-12-r9" \
         "$(field "$out" StatefulSet "${RELEASE}-redis-master" '.spec.template.spec.containers[0].image')"
     check_eq "mongodb image from bitnamilegacy" "docker.io/bitnamilegacy/mongodb:7.0.8-debian-12-r2" \
@@ -337,6 +339,15 @@ test_false_and_zero() {
     check_eq "LOWCODER_PROXY_RATE_LIMIT=0 is kept" "0" "$(env_value "$out" "${RELEASE}-proxy-service" LOWCODER_PROXY_RATE_LIMIT)"
 }
 
+test_size_settings() {
+    log "request and query response sizes"
+    local out="${WORK_DIR}/sizes.yaml"
+    check_render "render with sizes set" "$out" \
+        --set global.config.maxRequestSize=30mb --set global.config.maxQueryResponseSize=40mb
+    check_eq "api-service request size" "30mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "api-service query response size" "40mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_QUERY_RESPONSE_SIZE)"
+}
+
 test_urls_and_resources() {
     log "external proxy URL and resources"
     local out="${WORK_DIR}/proxy-url.yaml"
@@ -363,6 +374,7 @@ test_ingress
 test_redis
 test_mongodb
 test_false_and_zero
+test_size_settings
 test_urls_and_resources
 
 print_result

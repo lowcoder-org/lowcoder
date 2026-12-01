@@ -40,13 +40,22 @@ const MAX_REQUEST_SIZE_BYTES = parseRequestLimitNoLib(
 const RUN_JS_MAX_REQUEST_SIZE_BYTES = 5 * 1024 * 1024;
 const RUN_JS_ROUTES = [`${prefix}/api/runJs`, `${prefix}/api/batchRunJs`];
 
+// an encrypted body is hex(IV || AES-CBC ciphertext): at most twice the plain bytes plus the hex of the IV and one block
+const ENCRYPTED_HEX_FACTOR = 2;
+const ENCRYPTED_OVERHEAD_BYTES = 64;
+
+/** The largest encrypted body that holds `limit` bytes of plain text, so the limit means the same either way. */
+function encryptedLimit(limit: number): number {
+  return ENCRYPTED_HEX_FACTOR * limit + ENCRYPTED_OVERHEAD_BYTES;
+}
+
 function requestBodyParsers(limit: number): RequestHandler[] {
   return [
     express.urlencoded({ extended: false, limit }),
     /** Custom middleware: use raw body for encrypted requests */
     (req, res, next) => {
       if (req.headers["x-encrypted"]) {
-        bodyParser.text({ type: "*/*", limit })(req, res, next);
+        bodyParser.text({ type: "*/*", limit: encryptedLimit(limit) })(req, res, next);
       } else {
         bodyParser.json({ limit })(req, res, next);
       }

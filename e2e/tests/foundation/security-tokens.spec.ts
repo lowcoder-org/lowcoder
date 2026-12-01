@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { bearerHeader, encodeJwtPart, forgeApiKeyToken, issuedAtSecond, forgeUnsignedToken, signJwtParts, tokenIsSignedWith, withRandomSignature } from "../../src/security/tokens";
+import { bearerHeader, encodeJwtPart, forgeApiKeyToken, forgeApiKeyTokenWithoutUserId, issuedAtSecond, forgeUnsignedToken, signJwtParts, tokenIsSignedWith, withRandomSignature } from "../../src/security/tokens";
 
 /** Stack-free unit tests of src/security/tokens.ts (RFC 7515 appendix A.1 is the oracle of the signer). */
 
@@ -45,6 +45,12 @@ test.describe("security tokens", () => {
 
   test("two forgeries for the same user differ (random jti)", () => {
     expect(forgeApiKeyToken(SECRET, USER_ID, USER_NAME)).not.toBe(forgeApiKeyToken(SECRET, USER_ID, USER_NAME));
+  });
+
+  test("forgeApiKeyTokenWithoutUserId builds a signed token that names no user", () => {
+    const token = forgeApiKeyTokenWithoutUserId(SECRET, USER_NAME);
+    expect(Object.keys(decodedPart(token, 1)).sort()).toEqual(["createdBy", "iat", "jti"]);
+    expect(tokenIsSignedWith(token, SECRET)).toBe(true);
   });
 
   test("tokenIsSignedWith tells the signing secret and refuses malformed tokens", () => {

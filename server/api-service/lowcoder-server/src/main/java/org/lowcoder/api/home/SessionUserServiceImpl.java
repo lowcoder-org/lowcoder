@@ -1,5 +1,6 @@
 package org.lowcoder.api.home;
 
+import org.lowcoder.api.authentication.util.JWTUtils;
 import io.jsonwebtoken.Claims;
 import jakarta.annotation.Nullable;
 import lombok.extern.slf4j.Slf4j;
@@ -155,7 +156,10 @@ public class SessionUserServiceImpl implements SessionUserService {
 
     @Override
     public Mono<User> resolveSessionUserForJWT(Claims claims, String token) {
-        String userId = claims.get("userId").toString();
+        // a token signed without a usable user id is an unknown key: nobody, not an error
+        if (!(claims.get(JWTUtils.USER_ID_CLAIM) instanceof String userId) || userId.isBlank()) {
+            return Mono.empty();
+        }
         return userService.findById(userId)
                 .filter(user -> user.getState() != UserState.DELETED)
                 .filter(user -> {

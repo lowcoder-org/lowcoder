@@ -40,6 +40,8 @@ const ENCRYPTED_KEY_PATH = `${DYNAMIC_CONFIG}?case=encrypted-body`;
 // /runJs and /batchRunJs take bodies up to 5 MiB; every other route keeps the global limit (50 MiB by default)
 const RUN_JS_LIMIT_BYTES = 5 * 1024 * 1024;
 const BODY_MARGIN_BYTES = 1024;
+// an encrypted body is hex, so it may be twice the plain limit (plus a margin that covers the IV and padding)
+const RUN_JS_ENCRYPTED_LIMIT_BYTES = 2 * RUN_JS_LIMIT_BYTES;
 const NOT_ARRAY_MESSAGE = "request body is not a valid array";
 const API_HOST = "http://api.test";
 const DYNAMIC_PLUGIN = "postmanEcho";
@@ -379,8 +381,8 @@ describe("request size limit of the evaluation routes", () => {
     expect(above.status).toBe(PAYLOAD_TOO_LARGE);
   });
 
-  it("answers 413 for an encrypted text body above 5 MiB", async () => {
-    const reply = await call("POST", `${API}/runJs`, { headers: ENCRYPTED_HEADERS, body: "x".repeat(RUN_JS_LIMIT_BYTES + BODY_MARGIN_BYTES) });
+  it("answers 413 for an encrypted text body above the hex size of 5 MiB", async () => {
+    const reply = await call("POST", `${API}/runJs`, { headers: ENCRYPTED_HEADERS, body: "x".repeat(RUN_JS_ENCRYPTED_LIMIT_BYTES + BODY_MARGIN_BYTES) });
     expect(reply.status).toBe(PAYLOAD_TOO_LARGE);
   });
 

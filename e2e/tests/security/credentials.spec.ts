@@ -31,7 +31,7 @@ import { SEEDED_BUTTON_TEST_ID, adminOfApiUser, grantApp } from "../../src/secur
 import { expectAnswer } from "../../src/security/assertions";
 import { securityTestDetails } from "../../src/security/quarantine";
 import { memberOf, sceneOf } from "../../src/security/scene";
-import { bearerHeader, forgeApiKeyToken, forgeUnsignedToken, tokenIsSignedWith, withRandomSignature } from "../../src/security/tokens";
+import { bearerHeader, forgeApiKeyToken, forgeApiKeyTokenWithoutUserId, forgeUnsignedToken, tokenIsSignedWith, withRandomSignature } from "../../src/security/tokens";
 
 /**
  * Forged and revoked credentials (A01 and A03). The anonymous caller is a browser context that never signed in,
@@ -62,6 +62,19 @@ test.describe("security: forged and revoked credentials", () => {
     const me = await apiRaw(anonymous, "GET", API_PATHS.CURRENT_USER, { headers: bearerHeader(forged) });
     expect((me.json as { data: { id: string } }).data.id, "the forged token does not make the caller A").not.toBe(a.userId);
     expect(me.body, "and the answer carries nothing of A").not.toContain(a.email);
+  });
+
+  test("SEC-A01c a validly signed token without a user id is anonymous", securityTestDetails("SEC-A01c"), async ({ page, apiUser, newUserSession }) => {
+    const a = await adminOfApiUser(page.request, apiUser);
+    const anonymous = (await newUserSession()).page.request;
+    const realKey = await createApiKey(a.request, API_KEY_NAME);
+    expectAnswer(await apiRaw(anonymous, "GET", API_PATHS.USER_MY_ORG, { headers: bearerHeader(realKey.token) }), ALLOWED, "before: A's real key authenticates");
+    expect(tokenIsSignedWith(realKey.token, PUBLIC_DEFAULT_API_KEY_SECRET), "the image signs with the published default secret").toBe(true);
+    const nameless = forgeApiKeyTokenWithoutUserId(PUBLIC_DEFAULT_API_KEY_SECRET, a.email);
+
+    const answer = await apiRaw(anonymous, "GET", API_PATHS.USER_MY_ORG, { headers: bearerHeader(nameless) });
+
+    expectAnswer(answer, API_ERRORS.UNAUTHENTICATED, "the token without a user id on an authenticated route");
   });
 
   test("SEC-A03a a logged-out session cookie is dead", securityTestDetails("SEC-A03a", SECURITY_CORE), async ({ actor, newUserSession }) => {
