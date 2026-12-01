@@ -5,6 +5,7 @@ import path from "path";
 import { ServiceError } from "../../common/error";
 import { DataSourceDataType } from "./dataSourceConfig";
 import { ActionDataType } from "./queryConfig";
+import { uploadBytes } from "../../common/base64";
 
 const NOT_MODIFIED = 304; // a null-body status: the Response constructor rejects a body for it
 
@@ -130,10 +131,9 @@ export default async function run(action: ActionDataType, dataSourceConfig: Data
 
   // upload
   if (action.actionName === "uploadData") {
-    const encoding = (action.encoding || "base64") as BufferEncoding;
     const ret = await client.storage
       .from(bucket)
-      .upload(action.fileName, Buffer.from(action.data, encoding), {
+      .upload(action.fileName, uploadBytes(action.data, action.encoding), {
         contentType: action.contentType,
       });
     if (ret.error) {

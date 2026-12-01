@@ -41,8 +41,6 @@ const NO_CONTINUATION_DEFECT = { type: "defect", description: "D-86 candidate" }
 const COMMON_PREFIXES_DEFECT = { type: "defect", description: "D-87 candidate" } as const;
 /** Candidate defect: the `url` of `listObjects` and `uploadData` is the endpoint, the bucket and the key joined as they are: a key with `?`, `#` or `%` names another resource, and a space or non-ASCII text is not a valid URL until a client encodes it. */
 const UNENCODED_URL_DEFECT = { type: "defect", description: "D-89 candidate" } as const;
-/** Candidate defect: `uploadData` decodes the data as base64 by default and Node's decoder accepts text that is not base64, so plain text typed into the form is stored as other bytes without a message. */
-const LENIENT_BASE64_DEFECT = { type: "defect", description: "D-88 candidate" } as const;
 
 const HTTP_OK = 200;
 const HTTP_FORBIDDEN = 403;
@@ -84,6 +82,7 @@ const SERVER_MESSAGES = {
 const BUCKET_REQUIRED_MESSAGE = "Bucket is required";
 const SDK_EMPTY_BUCKET_MESSAGE = "Empty value provided for input HTTP label: Bucket.";
 const BUCKET_CHECK_DEFECT = { type: "defect", description: "D-73 candidate" } as const;
+const INVALID_BASE64_MESSAGE = "data is not valid base64: it holds a character that base64 does not use. Choose the Text data type for plain text.";
 
 /** The shapes of values the server generates. */
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -638,22 +637,23 @@ test.describe("S3 data source against a real S3-compatible server", { tag: [TAGS
     }
   });
 
-  test("D16n: uploadData with the default encoding decodes text that is not base64 into other bytes and stores them without a message", { annotation: LENIENT_BASE64_DEFECT }, async ({ page, apiUser }) => {
+  test("D16n: uploadData refuses text that is not base64 and stores nothing, and uploads the bytes of a data URL", async ({ page, apiUser }) => {
     const bucket = uniqueBucket();
     const typed = "hello world, this is not base64!";
     try {
       await s3CreateBucket(server(), bucket);
       const appId = await s3App(page, apiUser, {
         defaultEncoding: uploadData(bucket, "typed.txt", typed),
+        dataUrl: uploadData(bucket, "from-url.txt", `data:text/plain;base64,${Buffer.from(typed).toString("base64")}`),
         asText: uploadData(bucket, "typed-as-text.txt", typed, { encoding: "utf8" }),
       });
 
       await runForData(page, appId, "asText");
       expect((await directObject(bucket, "typed-as-text.txt")).bytes.toString("utf8"), "control: with the text encoding the typed text is stored as typed").toBe(typed);
-      expect(await runForData(page, appId, "defaultEncoding"), "with the default encoding the upload succeeds").toMatchObject({ fileName: "typed.txt" });
-      const stored = (await directObject(bucket, "typed.txt")).bytes;
-      expect(stored.equals(Buffer.from(typed, "base64")), "the server holds what Node's lenient base64 decoder made of the typed text").toBe(true);
-      expect(stored.toString("utf8"), "which is not the typed text").not.toBe(typed);
+      expectFailed(await runDraft(page, appId, "defaultEncoding"), INVALID_BASE64_MESSAGE);
+      expect((await directObject(bucket, "typed.txt")).status, "nothing was stored").toBe(HTTP_NOT_FOUND);
+      await runForData(page, appId, "dataUrl");
+      expect((await directObject(bucket, "from-url.txt")).bytes.toString("utf8"), "the data URL's bytes, without its prefix").toBe(typed);
     } finally {
       await s3RemoveBucket(server(), bucket);
     }

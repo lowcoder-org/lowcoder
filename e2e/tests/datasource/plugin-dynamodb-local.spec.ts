@@ -27,9 +27,9 @@ import { expect, test } from "../../src/fixtures";
  * - The plugin wraps `Key`, `Item` or `Items` of the parameters with `dynamodb-data-types` (plain JSON values become typed attributes) and unwraps `Item`
  *   and `Items` of the answer. Nothing else is wrapped or unwrapped: `ExpressionAttributeValues` and `ExclusiveStartKey` are sent as given (typed), and
  *   `LastEvaluatedKey` and `Attributes` (a `ReturnValues` answer) come back typed.
- * - Type mapping, plain JSON to the server: string S, number N, boolean BOOL, null NULL, object M, an array of numbers NS, an array of strings SS, any
- *   other array L (an array of strings is never a list: order is lost, duplicates and an empty array are refused). Back: N is a JavaScript number (digits
- *   beyond a double are lost), sets are arrays, B is a byte array that the answer's JSON turns into an object with index keys.
+ * - Type mapping, plain JSON to the server: string S, number N, boolean BOOL, null NULL, object M, any array L. A set, a binary or a number
+ *   JavaScript cannot hold is written as a typed value (`{"SS"}`, `{"NS"}`, `{"BS"}`, `{"B"}`, `{"N"}`). Back: N is a number, or the text of its
+ *   digits when a JavaScript number would not hold it; sets are arrays; B is base64 text.
  * - A service error fails the query with the service's own message (`ResourceNotFoundException`, `ConditionalCheckFailedException`, `ValidationException`,
  *   `ResourceInUseException`: `success: false`, `queryCode: "FAILED"`, the message, no data).
  * - DynamoDB Local checks no credential: any access key is accepted, and with `-sharedDb` every key sees the same tables.
@@ -39,10 +39,6 @@ import { expect, test } from "../../src/fixtures";
  */
 /** Candidate defect: the answer of `ReturnValues` (`Attributes`) and `LastEvaluatedKey` stay in the typed form while `Item` and `Items` are unwrapped. */
 const TYPED_ANSWER_DEFECT = { type: "defect", description: "D-82 candidate" } as const;
-/** Candidate defect: an array of strings or numbers is always written as a set (SS or NS): never a list, duplicates and an empty array are refused. */
-const ARRAY_SETS_DEFECT = { type: "defect", description: "D-83 candidate" } as const;
-/** Candidate defect: a binary attribute is read as a byte array, which the answer's JSON turns into an object with index keys; a number beyond a double loses digits. */
-const VALUE_FIDELITY_DEFECT = { type: "defect", description: "D-84 candidate" } as const;
 /** Candidate defect: an `ExclusiveStartKey` in the plain form (as `Key` is written) fails with a JavaScript `TypeError` of the SDK instead of a validation message. */
 const PLAIN_START_KEY_DEFECT = { type: "defect", description: "D-85 candidate" } as const;
 
@@ -261,7 +257,7 @@ async function tcpOutcome(host: string, port: number): Promise<string> {
   });
 }
 
-/** An item of every attribute type the plugin can write from plain JSON (the numbers and strings are NOT arrays). */
+/** An item of every attribute type: plain JSON, and the sets as typed values. */
 const ALL_TYPES_ITEM = {
   id: 1,
   text: "Alice",
@@ -277,9 +273,11 @@ const ALL_TYPES_ITEM = {
   stringSet: ["b", "a"],
   mixedList: [1, "a", true],
   listOfObjects: [{ x: 1 }, { y: "z" }],
+  typedNumberSet: { NS: [2, 1.5] },
+  typedStringSet: { SS: ["b", "a"] },
 } as const;
 
-/** The same item as the server holds it (DynamoDB's typed form). `numberSet` and `stringSet` are sets, which the server sorts. */
+/** The same item as the server holds it (DynamoDB's typed form). The two typed sets are sets, which the server sorts. */
 const ALL_TYPES_TYPED = {
   id: { N: "1" },
   text: { S: "Alice" },
@@ -291,14 +289,16 @@ const ALL_TYPES_TYPED = {
   no: { BOOL: false },
   nothing: { NULL: true },
   object: { M: { a: { N: "1" }, nested: { M: { b: { S: "two" } } } } },
-  numberSet: { NS: ["1.5", "2"] },
-  stringSet: { SS: ["a", "b"] },
+  numberSet: { L: [{ N: "2" }, { N: "1.5" }] },
+  stringSet: { L: [{ S: "b" }, { S: "a" }] },
   mixedList: { L: [{ N: "1" }, { S: "a" }, { BOOL: true }] },
   listOfObjects: { L: [{ M: { x: { N: "1" } } }, { M: { y: { S: "z" } } }] },
+  typedNumberSet: { NS: ["1.5", "2"] },
+  typedStringSet: { SS: ["a", "b"] },
 } as const;
 
-/** What the plugin answers for that item: the sets come back as arrays, in the server's order. */
-const ALL_TYPES_PLAIN = { ...ALL_TYPES_ITEM, numberSet: [1.5, 2], stringSet: ["a", "b"] } as const;
+/** What the plugin answers for that item: lists in their order, the sets as arrays in the server's order. */
+const ALL_TYPES_PLAIN = { ...ALL_TYPES_ITEM, typedNumberSet: [1.5, 2], typedStringSet: ["a", "b"] } as const;
 
 test.describe("DynamoDB data source against a real DynamoDB Local server", { tag: [TAGS.NODE_SERVICE, TAGS.NODE_SERVICE_SIDECAR] }, () => {
   test("D15a: a table is created, listed, described and removed, and the server agrees at each step", async ({ page, apiUser }) => {
@@ -380,7 +380,7 @@ test.describe("DynamoDB data source against a real DynamoDB Local server", { tag
       expect(await directItem(table, { id: { N: "1" } }), "the server holds no item before the put").toBeUndefined();
       expect(await runForData(page, appId, "put"), "a put answers an empty object").toEqual({});
       expect(await directItem(table, { id: { N: "1" } }), "the server's own copy: the typed form of every attribute").toEqual(ALL_TYPES_TYPED);
-      expect(await runForData(page, appId, "get"), "the plugin's read: plain values, the sets as arrays").toEqual({ Item: ALL_TYPES_PLAIN });
+      expect(await runForData(page, appId, "get"), "the plugin's read: plain values, the lists in order, the sets as arrays").toEqual({ Item: ALL_TYPES_PLAIN });
     } finally {
       await removeDirect(table);
     }
@@ -573,65 +573,66 @@ test.describe("DynamoDB data source against a real DynamoDB Local server", { tag
     }
   });
 
-  test("D15g: an array of strings or numbers is written as a set, never a list: order is lost, duplicates and an empty array are refused", { annotation: ARRAY_SETS_DEFECT }, async ({ page, apiUser }) => {
+  test("D15g: an array is written as a list in its order, a set only as a typed value", async ({ page, apiUser }) => {
     const table = uniqueTable();
+    const e2eNames = ["zeta", "alpha", "mid"];
+    const nameList = { L: e2eNames.map((name) => ({ S: name })) };
     try {
       await createDirect(HASH_ONLY_SCHEMA(table));
+      const has = { FilterExpression: "contains(e2eNames, :v)", ExpressionAttributeValues: { ":v": { S: "alpha" } } };
       const appId = await ddbApp(page, apiUser, {
-        putStrings: onTable(VARIANT.PUT_ITEM, table, { Item: { id: 1, names: ["zeta", "alpha", "mid"] } }),
-        putNumbers: onTable(VARIANT.PUT_ITEM, table, { Item: { id: 2, numbers: [30, 10, 20] } }),
-        putMixed: onTable(VARIANT.PUT_ITEM, table, { Item: { id: 3, mixed: ["zeta", 1, "alpha"] } }),
-        putDuplicates: onTable(VARIANT.PUT_ITEM, table, { Item: { id: 4, names: ["a", "a"] } }),
-        putEmpty: onTable(VARIANT.PUT_ITEM, table, { Item: { id: 5, none: [] } }),
-        getStrings: onTable(VARIANT.GET_ITEM, table, { Key: { id: 1 } }),
-        getNumbers: onTable(VARIANT.GET_ITEM, table, { Key: { id: 2 } }),
+        putList: onTable(VARIANT.PUT_ITEM, table, { Item: { id: 1, e2eNames, none: [], twice: ["a", "a"] } }),
+        putSet: onTable(VARIANT.PUT_ITEM, table, { Item: { id: 2, e2eNames: { SS: e2eNames } } }),
+        get: onTable(VARIANT.GET_ITEM, table, { Key: { id: 1 } }),
+        addToSet: onTable(VARIANT.UPDATE_ITEM, table, { Key: { id: 2 }, UpdateExpression: "ADD e2eNames :t", ExpressionAttributeValues: { ":t": { SS: ["new"] } } }),
+        addToList: onTable(VARIANT.UPDATE_ITEM, table, { Key: { id: 1 }, UpdateExpression: "ADD e2eNames :t", ExpressionAttributeValues: { ":t": { SS: ["new"] } } }),
+        containing: onTable(VARIANT.SCAN, table, has),
       });
 
-      expect(await runForData(page, appId, "putStrings")).toEqual({});
-      expect(await runForData(page, appId, "putNumbers")).toEqual({});
-      expect(await runForData(page, appId, "putMixed"), "positive control: an array of mixed values is a list, in order").toEqual({});
-      expect(await directItem(table, { id: { N: "1" } }), "the server holds the strings as a string set").toEqual({ id: { N: "1" }, names: { SS: ["alpha", "mid", "zeta"] } });
-      expect(await directItem(table, { id: { N: "2" } }), "the server holds the numbers as a number set").toEqual({ id: { N: "2" }, numbers: { NS: ["10", "20", "30"] } });
-      expect(await directItem(table, { id: { N: "3" } }), "positive control: the mixed array is a list").toEqual({ id: { N: "3" }, mixed: { L: [{ S: "zeta" }, { N: "1" }, { S: "alpha" }] } });
-      expect(await runForData(page, appId, "getStrings"), "the written order is lost").toEqual({ Item: { id: 1, names: ["alpha", "mid", "zeta"] } });
-      expect(await runForData(page, appId, "getNumbers"), "the numbers come back sorted").toEqual({ Item: { id: 2, numbers: [10, 20, 30] } });
-      expectFailed(await runDraft(page, appId, "putDuplicates"), DUPLICATE_SET_MESSAGE);
-      expectFailed(await runDraft(page, appId, "putEmpty"), SERVER_ERRORS.EMPTY_NUMBER_SET.message);
-      expect(await directItem(table, { id: { N: "4" } }), "the refused puts stored nothing").toBeUndefined();
-      expect(await directItem(table, { id: { N: "5" } }), "the refused empty array stored nothing").toBeUndefined();
+      expect(await runForData(page, appId, "putList"), "duplicates and an empty array are accepted").toEqual({});
+      expect(await runForData(page, appId, "putSet")).toEqual({});
+      expect(await directItem(table, { id: { N: "1" } }), "the server holds lists, in the written order").toEqual({
+        id: { N: "1" }, e2eNames: nameList, none: { L: [] }, twice: { L: [{ S: "a" }, { S: "a" }] },
+      });
+      expect(await directItem(table, { id: { N: "2" } }), "the typed value is a set").toEqual({ id: { N: "2" }, e2eNames: { SS: ["alpha", "mid", "zeta"] } });
+      expect(await runForData(page, appId, "get"), "the list reads back in order").toEqual({ Item: { id: 1, e2eNames, none: [], twice: ["a", "a"] } });
+      const found = (await runForData(page, appId, "containing")) as { Items: { id: number }[] };
+      expect(found.Items.map((item) => item.id).sort(), "contains() finds the member in a list and in a set").toEqual([1, 2]);
+
+      expect(await runForData(page, appId, "addToSet"), "ADD works on a set").toEqual({});
+      expect(await directItem(table, { id: { N: "2" } })).toEqual({ id: { N: "2" }, e2eNames: { SS: ["alpha", "mid", "new", "zeta"] } });
+      const refused = await runDraft(page, appId, "addToList");
+      expectRan(refused);
+      expect(envelopeOf(refused).success, "ADD is refused on a list").toBe(false);
+      expect(String(envelopeOf(refused).message), "with the server's own message").toMatch(/incorrect data type|type mismatch/i);
+      expect(await directItem(table, { id: { N: "1" } }), "and the list is unchanged").toMatchObject({ e2eNames: nameList });
     } finally {
       await removeDirect(table);
     }
   });
 
-  test("D15h: a binary attribute is read as an object with index keys, a number beyond a double loses digits, and a typed value in an Item is written as a map", { annotation: VALUE_FIDELITY_DEFECT }, async ({ page, apiUser }) => {
+  test("D15h: a binary is read and written as base64, and a number a double cannot hold as its digits", async ({ page, apiUser }) => {
     const table = uniqueTable();
-    const hello = Buffer.from("hello");
+    const hello = Buffer.from("hello").toString("base64");
     const bigNumber = "12345678901234567890";
     try {
       await createDirect(HASH_ONLY_SCHEMA(table));
-      const put = await direct("PutItem", { TableName: table, Item: { id: { N: "1" }, blob: { B: hello.toString("base64") }, blobs: { BS: [hello.toString("base64")] }, big: { N: bigNumber } } });
+      const put = await direct("PutItem", { TableName: table, Item: { id: { N: "1" }, blob: { B: hello }, blobs: { BS: [hello] }, big: { N: bigNumber } } });
       expect(put.status, "the server stored the binary and the big number").toBe(HTTP_OK);
       const appId = await ddbApp(page, apiUser, {
         get: onTable(VARIANT.GET_ITEM, table, { Key: { id: 1 } }),
-        putTyped: onTable(VARIANT.PUT_ITEM, table, { Item: { id: 2, blob: { B: hello.toString("base64") } } }),
-        getTyped: onTable(VARIANT.GET_ITEM, table, { Key: { id: 2 } }),
+        putTyped: onTable(VARIANT.PUT_ITEM, table, { Item: { id: 2, blob: { B: hello }, big: { N: bigNumber } } }),
+        update: onTable(VARIANT.UPDATE_ITEM, table, { Key: { id: 2 }, UpdateExpression: "set e2eExtra = :b", ExpressionAttributeValues: { ":b": { B: hello } } }),
       });
 
-      expect(await directItem(table, { id: { N: "1" } }), "the server's own copy: a binary, a binary set and the exact number").toEqual({
-        id: { N: "1" },
-        blob: { B: hello.toString("base64") },
-        blobs: { BS: [hello.toString("base64")] },
-        big: { N: bigNumber },
+      expect(await runForData(page, appId, "get"), "the plugin's read: base64 text and the exact digits").toEqual({
+        Item: { id: 1, blob: hello, blobs: [hello], big: bigNumber },
       });
-      const indexed = Object.fromEntries([...hello].map((byte, index) => [String(index), byte]));
-      expect(await runForData(page, appId, "get"), "the plugin's read: the binary is an object with index keys, the number is a double").toEqual({
-        Item: { id: 1, blob: indexed, blobs: [indexed], big: 12345678901234567000 },
-      });
-      // a typed value inside `Item` is wrapped like any object: the plugin cannot write a binary
       expect(await runForData(page, appId, "putTyped")).toEqual({});
-      expect(await directItem(table, { id: { N: "2" } }), "the server holds a map whose `B` member is a string").toEqual({ id: { N: "2" }, blob: { M: { B: { S: hello.toString("base64") } } } });
-      expect(await runForData(page, appId, "getTyped"), "positive control: a plain map reads back as the object that was written").toEqual({ Item: { id: 2, blob: { B: hello.toString("base64") } } });
+      expect(await runForData(page, appId, "update")).toEqual({});
+      expect(await directItem(table, { id: { N: "2" } }), "the server holds the bytes, encoded once, and the exact number").toEqual({
+        id: { N: "2" }, blob: { B: hello }, big: { N: bigNumber }, e2eExtra: { B: hello },
+      });
     } finally {
       await removeDirect(table);
     }

@@ -13,6 +13,7 @@ import { ServiceError } from "../../common/error";
 import { DataSourceDataType } from "./dataSourceConfig";
 import { S3I18nTranslator } from "./i18n";
 import { ActionDataType } from "./queryConfig";
+import { uploadBytes } from "../../common/base64";
 
 function getClient(params: DataSourceDataType) {
   return new S3Client({
@@ -137,7 +138,7 @@ export default async function run(
   if (action.actionName === "uploadData") {
     await client.send(
       new PutObjectCommand({
-        Body: Buffer.from(action.data, (action.encoding || "base64") as BufferEncoding),
+        Body: uploadBytes(action.data, action.encoding),
         Bucket: bucket,
         Key: action.fileName,
         ContentType: action.contentType,
