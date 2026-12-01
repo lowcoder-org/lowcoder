@@ -263,6 +263,20 @@ class OrganizationEndpointsContractTest {
         }
     }
 
+    /** The refusal to demote the last ADMIN as the client receives it: HTTP 500 with its code and message. */
+    @Test
+    void updateRoleForMemberRefused() {
+        BizException refusal = new BizException(BizError.LAST_ADMIN_CANNOT_LEAVE_ORG, "LAST_ADMIN_CANNOT_LEAVE_ORG");
+        Mockito.when(orgApiService.updateRoleForMember(eq(ORG_ID), any())).thenReturn(Mono.error(refusal));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "updateRoleForMember", Map.of(), EndpointContract.d1(UpdateRoleRequest.class), ORG_ID);
+            System.out.println("[OrganizationEndpointsContractTest] updateRoleForMember refused -> " + result.getStatus() + " "
+                    + new String(result.getResponseBody(), StandardCharsets.UTF_8));
+            assertThat(result.getStatus()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+            EndpointContract.assertBizError(result, refusal.getError(), refusal.getMessageKey());
+        }
+    }
+
     /** No organization-domain action: the switch's {@code Boolean}. */
     @Test
     void setCurrentOrganization() {

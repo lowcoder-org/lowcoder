@@ -89,6 +89,8 @@ import reactor.test.StepVerifier;
  * skips the quota", including the demotion of a SUPER_ADMIN by an ADMIN, is fixed (BF-005): see
  * {@link #updateRoleForMember_superAdminRole_isRefusedForEveryVisitorAndTarget} and
  * {@link #updateRoleForMember_targetIsSuperAdmin_isRefusedForEveryVisitor}.
+ * A role change that would leave the organization without an ADMIN is refused: see
+ * {@link #updateRoleForMember_theLastAdminKeepsTheRole}.
  */
 @ExtendWith(MockitoExtension.class)
 class OrgApiServiceImplTest {
@@ -892,6 +894,53 @@ class OrgApiServiceImplTest {
 
         StepVerifier.create(service.switchCurrentOrganizationTo(ORG_ID)).expectNext(true).verifyComplete();
         say("switchCurrentOrganizationTo(org): the visitor's current org marked");
+    }
+
+    private static final String UNKNOWN_ROLE = "no-such-role";
+
+    static Stream<Arguments> lastAdminRoleCases() {
+        String member = MemberRole.MEMBER.getValue();
+        String adminRole = MemberRole.ADMIN.getValue();
+        return Stream.of(
+                // case, visitor's role, target, target's role, requested role, ADMIN rows, refused, events
+                Arguments.of("the only admin demotes themselves", MemberRole.ADMIN, VISITOR_ID, MemberRole.ADMIN, member,
+                        List.of(VISITOR_ID), true, List.of("target read", "target read", "admins read")),
+                Arguments.of("a super admin demotes the only admin", MemberRole.SUPER_ADMIN, TARGET_ID, MemberRole.ADMIN, member,
+                        List.of(TARGET_ID), true, List.of("target read", "admins read")),
+                Arguments.of("an unknown role name is a demotion", MemberRole.SUPER_ADMIN, TARGET_ID, MemberRole.ADMIN, UNKNOWN_ROLE,
+                        List.of(TARGET_ID), true, List.of("target read", "admins read")),
+                Arguments.of("another admin stays", MemberRole.ADMIN, TARGET_ID, MemberRole.ADMIN, member,
+                        List.of(VISITOR_ID, TARGET_ID), false, List.of("target read", "admins read", "update")),
+                Arguments.of("an admin demotes themselves while another stays", MemberRole.ADMIN, VISITOR_ID, MemberRole.ADMIN, member,
+                        List.of(VISITOR_ID, TARGET_ID), false, List.of("target read", "target read", "admins read", "update")),
+                Arguments.of("an admin asked to be admin", MemberRole.ADMIN, TARGET_ID, MemberRole.ADMIN, adminRole,
+                        List.of(TARGET_ID), false, List.of("target read", "update")),
+                Arguments.of("a member asked to be member", MemberRole.ADMIN, TARGET_ID, MemberRole.MEMBER, member,
+                        List.of(VISITOR_ID), false, List.of("target read", "update")));
+    }
+
+    /** The only member with role ADMIN keeps it; the admins are read only when an ADMIN would lose the role. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("lastAdminRoleCases")
+    void updateRoleForMember_theLastAdminKeepsTheRole(String name, MemberRole visitorRole, String targetId, MemberRole targetRole,
+            String requested, List<String> adminIds, boolean refused, List<String> expectedEvents) {
+        stubVisitorRole(ORG_ID, visitorRole);
+        stubTargetRole(targetId, targetRole);
+        lenient().when(orgMemberService.getAllOrgAdmins(ORG_ID))
+                .thenReturn(logged("admins read", adminIds.stream().map(OrgApiServiceImplTest::admin).toList()));
+        // no developer group: the quota of an "admin" request, which has its own tests, is skipped
+        lenient().when(groupService.getDevGroup(ORG_ID)).thenReturn(Mono.empty());
+        lenient().when(orgMemberService.updateMemberRole(eq(ORG_ID), eq(targetId), any())).thenReturn(logged("update", true));
+
+        var call = StepVerifier.create(service.updateRoleForMember(ORG_ID, roleRequest(targetId, requested)));
+        if (refused) {
+            call.expectErrorSatisfies(error -> assertBizError(error, BizError.LAST_ADMIN_CANNOT_LEAVE_ORG, "LAST_ADMIN_CANNOT_LEAVE_ORG")).verify();
+        } else {
+            call.expectNext(true).verifyComplete();
+        }
+
+        say("updateRoleForMember: %s -> %s", name, events);
+        assertThat(events).containsExactlyElementsOf(expectedEvents);
     }
 
     // ------------------------------------------------------------------ leaveOrganization, removeUserFromOrg

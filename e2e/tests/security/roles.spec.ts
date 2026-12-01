@@ -830,6 +830,17 @@ test.describe("security: roles inside one workspace (further rows)", () => {
     await expect(settings.userAuthenticationEntry, "and A's /setting still opens").toBeVisible();
   });
 
+  test("SEC-R08e the only admin cannot demote themselves", securityTestDetails("SEC-R08e"), async ({ page, apiUser }) => {
+    const { a } = await sceneOf(page, apiUser);
+    const admins = (await listOrgMembers(a.request, a.orgId)).filter((member) => member.role === ORG_ROLES.ADMIN);
+    expect(admins.map((admin) => admin.userId), "before: A is the only admin").toEqual([a.userId]);
+
+    const answer = await apiRaw(a.request, "PUT", orgRolePath(a.orgId), { data: { userId: a.userId, role: ORG_ROLES.MEMBER } });
+
+    expectAnswer(answer, API_ERRORS.LAST_ADMIN_CANNOT_LEAVE_ORG, "the only admin's demotion");
+    expect(await roleOf(a, a.userId), "after: A is still an admin").toBe(ORG_ROLES.ADMIN);
+  });
+
   test("SEC-R10a an anonymous visitor gets no data from the session routes", securityTestDetails("SEC-R10a"), async ({ page, apiUser, newUserSession }) => {
     const { a } = await sceneOf(page, apiUser);
     const anonymous = (await newUserSession()).page.request;
