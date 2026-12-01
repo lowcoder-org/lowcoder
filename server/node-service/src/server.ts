@@ -2,7 +2,7 @@ import http from "http";
 import "./common/logger";
 import "express-async-errors";
 import express, { Response, Request, NextFunction, RequestHandler } from "express";
-import { ServiceError } from "./common/error";
+import { ServiceError, UpstreamStatusError } from "./common/error";
 import path from "node:path";
 import morgan from "morgan";
 import { collectDefaultMetrics } from "prom-client";
@@ -90,7 +90,8 @@ router.use(`${prefix}/system`, systemRouter);
 router.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   let message = err.message || "";
   let status = 500;
-  console.error(err);
+  // the message of an upstream failure may hold the remote service's body, which stays out of the log
+  console.error(err instanceof UpstreamStatusError ? err.logMessage : err);
   if (err instanceof ServiceError) {
     status = err.code;
     message = err.message;

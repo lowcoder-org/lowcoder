@@ -2,8 +2,9 @@ import nock from "nock";
 import SwaggerClient from "swagger-client";
 import SwaggerParser from "@apidevtools/swagger-parser";
 import openApiPlugin, { runOpenApi } from ".";
-import { ServiceError } from "../../common/error";
+import { ServiceError, UpstreamStatusError } from "../../common/error";
 import { runWithOutbound } from "../../common/outbound";
+import { SECRET_MASK, UPSTREAM_ERROR_BODY_MAX_CHARS, UPSTREAM_ERROR_BODY_TRUNCATED_MARK } from "./upstreamError";
 import { ConfigKeySplit } from "./util";
 
 const TEST_TIMEOUT_MS = 30000;
@@ -374,22 +375,137 @@ describe("runOpenApi", () => {
   });
 
   describe("error mapping", () => {
-    test("a non-2xx response with a body returns that body", async () => {
-      const errorBody = { message: "no such pet" };
-      intercept(OLD_HOST, "get", "/v1/pets/5", STATUS_NOT_FOUND, errorBody);
-      expect(await runOpenApi(getPetAction, oas3Config(), oas3Spec())).toEqual(errorBody);
-    });
-
-    test("a non-2xx response with no body gives 400 'status: <n>' and logs the failure", async () => {
-      intercept(OLD_HOST, "get", "/v1/pets/5", STATUS_SERVER_ERROR);
-      const error = await runOpenApi(getPetAction, oas3Config(), oas3Spec()).then(
-        () => undefined,
+    const failureOf = (promise: Promise<unknown>): Promise<any> =>
+      promise.then(
+        (result) => {
+          throw new Error(`expected a failure, got ${JSON.stringify(result)}`);
+        },
         (e) => e
       );
-      expect(error).toBeInstanceOf(ServiceError);
-      expect(error.code).toBe(STATUS_BAD_REQUEST);
-      expect(error.message).toBe(`status: ${STATUS_SERVER_ERROR}`);
-      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining(`${STATUS_SERVER_ERROR}`));
+    const runGetPet = () => failureOf(runOpenApi(getPetAction, oas3Config(), oas3Spec()));
+    const replyWith = (status: number, body: any, headers: Record<string, string>) =>
+      nock(OLD_HOST).get("/v1/pets/5").reply(status, body, headers);
+
+    test.each([
+      [404, "Not Found"],
+      [409, "Conflict"],
+      [401, "Unauthorized"],
+      [403, "Forbidden"],
+      [412, "Precondition Failed"],
+    ])("a %i answer with a JSON body fails with the status and the body", async (status) => {
+      replyWith(status, { error: "refused", reason: "e2e" }, { "content-type": MEDIA_JSON });
+      const error = await runGetPet();
+      expect(error).toBeInstanceOf(UpstreamStatusError);
+      expect(error.upstreamStatus).toBe(status);
+      expect(error.message).toMatch(new RegExp(`^Request failed with status ${status}[^:]*: `));
+      expect(error.message.endsWith(': {"error":"refused","reason":"e2e"}')).toBe(true);
+    });
+
+    test.each([
+      ["a plain text 500", 500, "text/plain", "boom"],
+      ["an HTML 502", 502, "text/html", "<h1>bad gateway</h1>"],
+      ["a plain text 400 that parses as YAML, shown as sent", 400, "text/plain", "error: bad thing"],
+    ])("%s fails with its text", async (_case, status, type, text) => {
+      replyWith(status, text, { "content-type": type });
+      const error = await runGetPet();
+      expect(error).toBeInstanceOf(UpstreamStatusError);
+      expect(error.message.endsWith(`: ${text}`)).toBe(true);
+    });
+
+    test.each([
+      ["a 500 with no body", 500, undefined, {}],
+      ["a 404 with an empty JSON body", 404, "", { "content-type": MEDIA_JSON }],
+      ["a 304", 304, undefined, {}],
+    ])("%s fails with the status alone and logs nothing itself", async (_case, status, body, headers) => {
+      replyWith(status, body, headers);
+      const consoleSpies = [jest.spyOn(console, "log"), jest.spyOn(console, "error")];
+      const error = await runGetPet();
+      expect(error).toBeInstanceOf(UpstreamStatusError);
+      expect(error.message).toMatch(new RegExp(`^Request failed with status ${status}( [A-Za-z ]+)?$`));
+      expect(logger.error).not.toHaveBeenCalled();
+      consoleSpies.forEach((spy) => expect(spy).not.toHaveBeenCalled());
+    });
+
+    test("a binary error body is described, not shown", async () => {
+      replyWith(403, Buffer.from("abcd"), { "content-type": "application/octet-stream" });
+      const error = await runGetPet();
+      expect(error.message.endsWith(": (4 bytes of application/octet-stream, not shown)")).toBe(true);
+    });
+
+    test("a large error body is cut and marked", async () => {
+      replyWith(500, "x".repeat(1024 * 1024), { "content-type": "text/plain" });
+      const error = await runGetPet();
+      const excerpt = error.message.slice(error.message.indexOf(": ") + 2);
+      expect(excerpt).toBe(`${"x".repeat(UPSTREAM_ERROR_BODY_MAX_CHARS)}${UPSTREAM_ERROR_BODY_TRUNCATED_MARK}`);
+    });
+
+    const ECHOED = "e2e-echoed-secret";
+    const apiKeySpec = (location: "header" | "query") =>
+      oas3Spec({ components: { securitySchemes: { keyAuth: { type: "apiKey", in: location, name: "X-Api-Key" } } }, security: [{ keyAuth: [] }] });
+    const schemeSpec = (scheme: string, name = "auth") =>
+      oas3Spec({ components: { securitySchemes: { [name]: { type: "http", scheme } } }, security: [{ [name]: [] }] });
+    const keyed = (key: string, value: string) => oas3Config({ dynamicParamsConfig: { [key]: value } });
+
+    test.each<[string, () => Promise<unknown>]>([
+      ["an API key sent in a header", () => runOpenApi(getPetAction, keyed("keyAuth.value", ECHOED), apiKeySpec("header"))],
+      ["an API key sent in the query", () => runOpenApi(getPetAction, keyed("keyAuth.value", ECHOED), apiKeySpec("query"))],
+      ["a bearer token", () => runOpenApi(getPetAction, keyed("bearerAuth.value", ECHOED), schemeSpec("bearer", "bearerAuth"))],
+      [
+        "a Basic password",
+        () =>
+          runOpenApi(
+            getPetAction,
+            oas3Config({ dynamicParamsConfig: { "auth.username": "someone", "auth.password": ECHOED } }),
+            schemeSpec("basic")
+          ),
+      ],
+      ["a default header of the plugin", () => runOpenApi(getPetAction, oas3Config(), oas3Spec(), { "X-Plugin-Key": ECHOED })],
+      [
+        "a header of the data source",
+        () =>
+          runWithOutbound({ datasourceHeaders: { "X-Ds-Key": ECHOED }, queryHeaders: {} }, () =>
+            runOpenApi(getPetAction, oas3Config(), oas3Spec())
+          ),
+      ],
+    ])("%s echoed by the server is masked", async (_case, run) => {
+      let sent = "";
+      nock(OLD_HOST)
+        .get(/\/v1\/pets\/5.*/)
+        .reply(function (uri) {
+          sent = `${uri} ${JSON.stringify(this.req.headers)}`;
+          return [401, `bad key ${ECHOED}`, { "content-type": "text/plain" }];
+        });
+      const error = await failureOf(run());
+      // control: the secret did go out, as itself or as part of a Basic header
+      expect(sent.includes(ECHOED) || sent.includes("Basic ")).toBe(true);
+      expect(error.message.includes(SECRET_MASK)).toBe(true);
+      expect(error.message.includes(ECHOED)).toBe(false);
+    });
+
+    test("a redirect to a 200 resolves with the final body", async () => {
+      replyWith(302, "", { location: `${OLD_HOST}/v1/final` });
+      nock(OLD_HOST).get("/v1/final").reply(STATUS_OK, PET);
+      expect(await runOpenApi(getPetAction, oas3Config(), oas3Spec())).toEqual(PET);
+    });
+
+    test("a redirect to a 404 fails with the final status and body", async () => {
+      replyWith(302, "", { location: `${OLD_HOST}/v1/final` });
+      nock(OLD_HOST).get("/v1/final").reply(STATUS_NOT_FOUND, "gone", { "content-type": "text/plain" });
+      const error = await runGetPet();
+      expect(error.upstreamStatus).toBe(STATUS_NOT_FOUND);
+      expect(error.message.endsWith(": gone")).toBe(true);
+    });
+
+    test("a redirect without a Location fails with its own status", async () => {
+      replyWith(302, "", {});
+      expect((await runGetPet()).upstreamStatus).toBe(302);
+    });
+
+    test("an answer whose body could not be read fails with the status", async () => {
+      jest.spyOn(SwaggerClient, "execute").mockRejectedValueOnce(Object.assign(new Error("read failed"), { status: 502 }));
+      const error = await runGetPet();
+      expect(error).toBeInstanceOf(UpstreamStatusError);
+      expect(error.message).toBe("Request failed with status 502");
     });
 
     test("a network error is re-thrown unchanged, not mapped to a 400", async () => {

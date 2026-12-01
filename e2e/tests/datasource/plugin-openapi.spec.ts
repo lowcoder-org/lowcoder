@@ -9,6 +9,10 @@ import {
   OPEN_API_FIXTURE_OPERATION,
   OPEN_API_FIXTURE_SCHEME,
   OPEN_API_FIXTURE_SPEC,
+  UPSTREAM_BODY_MAX_CHARS,
+  UPSTREAM_BODY_TRUNCATED_MARK,
+  UPSTREAM_FAILURE_PREFIX,
+  UPSTREAM_SECRET_MASK,
 } from "../../src/datasource/node-plugins";
 import { boundText, boundTextTestId, openSeededView } from "../../src/components/scenario";
 import { expect, test } from "../../src/fixtures";
@@ -25,14 +29,10 @@ import type { EchoRecord, EchoTarget } from "../../src/security/echo";
  *
  * No test runs an operation without a server URL: that request would go to the document's own server, the placeholder host,
  * and a placeholder host is never relied on to fail: measured on one development machine, the app container's DNS search domain
- * answered it, with an HTML 404 reported as a successful query. The server URL override is proven
+ * answered it with a 404 of its own. The server URL override is proven
  * by the one request that reaches the echo.
  */
 const NODE_SERVICE_DETAILS = { tag: [TAGS.NODE_SERVICE] };
-
-/** Candidate defect: an error status answer with a body is returned as the query's successful result. */
-const ERROR_STATUS_SUCCESS_DEFECT = { type: "defect", description: "D-69 candidate" } as const;
-const ERROR_STATUS_DETAILS = { annotation: ERROR_STATUS_SUCCESS_DEFECT };
 
 /**
  * Observation: node-service keeps the dynamic config answers in a module-level object keyed on the request path, query and JSON
@@ -47,6 +47,17 @@ const API_PATH = "/api";
 const ITEMS_PATH = `${API_PATH}/items`;
 const HTTP_OK = 200;
 const HTTP_NOT_FOUND = 404;
+const HTTP_BAD_REQUEST = 400;
+const HTTP_UNAUTHORIZED = 401;
+const HTTP_FORBIDDEN = 403;
+const HTTP_SERVER_ERROR = 500;
+const HTTP_UNAVAILABLE = 503;
+const QUERY_CODE_FAILED = "FAILED";
+const TEXT_CONTENT_TYPE = "text/plain";
+const BINARY_CONTENT_TYPE = "application/octet-stream";
+const LONG_BODY_CHARS = 3 * UPSTREAM_BODY_MAX_CHARS;
+const MESSAGE_NAME = "failure";
+const TOAST = ".ant-message-notice";
 const JSON_CONTENT_TYPE = "application/json";
 const QUERY_CODE_OK = "OK";
 const MARKER_BYTES = 4;
@@ -134,6 +145,20 @@ function expectRan(answer: RawAnswer): void {
   expect({ status: answer.status, code: answer.code }, "the query request was answered").toEqual({ status: HTTP_OK, code: API_OK });
 }
 
+/** The query failed with `message` and answered no data. */
+function expectFailed(answer: RawAnswer, message: string): void {
+  expectRan(answer);
+  const { success, queryCode, data } = envelopeOf(answer);
+  expect({ success, queryCode, message: envelopeOf(answer).message, data }, "the query failed").toEqual({ success: false, queryCode: QUERY_CODE_FAILED, message, data: null });
+}
+
+/** Saves a data source whose server URL is under the echo, runs its query once and answers the envelope's answer. */
+async function runAgainst(page: Page, apiUser: RegisteredUser, echo: EchoTarget, marker: string, basePath: string = API_PATH, key = "e2e-key"): Promise<RawAnswer> {
+  const datasourceId = await openApiDatasource(page, apiUser, echo, { serverURL: `${echo.url}${basePath}`, dynamicParamsConfig: { [KEY_CONFIG_NAME]: key } });
+  const { appId } = await openApiApp(page, apiUser, datasourceId, marker);
+  return runDraft(page, appId);
+}
+
 test.describe("generic openApi data source against the echo", NODE_SERVICE_DETAILS, () => {
   test("D7a: the data source form's dynamic config reads the spec from its URL", async ({ page, apiUser, echo }) => {
     expect(apiUser.orgId, "the test is signed in (the route needs a session)").not.toBe("");
@@ -196,23 +221,93 @@ test.describe("generic openApi data source against the echo", NODE_SERVICE_DETAI
     expect(Object.keys(record.headers), "no key header without a configured key").not.toContain("x-e2e-key");
   });
 
-  test("D7d: an error status answers its body as a successful result", ERROR_STATUS_DETAILS, async ({ page, apiUser, echo }) => {
+  test("D7d: an error status fails the query with its status and body", async ({ page, apiUser, echo }) => {
     const marker = `e2e-q-${uniqueMarker()}`;
     await echo.answer(ITEMS_PATH, canned(HTTP_NOT_FOUND, MISSING_BODY));
-    const datasourceId = await openApiDatasource(page, apiUser, echo, { serverURL: `${echo.url}${API_PATH}`, dynamicParamsConfig: { [KEY_CONFIG_NAME]: "e2e-key" } });
-    const { appId } = await openApiApp(page, apiUser, datasourceId, marker);
 
-    const answer = await runDraft(page, appId);
+    const answer = await runAgainst(page, apiUser, echo, marker);
 
     // control: the request reached the echo and the echo answered 404 (the canned answer of this path)
     const record = onlyRecord(await echo.received());
     expect(record.path, "the operation's request reached the echo").toBe(`${echo.path}${ITEMS_PATH}?q=${marker}`);
+    expectFailed(answer, `${UPSTREAM_FAILURE_PREFIX} ${HTTP_NOT_FOUND} Not Found: ${JSON.stringify(MISSING_BODY)}`);
+  });
+
+  test("D7o: a plain text error body fails the query and is shown", async ({ page, apiUser, echo }) => {
+    const text = `e2e-boom-${uniqueMarker()}`;
+    await echo.answer(ITEMS_PATH, { status: HTTP_SERVER_ERROR, contentType: TEXT_CONTENT_TYPE, body: text });
+
+    const answer = await runAgainst(page, apiUser, echo, text);
+
+    expect(await echo.received(), "the request reached the echo").toHaveLength(1);
+    expectFailed(answer, `${UPSTREAM_FAILURE_PREFIX} ${HTTP_SERVER_ERROR} Internal Server Error: ${text}`);
+  });
+
+  test("D7p: an empty error body names the status only, and a binary one is described", async ({ page, apiUser, echo }) => {
+    const marker = `e2e-q-${uniqueMarker()}`;
+    await echo.answer("/api-empty/items", { status: HTTP_UNAVAILABLE, contentType: JSON_CONTENT_TYPE, body: "" });
+    await echo.answer("/api-binary/items", { status: HTTP_FORBIDDEN, contentType: BINARY_CONTENT_TYPE, body: "abcd" });
+
+    const empty = await runAgainst(page, apiUser, echo, marker, "/api-empty");
+    const binary = await runAgainst(page, apiUser, echo, marker, "/api-binary");
+
+    expect(await echo.received(), "both requests reached the echo").toHaveLength(2);
+    expectFailed(empty, `${UPSTREAM_FAILURE_PREFIX} ${HTTP_UNAVAILABLE} Service Unavailable`);
+    expectFailed(binary, `${UPSTREAM_FAILURE_PREFIX} ${HTTP_FORBIDDEN} Forbidden: (4 bytes of ${BINARY_CONTENT_TYPE}, not shown)`);
+  });
+
+  test("D7q: a long error body is cut and marked", async ({ page, apiUser, echo }) => {
+    const marker = `e2e-q-${uniqueMarker()}`;
+    const body = { message: "x".repeat(LONG_BODY_CHARS) };
+    await echo.answer(ITEMS_PATH, canned(HTTP_BAD_REQUEST, body));
+
+    const answer = await runAgainst(page, apiUser, echo, marker);
+
+    expect(await echo.received(), "the request reached the echo").toHaveLength(1);
+    const shown = JSON.stringify(body).slice(0, UPSTREAM_BODY_MAX_CHARS);
+    expectFailed(answer, `${UPSTREAM_FAILURE_PREFIX} ${HTTP_BAD_REQUEST} Bad Request: ${shown}${UPSTREAM_BODY_TRUNCATED_MARK}`);
+  });
+
+  test("D7r: the data source's key echoed by the server is masked", async ({ page, apiUser, echo }) => {
+    const marker = uniqueMarker();
+    const key = `e2e-key-${marker}`;
+    await echo.answer(ITEMS_PATH, canned(HTTP_UNAUTHORIZED, { error: `bad key ${key}` }));
+
+    const answer = await runAgainst(page, apiUser, echo, marker, API_PATH, key);
+
+    // control: the key did reach the server
+    expect(onlyRecord(await echo.received()).headers["x-e2e-key"] === key, "the request carried the key").toBe(true);
     expectRan(answer);
-    // Measured on the images `3.0.0-e2e` and `3.0.1-e2e`: `runOpenApi` returns the body of an error answer as the result (D-69
-    // candidate, see ERROR_STATUS_SUCCESS_DEFECT), so the 404 is reported as a successful query.
-    expect(envelopeOf(answer).success, "the 404 is reported as success").toBe(true);
-    expect(envelopeOf(answer).queryCode, "the query code of the 404").toBe(QUERY_CODE_OK);
-    expect(envelopeOf(answer).data, "the result is the error body").toEqual(MISSING_BODY);
+    expect(envelopeOf(answer).success, "the query failed").toBe(false);
+    const message = String(envelopeOf(answer).message);
+    expect(message.includes(key), "the message does not hold the key").toBe(false);
+    expect(message.includes(UPSTREAM_SECRET_MASK), "the message holds the mask in its place").toBe(true);
+  });
+
+  test("D7s: the published view reports the failure after a click", async ({ page, apiUser, echo }) => {
+    const marker = `e2e-q-${uniqueMarker()}`;
+    await echo.answer(ITEMS_PATH, canned(HTTP_NOT_FOUND, MISSING_BODY));
+    const datasourceId = await openApiDatasource(page, apiUser, echo, { serverURL: `${echo.url}${API_PATH}`, dynamicParamsConfig: { [KEY_CONFIG_NAME]: "e2e-key" } });
+    const view = await openSeededView(
+      page,
+      apiUser.orgId,
+      "e2e-openapi-failure-view",
+      stackItems([
+        button({ id: "b1", name: "button1", text: "Run", testId: BUTTON_TEST_ID, onClickQuery: QUERY_NAME }),
+        boundText({ id: "t1", name: SUCCESS_NAME, expression: `{{String(${QUERY_NAME}.success)}}` }),
+        boundText({ id: "t2", name: MESSAGE_NAME, expression: `{{${QUERY_NAME}.message || ""}}` }),
+      ]),
+      { queries: [nodePluginQuery({ id: QUERY_ID, name: QUERY_NAME, datasourceId, recorded: recordedPluginQuery("openApi"), action: { [QUERY_PARAM_KEY]: marker } })] },
+    );
+    const message = `${UPSTREAM_FAILURE_PREFIX} ${HTTP_NOT_FOUND} Not Found: ${JSON.stringify(MISSING_BODY)}`;
+
+    await expect(view.byTestId(boundTextTestId(MESSAGE_NAME)), "before the click there is no message").toHaveText("");
+    expect(await echo.received(), "before the click the echo holds nothing of this test").toEqual([]);
+    await view.buttonByTestId(BUTTON_TEST_ID).click();
+    await expect(view.byTestId(boundTextTestId(MESSAGE_NAME)), "the query's message").toHaveText(message);
+    await expect(view.byTestId(boundTextTestId(SUCCESS_NAME)), "the query failed").toHaveText("false");
+    await expect(page.locator(TOAST).filter({ hasText: `${UPSTREAM_FAILURE_PREFIX} ${HTTP_NOT_FOUND}` }), "the failure notification").toBeVisible();
+    expect(onlyRecord(await echo.received()).path, "the click sent the operation's request").toBe(`${echo.path}${ITEMS_PATH}?q=${marker}`);
   });
 
   test("D7e: the published view shows the items after a click", async ({ page, apiUser, echo }) => {

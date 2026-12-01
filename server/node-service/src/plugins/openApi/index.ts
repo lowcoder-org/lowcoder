@@ -13,6 +13,7 @@ import {
   isFile,
 } from "./util";
 import { badRequest } from "../../common/error";
+import { secretsOf, upstreamStatusError } from "./upstreamError";
 import { OpenAPI, OpenAPIV2, OpenAPIV3 } from "openapi-types";
 import _ from "lodash";
 import { fetch } from "../../common/fetch";
@@ -122,9 +123,10 @@ export async function runOpenApi(
     }
   }
 
+  const securities = extractSecurityParams(dataSourceConfig, definition);
+
   try {
     const { parameters, requestBody } = normalizeParams(otherActionData, operation, isOas3Spec);
-    let securities = extractSecurityParams(dataSourceConfig, definition);
 
     const response = await SwaggerClient.execute({
       spec: definition,
@@ -151,12 +153,13 @@ export async function runOpenApi(
     });
     return response.body;
   } catch (e: any) {
-    if (e.response?.body) {
-      return e.response.body;
-    }
+    // swagger-client sets `status` for every answer outside 200-299; anything else is not an answer
     if (e.status) {
-      logger.error(`Request failure: ${JSON.stringify(e.response)} ${e.status}`)
-      throw badRequest(`status: ${e.status}`);
+      const outbound = currentOutbound();
+      throw upstreamStatusError(
+        e,
+        secretsOf(securities.authorized, defaultHeaders, outbound?.datasourceHeaders, outbound?.queryHeaders)
+      );
     }
     throw e;
   }
