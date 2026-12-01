@@ -62,7 +62,7 @@ public class UserApiServiceImpl implements UserApiService {
      * After the existing admin/membership check, a target that is SUPER_ADMIN of the
      * visitor's current org, or whose account-wide {@code superAdmin} flag is set (the instance super admin is a
      * SUPER_ADMIN member of every workspace), is refused with {@code UNSUPPORTED_OPERATION} unless the visitor is
-     * resetting their OWN password -- the same rank rule {@code OrgApiServiceImpl#checkSuperAdminRoleUnchanged}
+     * resetting their OWN password -- the same rank rule {@code OrgApiServiceImpl#checkRoleChangeAllowed}
      * applies to a role change. Limits: an ADMIN may still reset another ADMIN's password (unchanged, by design);
      * after the reset every session of the target ends (D-34), except the caller's own when the caller resets its
      * own password; when a session cannot be ended the call fails with PASSWORD_CHANGED_SESSIONS_NOT_ENDED after

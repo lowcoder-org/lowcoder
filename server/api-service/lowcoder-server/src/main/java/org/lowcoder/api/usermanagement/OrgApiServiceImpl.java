@@ -161,13 +161,13 @@ public class OrgApiServiceImpl implements OrgApiService {
 
     /**
      * Sets a member's role in the organization, for a visitor who is ADMIN or SUPER_ADMIN of it; the SUPER_ADMIN role is
-     * neither granted nor changed ({@link #checkSuperAdminRoleUnchanged}), and granting ADMIN is checked against the
-     * developer quota.
+     * neither granted nor changed and the last ADMIN keeps that role ({@link #checkRoleChangeAllowed}), and granting ADMIN
+     * is checked against the developer quota.
      */
     @Override
     public Mono<Boolean> updateRoleForMember(String orgId, UpdateRoleRequest updateRoleRequest) {
         return checkVisitorAdminRole(orgId)
-                .then(checkSuperAdminRoleUnchanged(orgId, updateRoleRequest))
+                .then(checkRoleChangeAllowed(orgId, updateRoleRequest))
                 .then(checkDeveloperCount(orgId, updateRoleRequest.getRole(), updateRoleRequest.getUserId()))
                 .then(orgMemberService.updateMemberRole(orgId,
                         updateRoleRequest.getUserId(),
@@ -262,22 +262,38 @@ public class OrgApiServiceImpl implements OrgApiService {
     /**
      * Refuses, with UNSUPPORTED_OPERATION, the requested role SUPER_ADMIN and any change to a member who has it, whoever
      * the visitor is (BF-005): that role is given only by the super admin setup
-     * ({@code OrgMemberService.addToAllOrgAsAdminIfNot}). Deferred, so the target's membership is read only once the
-     * visitor has passed the admin check.
+     * ({@code OrgMemberService.addToAllOrgAsAdminIfNot}). Also refuses, with LAST_ADMIN_CANNOT_LEAVE_ORG, a change that takes
+     * the role ADMIN from the only member who has it, by the ADMIN rule of {@link #leaveOrganization}. Deferred, so the
+     * target's membership is read only once the visitor has passed the admin check.
      * <p>
-     * Limits: an unknown role name is not refused (it is written as MEMBER, {@link MemberRole#fromValue}), and neither is
-     * a target who is not a member: the update then changes nothing and answers false (BF-130: it answered true), the
-     * answer of {@code OrgMemberService.updateMemberRole}.
+     * Limits: only the role ADMIN counts, so the last ADMIN keeps it even when a SUPER_ADMIN is also a member. The two reads
+     * and the update are not atomic: two concurrent changes, or a change and a leave or removal, of the last two ADMINs can
+     * both pass. An unknown role name is not refused as such (it is written as MEMBER, {@link MemberRole#fromValue}, and so
+     * counts as taking the role ADMIN), and neither is a target who is not a member: the update then changes nothing and
+     * answers false (BF-130: it answered true), the answer of {@code OrgMemberService.updateMemberRole}.
      */
-    private Mono<Void> checkSuperAdminRoleUnchanged(String orgId, UpdateRoleRequest updateRoleRequest) {
+    private Mono<Void> checkRoleChangeAllowed(String orgId, UpdateRoleRequest updateRoleRequest) {
         return Mono.defer(() -> {
-            if (MemberRole.fromValue(updateRoleRequest.getRole()) == MemberRole.SUPER_ADMIN) {
+            MemberRole requested = MemberRole.fromValue(updateRoleRequest.getRole());
+            if (requested == MemberRole.SUPER_ADMIN) {
                 return Mono.error(new BizException(UNSUPPORTED_OPERATION, BAD_REQUEST));
             }
             return orgMemberService.getOrgMember(orgId, updateRoleRequest.getUserId())
-                    .filter(target -> target.getRole() == MemberRole.SUPER_ADMIN)
-                    .flatMap(target -> Mono.error(new BizException(UNSUPPORTED_OPERATION, BAD_REQUEST)));
+                    .flatMap(target -> {
+                        if (target.getRole() == MemberRole.SUPER_ADMIN) {
+                            return Mono.error(new BizException(UNSUPPORTED_OPERATION, BAD_REQUEST));
+                        }
+                        boolean losesAdminRole = target.getRole() == MemberRole.ADMIN && requested != MemberRole.ADMIN;
+                        return losesAdminRole ? checkNotLastAdmin(orgId, target.getUserId()) : Mono.empty();
+                    });
         });
+    }
+
+    /** Refuses, with LAST_ADMIN_CANNOT_LEAVE_ORG, when {@code userId} is the organization's only ADMIN. */
+    private Mono<Void> checkNotLastAdmin(String orgId, String userId) {
+        return orgMemberService.getAllOrgAdmins(orgId)
+                .filter(orgAdmins -> isLastAdmin(orgAdmins, userId))
+                .flatMap(__ -> ofError(LAST_ADMIN_CANNOT_LEAVE_ORG, LAST_ADMIN_CANNOT_LEAVE_ORG_KEY));
     }
 
     private Mono<Void> checkDeveloperCount(String orgId, String role, String userId) {
@@ -408,7 +424,7 @@ public class OrgApiServiceImpl implements OrgApiService {
 
     /**
      * Refuses, before anything is removed (BF-072), the removal of a SUPER_ADMIN, with UNSUPPORTED_OPERATION as for a change
-     * of that role ({@link #checkSuperAdminRoleUnchanged}), and of the last ADMIN, with LAST_ADMIN_CANNOT_LEAVE_ORG by the
+     * of that role ({@link #checkRoleChangeAllowed}), and of the last ADMIN, with LAST_ADMIN_CANNOT_LEAVE_ORG by the
      * ADMIN rule of {@link #leaveOrganization}, so an admin cannot remove themselves or be removed when no other ADMIN is left.
      * Deferred, so the target is read only once the visitor has passed the admin check.
      * <p>
@@ -422,12 +438,7 @@ public class OrgApiServiceImpl implements OrgApiService {
                     if (target.getRole() == MemberRole.SUPER_ADMIN) {
                         return Mono.error(new BizException(UNSUPPORTED_OPERATION, BAD_REQUEST));
                     }
-                    if (target.getRole() != MemberRole.ADMIN) {
-                        return Mono.empty();
-                    }
-                    return orgMemberService.getAllOrgAdmins(orgId)
-                            .filter(orgAdmins -> isLastAdmin(orgAdmins, userId))
-                            .flatMap(__ -> ofError(LAST_ADMIN_CANNOT_LEAVE_ORG, LAST_ADMIN_CANNOT_LEAVE_ORG_KEY));
+                    return target.getRole() == MemberRole.ADMIN ? checkNotLastAdmin(orgId, userId) : Mono.empty();
                 }));
     }
 

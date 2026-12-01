@@ -381,7 +381,7 @@ public class UserController implements UserEndpoints
      * {@code userId} must be a member of {@code orgId} -- else {@code NOT_AUTHORIZED}, the same answer for both,
      * so "no such user" and "not in this workspace" cannot be told apart. A SUPER_ADMIN target can only be
      * managed by itself or another SUPER_ADMIN of {@code orgId}, the same rank rule
-     * {@code OrgApiServiceImpl#checkSuperAdminRoleUnchanged} applies to a role change; otherwise
+     * {@code OrgApiServiceImpl#checkRoleChangeAllowed} applies to a role change; otherwise
      * {@code UNSUPPORTED_OPERATION}. Limits: check-then-act, not fixed here -- a role or membership change between
      * this check and the caller's mutation is not caught.
      */
