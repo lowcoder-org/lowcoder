@@ -36,6 +36,21 @@ Trigger the selected query.
 
 To control a component, select a component in the **Component** dropdown list and call one of its methods in the **Method** dropdown list.
 
+### Run JavaScript
+
+Run your own JavaScript code when the event happens.
+
+{% hint style="warning" %}
+`await` cannot be used at the top level of the code: the script fails with a `SyntaxError` ("await is only valid in async functions") and the error shows only in the browser console. To wait for a promise, wrap the code in an async function and call it:
+
+```javascript
+(async () => {
+  await query1.run();
+  input1.setValue(query1.data);
+})();
+```
+{% endhint %}
+
 ### Set temporary state
 
 Store data in a temporary state.
