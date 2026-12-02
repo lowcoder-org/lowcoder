@@ -81,6 +81,13 @@ import { migrateOldData } from "../generators/simpleGenerators";
 
 const latestExecution: Record<string, string> = {};
 
+/** How long after its view mounts a query that runs on page load is started, once its dependencies are ready. */
+export const PAGE_LOAD_QUERY_DELAY_MS = 600;
+/** The longest a page-load query waits for dependencies that are not ready (a module that never loads); then it runs. */
+export const PAGE_LOAD_DEPENDENCY_WAIT_MS = 10 * 1000;
+/** `lastQueryStartTime` of a query that has not run yet. */
+const NOT_RUN_START_TIME = -1;
+
 export type QueryResultExtra = Omit<
   QueryExecuteResponse,
   "code" | "message" | "data" | "success" | "runTime" | "queryCode"
@@ -330,19 +337,40 @@ function QueryView(props: QueryViewProps) {
   appPageIdRef.current = appPageId;
   const triggerType = getTriggerType(comp);
 
+  // A run on page load that has not been started yet, for a query whose dependencies were not ready when it mounted.
+  const pageLoadRunOwedRef = useRef(false);
+  const isDepReady = Boolean((comp as any).isDepReady);
+
+  const runOwedPageLoad = () => {
+    const current = compRef.current;
+    if (!pageLoadRunOwedRef.current || current.children.lastQueryStartTime.getView() !== NOT_RUN_START_TIME) {
+      return;
+    }
+    pageLoadRunOwedRef.current = false;
+    current.dispatch(deferAction(executeQueryAction({})));
+  };
+
   useEffect(() => {
+    let waitTimer: ReturnType<typeof setTimeout> | undefined;
+
     // Automatically load when page load
     if (
       (
         getTriggerType(comp) === "automatic"
         || getTriggerType(comp) === "onPageLoad"
       ) &&
-      (comp as any).isDepReady &&
       !comp.children.isNewCreate.value
     ) {
-      setTimeout(() => {
-        comp.dispatch(deferAction(executeQueryAction({})));
-      }, 600);
+      if ((comp as any).isDepReady) {
+        setTimeout(() => {
+          comp.dispatch(deferAction(executeQueryAction({})));
+        }, PAGE_LOAD_QUERY_DELAY_MS);
+      } else {
+        // The dependencies (for example a module that is still loading) are not ready: run when they are, or, when
+        // they stay unready, after the longest wait (the query then reports what is missing, as it did before).
+        pageLoadRunOwedRef.current = true;
+        waitTimer = setTimeout(runOwedPageLoad, PAGE_LOAD_DEPENDENCY_WAIT_MS);
+      }
     }
 
     if(getTriggerType(comp) === "onTimeout") {
@@ -350,7 +378,22 @@ function QueryView(props: QueryViewProps) {
         comp.dispatch(deferAction(executeQueryAction({})));
       }, comp.children.delayTime.getView());
     }
+
+    return () => {
+      pageLoadRunOwedRef.current = false;
+      clearTimeout(waitTimer);
+    };
   }, []);
+
+  // A JavaScript query has no run of its own once its dependencies become ready (the other types run when their inputs
+  // change, `reduce`), so it is started here, after the page-load delay.
+  useEffect(() => {
+    if (!isDepReady || !pageLoadRunOwedRef.current || compRef.current.children.compType.getView() !== "js") {
+      return;
+    }
+    const lateTimer = setTimeout(runOwedPageLoad, PAGE_LOAD_QUERY_DELAY_MS);
+    return () => clearTimeout(lateTimer);
+  }, [isDepReady]);
 
   useEffect(() => {
     if (triggerType !== "onBeforeUnload" || comp.children.isNewCreate.value) {
