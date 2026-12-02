@@ -94,7 +94,8 @@ export const FIXED_ON_BRANCH: Readonly<Record<string, string>> = {};
  * that workspace's own page, so SEC-C17c and LC-AU15 now pin it. D-13 left this map by the owner's decision (2026-11-26)
  * that the anonymous e-mail to workspaces lookup stays, because the sign-in and sign-up pages need it to offer the login
  * variants of a workspace: the answer now carries only the id and the name of each workspace, and SEC-A10b pins that.
- * Both maps are empty.
+ * D-111 and D-112 left this map (client fixes): a sign-in follows a saved page only when it belongs to this site, so LC-AU25a
+ * passes, and an ended session on a folder page leads to the sign-in page of its workspace, so LC-AU26a passes. Both maps are empty.
  */
 export const OPEN_DEFECTS: Readonly<Record<string, string>> = {};
 

@@ -14,11 +14,31 @@ import axios, { AxiosError, AxiosRequestConfig, AxiosResponse, InternalAxiosRequ
 import { trans } from "i18n";
 import StoreRegistry from "redux/store/storeRegistry";
 import { logoutAction } from "redux/reduxActions/userActions";
+import { getUser } from "redux/selectors/usersSelectors";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 
 const executeActionRegex = /query\/execute/;
 const timeoutErrorRegex = /timeout of (\d+)ms exceeded/;
 export const axiosConnectionAbortedCode = "ECONNABORTED";
+/**
+ * How long a page remembers the workspace named by its first 401. The sign-out that the 401 starts resets the signed-in
+ * user in the store and then replaces the page; the 401 answers of requests that were already in flight arrive in between
+ * and must lead to the same sign-in page.
+ */
+export const ENDED_SESSION_MEMORY_MS = 5000;
+
+let endedSessionOrganizationId: string | undefined;
+
+function rememberEndedSessionOrganization(organizationId: string | undefined) {
+  endedSessionOrganizationId = organizationId;
+  if (organizationId) {
+    setTimeout(() => {
+      if (endedSessionOrganizationId === organizationId) {
+        endedSessionOrganizationId = undefined;
+      }
+    }, ENDED_SESSION_MEMORY_MS);
+  }
+}
 
 type AxiosRequestConfigWithTimer = InternalAxiosRequestConfig & { timer: number };
 
@@ -121,7 +141,10 @@ export const apiFailureResponseInterceptor = (error: any) => {
       // Need authorization
       if (!notAuthRequiredPath(error.config?.url)) {
         if (error.response.status === API_STATUS_CODES.REQUEST_NOT_AUTHORISED) {
-          // get x-org-id from failed request
+          // The workspace to sign in to comes from the x-org-id header of the failed request, the key stored by a
+          // workspace sign-in (it wins over the header), the signed-in user of the open page, or the workspace that the
+          // first 401 of this page named (the sign-out it starts resets the user while other requests are still failing).
+          // An anonymous page, and a page reloaded after the session ended, have none: the general sign-in page is used.
           let organizationId;
           if (error.response.headers['x-org-id']) {
             organizationId = error.response.headers['x-org-id'];
@@ -130,6 +153,17 @@ export const apiFailureResponseInterceptor = (error: any) => {
             organizationId = localStorage.getItem('lowcoder_login_orgId');
             localStorage.removeItem('lowcoder_login_orgId');
           }
+          if (!organizationId) {
+            const state = StoreRegistry.getStore()?.getState();
+            const user = state && getUser(state);
+            if (user && !user.isAnonymous && user.currentOrgId) {
+              organizationId = user.currentOrgId;
+            }
+          }
+          if (!organizationId) {
+            organizationId = endedSessionOrganizationId;
+          }
+          rememberEndedSessionOrganization(organizationId);
           // Redirect to login and set a redirect url.
           StoreRegistry.getStore().dispatch(
             logoutAction({

@@ -1,6 +1,7 @@
 import {
   acceptInvitation,
   apiRaw,
+  createFolder,
   createInvitation,
   currentUser,
   signIn,
@@ -12,22 +13,26 @@ import {
   API_OK,
   API_PATHS,
   COOKIE_HEADER,
+  orgLoginPath,
   SESSION_COOKIE_NAME,
   SET_COOKIE_HEADER,
   TAGS,
   TEST_PASSWORD,
   UI_PATHS,
 } from "../../src/constants";
+import type { Page } from "@playwright/test";
 import { expect, test, uniqueEmail } from "../../src/fixtures";
 import { AppListPage } from "../../src/pages/AppListPage";
 import { LoginPage } from "../../src/pages/LoginPage";
 import { UserMenu } from "../../src/pages/UserMenu";
+import type { Actor } from "../../src/security/actors";
 import { expectAnswer } from "../../src/security/assertions";
 import { DEFECT_ANNOTATION_TYPE, lifecycleTestDetails } from "../../src/security/quarantine";
 
 /**
- * Sign-in and session of a user (LC-AU09 to LC-AU14): the unknown address, the choice among several workspaces, sign-out
- * in the UI, the cookie's lifetime and the redirects of signed-in and anonymous visitors.
+ * Sign-in and session of a user (LC-AU09 to LC-AU14, LC-AU25 and LC-AU26): the unknown address, the choice among several
+ * workspaces, sign-out in the UI, the cookie's lifetime, the redirects of signed-in and anonymous visitors, and the page a
+ * sign-in returns to (a saved page of another site, and the page of an ended session).
  */
 
 const ALLOWED = { status: 200, code: API_OK } as const;
@@ -38,6 +43,38 @@ const COOKIE_MAX_AGE_ATTRIBUTE = new RegExp(`Max-Age=${COOKIE_MAX_AGE_SECONDS}(;
 const SIGN_IN_ONLY_PAGES = ["/user/auth/login", "/user/auth/register", "/user/auth/forgot-password"] as const;
 /** The unknown-address message is an account oracle of the D-13 route (the by-user lookup); the test records it, it does not quarantine. */
 const D13_ANNOTATION = { type: DEFECT_ANNOTATION_TYPE, description: "D-13" } as const;
+/** A page of another site (the reserved `.example` domain, which names no real host) a sign-in must not follow. */
+const OTHER_SITE_DESTINATION = "https://other-site.example/landing";
+/** The route of a folder (`FOLDER_URL`, `client/packages/lowcoder/src/constants/routesURL.ts`). */
+const FOLDER_PATH_PREFIX = "/folder";
+const FOLDER_NAME = "e2e-ended-session-folder";
+
+/** A request that leaves the app's own origin by a navigation (the page itself moving to another site). */
+function recordNavigationsAwayFrom(page: Page, origin: string): string[] {
+  const navigations: string[] = [];
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && new URL(request.url()).origin !== origin) {
+      navigations.push(request.url());
+    }
+  });
+  return navigations;
+}
+
+/**
+ * Signs the user in on the app list, makes a folder, ends the session (the cookies go) and opens the folder from the list
+ * without a reload: the folder's request is the first the server answers 401. Returns the folder's id.
+ */
+async function endSessionOnFolderPage(user: Actor): Promise<string> {
+  const page = user.session.page;
+  const folderId = await createFolder(user.request, FOLDER_NAME);
+  const list = new AppListPage(page);
+  await list.open();
+  await expect(list.title, "before: the user is signed in on the app list").toBeVisible();
+  await expect(list.appNamed(FOLDER_NAME), "before: the folder is listed").toBeVisible();
+  await page.context().clearCookies();
+  await list.appNamed(FOLDER_NAME).click();
+  return folderId;
+}
 
 test.describe("lifecycle: sign-in and session", () => {
   test(
@@ -144,4 +181,77 @@ test.describe("lifecycle: sign-in and session", () => {
     await expect(session.page).toHaveURL(UI_PATHS.LOGIN);
     await expect(new LoginPage(session.page).emailInput, "the sign-in form is shown").toBeVisible();
   });
+
+  test(
+    "LC-AU25a a sign-in does not follow a saved destination on another site",
+    lifecycleTestDetails("LC-AU25a"),
+    async ({ actor, newUserSession, baseURL }) => {
+      const user = await actor("othersite");
+      const page = (await newUserSession()).page;
+      const origin = new URL(baseURL!).origin;
+      const navigations = recordNavigationsAwayFrom(page, origin);
+      const login = new LoginPage(page);
+      await login.open();
+      await login.rememberDestination(OTHER_SITE_DESTINATION);
+      expect(await login.savedDestination(), "before: the page the sign-in returns to is another site's").toBe(OTHER_SITE_DESTINATION);
+
+      await login.signIn(user.email, TEST_PASSWORD);
+
+      await expect.poll(() => new URL(page.url()).pathname, "the visitor lands on the app list of this site").toBe(UI_PATHS.APP_LIST_PATH);
+      expect(new URL(page.url()).origin, "the browser is still on this site").toBe(origin);
+      await expect(new AppListPage(page).title, "the app list is shown").toBeVisible();
+      expect(navigations, "the page did not navigate to another site").toEqual([]);
+    },
+  );
+
+  test(
+    "LC-AU25b a sign-in follows a saved destination on this site (control)",
+    lifecycleTestDetails("LC-AU25b"),
+    async ({ actor, newUserSession, baseURL }) => {
+      const user = await actor("samesite");
+      const page = (await newUserSession()).page;
+      const destination = `${new URL(baseURL!).origin}${UI_PATHS.TRASH}`;
+      const login = new LoginPage(page);
+      await login.open();
+      await login.rememberDestination(destination);
+      expect(await login.savedDestination(), "before: the saved page is the trash of this site").toBe(destination);
+
+      await login.signIn(user.email, TEST_PASSWORD);
+
+      await expect(page, "the visitor returns to the saved page").toHaveURL(destination);
+    },
+  );
+
+  test(
+    "LC-AU26a an ended session on a folder page leads to the sign-in page of its workspace",
+    lifecycleTestDetails("LC-AU26a"),
+    async ({ actor }) => {
+      const user = await actor("endedfolder");
+      const page = user.session.page;
+
+      await endSessionOnFolderPage(user);
+
+      await expect(page, "the sign-in page of the folder's workspace").toHaveURL(orgLoginPath(user.orgId));
+      await expect(new LoginPage(page).emailInput, "the sign-in form is shown").toBeVisible();
+    },
+  );
+
+  test(
+    "LC-AU26b an ended session on a folder page returns to the folder after the sign-in (control)",
+    lifecycleTestDetails("LC-AU26b"),
+    async ({ actor, baseURL }) => {
+      const user = await actor("returnfolder");
+      const page = user.session.page;
+      const login = new LoginPage(page);
+
+      const folderId = await endSessionOnFolderPage(user);
+
+      await expect(page, "the session ended: a sign-in page is shown").toHaveURL(/\/(user|org\/[^/]+)\/auth\/login$/);
+      const folderUrl = `${new URL(baseURL!).origin}${FOLDER_PATH_PREFIX}/${folderId}`;
+      expect(await login.savedDestination(), "before: the page the sign-in returns to is the folder").toBe(folderUrl);
+      await login.signInOnAnyPage(user.email, TEST_PASSWORD);
+
+      await expect(page, "after the sign-in the visitor is back on the folder").toHaveURL(folderUrl);
+    },
+  );
 });
