@@ -158,6 +158,13 @@ test.describe("security quarantine list", () => {
     expect(lifecycleTestDetails("LC-AU15")).toEqual({ tag: [TAGS.LIFECYCLE] });
   });
 
+  test("the sign-in redirect tests passed on the fixed client: none of the four is quarantined", () => {
+    for (const id of ["LC-AU25a", "LC-AU25b", "LC-AU26a", "LC-AU26b"]) {
+      expect(quarantinedDefect(id), `${id} is in neither map`).toBeUndefined();
+      expect(lifecycleTestDetails(id), id).toEqual({ tag: [TAGS.LIFECYCLE] });
+    }
+  });
+
   test("lifecycle extra tags are appended after the base and quarantine tags", () => {
     expect(lifecycleTestDetails(LC_UNLISTED_ID, [TAGS.SLOW]).tag).toEqual([TAGS.LIFECYCLE, TAGS.SLOW]);
     expect(injected.testDetails(LC_INJECTED_ID, [TAGS.SLOW]).tag).toEqual([TAGS.LIFECYCLE, TAGS.QUARANTINE, TAGS.SLOW]);
