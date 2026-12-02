@@ -1,4 +1,4 @@
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 import { getAppDsl } from "../api/client";
 import { SAVE_POLL_TIMEOUT_MS } from "../constants";
@@ -174,4 +174,37 @@ export async function waitForSavedInstance<T>(
     const message = (error as Error).message;
     throw new SavedDslTimeoutError(stage, appId, message.split("\n")[0] ?? message, timeoutMs);
   }
+}
+
+/** A path on the app's own origin that a module lists as a JavaScript library to load before it is ready (its `preload.libs`). */
+export const SLOW_LIBRARY_PATH = "/e2e-slow-library.js";
+/** The body the held-back library answers: a comment, so evaluating it does nothing. */
+export const SLOW_LIBRARY_BODY = "/* e2e: a library that does nothing */";
+/**
+ * How long the library of `SLOW_LIBRARY_PATH` is held back. A page-load query runs 600 ms after its view mounts
+ * (`comps/queries/queryComp.tsx`), so a module that waits for this long is not ready by then; 2 s is more than three times that
+ * delay, and in a Docker run with four page-load queries the module became ready about 2 s after the page's own request even with no library
+ * held back (measured on the image `openbugs-p3-e2e`, 2026-12-02), so the hold-back makes the order the same on a faster machine.
+ */
+export const SLOW_LIBRARY_DELAY_MS = 2_000;
+
+/** The module DSL `dsl` with `libraryPath` as its one preload library. Returns a copy; `dsl` is not changed. */
+export function moduleWithPreloadLibrary(dsl: object, libraryPath: string = SLOW_LIBRARY_PATH): object {
+  return { ...dsl, preload: { libs: [libraryPath] } };
+}
+
+/**
+ * Answers a request of `page` for `libraryPath` (a path of the app's own origin) after `delayMs`, with `SLOW_LIBRARY_BODY`. Call
+ * it before the page opens. The page fetches a module's preload library itself (`util/jsLibraryUtils.ts`), so the module is not
+ * ready until the answer arrives.
+ */
+export async function holdBackLibrary(
+  page: Page,
+  libraryPath: string = SLOW_LIBRARY_PATH,
+  delayMs: number = SLOW_LIBRARY_DELAY_MS,
+): Promise<void> {
+  await page.route(`**${libraryPath}`, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    await route.fulfill({ status: 200, contentType: "application/javascript", body: SLOW_LIBRARY_BODY });
+  });
 }

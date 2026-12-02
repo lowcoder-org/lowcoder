@@ -5,8 +5,10 @@ import {
   CompActionTypes,
   customAction,
   isMyCustomAction,
+  FetchInfo,
   fromRecord,
   Node,
+  RecordNode,
   WrapNode,
   CompParams,
   DispatchType,
@@ -169,6 +171,14 @@ class ModuleTmpComp extends ModuleCompBase {
 
   isModuleLayoutComp() {
     return this.moduleRootComp !== null && !!this.moduleRootComp.children.ui.getModuleLayoutComp();
+  }
+
+  /**
+   * The module has an app, is not loaded yet and has not failed to load. Queries that use it wait meanwhile
+   * ({@link ModuleLoadingNode}). A module with no app, and one whose definition could not be loaded, do not hold them.
+   */
+  isLoadingModule() {
+    return this.children.appId.getView() !== "" && !this.isReady && this.children.error.getView() === "";
   }
 
   reduceModuleAction(action: CompAction<JSONValue>): this {
@@ -565,10 +575,26 @@ const ModuleCompWithExposingMethods = withMethodExposing(ModuleCompWithView, (co
 
 const emptyExposing = fromRecord({});
 
+/**
+ * What a module exposes while it is loading. It makes the queries that call the module or read its values wait: their
+ * `isDepReady` is false until the module has loaded. It does not delay manual runs, event handlers or bindings of
+ * components, and it reports no loading state (`isFetching` stays false).
+ */
+class ModuleLoadingNode extends RecordNode<Record<string, never>> {
+  override fetchInfo(): FetchInfo {
+    return { isFetching: false, ready: false };
+  }
+}
+
+const moduleLoadingNode = new ModuleLoadingNode({});
+
 export const ModuleComp = withExposingRaw(
   ModuleCompWithExposingMethods,
   (comp) => comp.getOutputDesc(),
   (comp) => {
+    if (comp.isLoadingModule()) {
+      return moduleLoadingNode;
+    }
     if (!comp.isModuleLayoutComp()) {
       return emptyExposing;
     }
