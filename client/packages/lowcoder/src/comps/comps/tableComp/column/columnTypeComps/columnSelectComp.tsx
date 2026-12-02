@@ -191,18 +191,31 @@ const SelectEdit = React.memo((props: SelectEditProps) => {
 
 SelectEdit.displayName = 'SelectEdit';
 
+type SelectCellViewProps = {
+  options: { value: string; label: string; prefixIcon?: React.ReactNode }[];
+  value: string;
+};
+
+/**
+ * The read-only cell: the matching option's label and icon. A value that matches no option is shown as written, as the
+ * Select component does, so a summary row's free text ("Total") or a value with no option is not drawn empty.
+ */
+export const SelectCellView = (props: SelectCellViewProps) => {
+  const option = props.options.find((x) => x.value === props.value);
+  return (
+    <>
+      <span>{option?.prefixIcon}</span>
+      <span>{option ? option.label : props.value}</span>
+    </>
+  );
+};
+
 export const ColumnSelectComp = (function () {
   return new ColumnTypeCompBuilder(
     childrenMap,
     (props, dispatch) => {
       const value = props.changeValue ?? getBaseValue(props, dispatch);
-      const option = props.options.find(x => x.value === value);
-      return (
-        <>
-          <span>{option?.prefixIcon}</span>
-          <span>{option?.label}</span>
-        </>
-      );
+      return <SelectCellView options={props.options} value={value} />;
     },
     (nodeValue) => nodeValue.text.value,
     getBaseValue,
