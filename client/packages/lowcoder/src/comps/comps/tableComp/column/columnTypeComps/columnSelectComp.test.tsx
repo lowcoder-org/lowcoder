@@ -7,7 +7,7 @@ const OPTIONS = [
 ];
 const ICON_TEST_ID = "prefix-icon";
 
-const cellText = (value: string, options = OPTIONS) => {
+const cellText = (value: string | undefined, options = OPTIONS) => {
   const { container } = render(<SelectCellView options={options} value={value} />);
   console.log(`[columnSelectComp] value ${JSON.stringify(value)} -> ${JSON.stringify(container.textContent)}`);
   return container.textContent;
@@ -33,5 +33,6 @@ describe("SelectCellView", () => {
   test("an empty value, or no option at all, draws nothing", () => {
     expect(cellText("")).toBe("");
     expect(cellText("", [])).toBe("");
+    expect(cellText(undefined)).toBe("");
   });
 });
