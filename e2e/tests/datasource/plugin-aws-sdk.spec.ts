@@ -34,14 +34,6 @@ import { echoUrlByIp, recordsContain, type EchoRecord, type EchoTarget } from ".
  */
 const NODE_SERVICE_DETAILS = { tag: [TAGS.NODE_SERVICE] };
 
-/**
- * Candidate defect: `listObjects` refuses an empty bucket itself (`Bucket is required`, before any request), but `readFile`,
- * `uploadData` and `deleteFile` do not, so the SDK's own text (`Empty value provided for input HTTP label: Bucket.`) reaches the
- * user. No request is sent in either case.
- */
-const BUCKET_CHECK_DEFECT = { type: "defect", description: "D-73 candidate" } as const;
-const BUCKET_CHECK_DETAILS = { annotation: BUCKET_CHECK_DEFECT };
-
 const HTTP_OK = 200;
 const HTTP_NO_CONTENT = 204;
 const HTTP_BAD_REQUEST = 400;
@@ -840,17 +832,15 @@ test.describe("S3 data source against the echo", NODE_SERVICE_DETAILS, () => {
     expectSecretNotSent(records, credentials, "the denied calls");
   });
 
-  test("D10q: a bucket call without a bucket sends nothing", BUCKET_CHECK_DETAILS, async ({ page, apiUser, echo }) => {
+  test("D10q: a bucket call without a bucket is refused with the bucket message and sends nothing", async ({ page, apiUser, echo }) => {
     const credentials = credentialsOf(uniqueMarker());
     await echo.answer(S3_PATH, { status: HTTP_OK, contentType: XML_CONTENT_TYPE, body: OBJECTS_XML });
-    const sdkText = "Empty value provided for input HTTP label: Bucket.";
+    const bucketMessage = "Bucket is required";
     const rows: Array<{ variant: string; action: Record<string, unknown>; message: string }> = [
-      // the one operation that checks the bucket itself
-      { variant: "ListObjects", action: { bucket: "" }, message: "Bucket is required" },
-      // D-73 candidate: the others hand the SDK's own text to the user (measured)
-      { variant: "ReadFile", action: { bucket: "", fileName: OBJECT_KEY }, message: sdkText },
-      { variant: "UploadData", action: { bucket: "", fileName: OBJECT_KEY, encoding: "utf8", data: "x" }, message: sdkText },
-      { variant: "DeleteFile", action: { bucket: "", fileName: OBJECT_KEY }, message: sdkText },
+      { variant: "ListObjects", action: { bucket: "" }, message: bucketMessage },
+      { variant: "ReadFile", action: { bucket: "", fileName: OBJECT_KEY }, message: bucketMessage },
+      { variant: "UploadData", action: { bucket: "", fileName: OBJECT_KEY, encoding: "utf8", data: "x" }, message: bucketMessage },
+      { variant: "DeleteFile", action: { bucket: "", fileName: OBJECT_KEY }, message: bucketMessage },
     ];
     for (const row of rows) {
       const appId = await s3App(page, apiUser, echo, credentials, "ip", row.variant, row.action);
@@ -864,5 +854,61 @@ test.describe("S3 data source against the echo", NODE_SERVICE_DETAILS, () => {
     const records = await echo.received();
     expectBucketRequest(onlyRecord(records), echo, { method: "GET", pathAndQuery: `${BUCKET}/?delimiter=&max-keys=10&prefix=`, credentials }, "the control listObjects");
     expectSecretNotSent(records, credentials, "the control listObjects");
+  });
+});
+
+test.describe("S3 file urls and folders, and a DynamoDB start key, against the echo", NODE_SERVICE_DETAILS, () => {
+  const SPECIAL_KEY = "dir/e2e a b?c#d%e'(*)!.txt";
+  const FOLDERS_XML = `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>${BUCKET}</Name><Prefix></Prefix><MaxKeys>10</MaxKeys><Delimiter>/</Delimiter><IsTruncated>false</IsTruncated><Contents><Key>${OBJECT_KEY}</Key><LastModified>2020-01-01T00:00:00.000Z</LastModified><ETag>"e2e"</ETag><Size>5</Size><StorageClass>STANDARD</StorageClass></Contents><CommonPrefixes><Prefix>p/</Prefix></CommonPrefixes><CommonPrefixes><Prefix>q/</Prefix></CommonPrefixes></ListBucketResult>`;
+
+  test("D10v: uploadData of a key with reserved characters answers a url whose path is the path the SDK sent", async ({ page, apiUser, echo }) => {
+    const credentials = credentialsOf(uniqueMarker());
+    await echo.answer(S3_PATH, { status: HTTP_OK, contentType: XML_CONTENT_TYPE, body: "" });
+    const appId = await s3App(page, apiUser, echo, credentials, "ip", "UploadData", { bucket: BUCKET, fileName: SPECIAL_KEY, encoding: "utf8", data: "x" });
+
+    const answer = await runDraft(page, appId);
+
+    expectSucceeded(answer);
+    const record = onlyRecord(await echo.received());
+    const sentPath = record.path.split("?")[0] as string;
+    expect(sentPath.endsWith("/dir/e2e%20a%20b%3Fc%23d%25e%27%28%2A%29%21.txt"), "positive control: the SDK sent the key percent-encoded").toBe(true);
+    const url = new URL((envelopeOf(answer).data as { url: string }).url);
+    expect(url.pathname, "the url's path is the path the SDK sent").toBe(sentPath);
+    expect({ search: url.search, hash: url.hash }, "nothing of the key became a query or a fragment").toEqual({ search: "", hash: "" });
+  });
+
+  test("D10w: listObjects with a delimiter answers the files, then the common prefixes as folders", async ({ page, apiUser, echo }) => {
+    const credentials = credentialsOf(uniqueMarker());
+    await echo.answer(S3_PATH, { status: HTTP_OK, contentType: XML_CONTENT_TYPE, body: FOLDERS_XML });
+    const appId = await s3App(page, apiUser, echo, credentials, "ip", "ListObjects", { bucket: BUCKET, delimiter: "/" });
+
+    const answer = await runDraft(page, appId);
+
+    expectSucceeded(answer);
+    const data = envelopeOf(answer).data as Array<Record<string, unknown>>;
+    expect(data.map((entry) => entry.name), "the file, then the two folders").toEqual([OBJECT_KEY, "p/", "q/"]);
+    expect(data.slice(1), "the folders carry no other member").toEqual([
+      { name: "p/", isFolder: true },
+      { name: "q/", isFolder: true },
+    ]);
+    expect(data[0], "the file entry is not marked as a folder").not.toHaveProperty("isFolder");
+    expect(onlyRecord(await echo.received()).path, "the delimiter reached the service").toContain("delimiter=%2F");
+  });
+
+  test("D10x: a plain and a typed ExclusiveStartKey of a Scan post the same typed key", async ({ page, apiUser, echo }) => {
+    const credentials = credentialsOf(uniqueMarker());
+    await echo.answer(DDB_PATH, { status: HTTP_OK, contentType: DDB_CONTENT_TYPE, body: JSON.stringify({ Items: [], Count: 0, ScannedCount: 0 }) });
+    const plain = await ddbApp(page, apiUser, echo, credentials, "Scan", { tableName: TABLE, params: JSON.stringify({ ExclusiveStartKey: { id: 1 } }) });
+    const typed = await ddbApp(page, apiUser, echo, credentials, "Scan", { tableName: TABLE, params: JSON.stringify({ ExclusiveStartKey: { id: { N: "1" } } }) });
+    expect(await echo.received(), "before the runs the echo holds nothing of this test").toEqual([]);
+
+    expectSucceeded(await runDraft(page, plain));
+    expectSucceeded(await runDraft(page, typed));
+
+    const records = await echo.received();
+    expect(records, "one request per run").toHaveLength(2);
+    for (const [index, record] of records.entries()) {
+      expectDdbRequest(record, echo, { operation: "Scan", credentials, body: { TableName: TABLE, ExclusiveStartKey: { id: { N: "1" } } } }, index === 0 ? "the plain start key" : "the typed start key");
+    }
   });
 });

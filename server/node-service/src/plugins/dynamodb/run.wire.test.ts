@@ -75,6 +75,19 @@ describe("DynamoDB on the wire", () => {
     expect(received[0].body.ExpressionAttributeValues).toEqual({ ":b": { B: HELLO_BASE64 } });
   });
 
+  test("a plain and a typed ExclusiveStartKey send the same body", async () => {
+    await query("Scan", { ExclusiveStartKey: { id: 1 } });
+    await query("Scan", { ExclusiveStartKey: { id: { N: "1" } } });
+    expect(received).toHaveLength(2);
+    expect(received[0].body.ExclusiveStartKey).toEqual({ id: { N: "1" } });
+    expect(received[1].body.ExclusiveStartKey).toEqual(received[0].body.ExclusiveStartKey);
+  });
+
+  test("a typed binary start key is encoded once", async () => {
+    await query("Scan", { ExclusiveStartKey: { id: { B: HELLO_BASE64 } } });
+    expect(received[0].body.ExclusiveStartKey).toEqual({ id: { B: HELLO_BASE64 } });
+  });
+
   test("an answer is read exactly: large numbers as text, binaries as base64, typed keys too", async () => {
     answer = {
       Items: [{ n: { N: "12345678901234567890" }, b: { B: HELLO_BASE64 }, bs: { BS: [HELLO_BASE64] }, m: { M: { l: { L: [{ N: "1" }] } } } }],

@@ -38,13 +38,6 @@ const NODE_SERVICE_DETAILS = { tag: [TAGS.NODE_SERVICE] };
 const COUCHDB_AUTH_OBSERVATION = { type: "observation", description: "couchdb with Basic and JWT credentials sends only the Basic Authorization header" } as const;
 const COUCHDB_AUTH_DETAILS = { annotation: COUCHDB_AUTH_OBSERVATION };
 
-/**
- * Candidate defect: a WooCommerce server URL that already ends in `/wp-json/wc/v3/` (with the trailing slash) is not recognised by
- * `prepareServerUrl`, which then appends `wp-json/wc/v3` a second time.
- */
-const WOO_TRAILING_SLASH_DEFECT = { type: "defect", description: "D-70 candidate" } as const;
-const WOO_TRAILING_SLASH_DETAILS = { annotation: WOO_TRAILING_SLASH_DEFECT };
-
 const HTTP_OK = 200;
 const QUERY_CODE_OK = "OK";
 const QUERY_CODE_FAILED = "FAILED";
@@ -65,6 +58,9 @@ const WOO_API_PATH = "/wp-json/wc/v3";
  */
 const WOO_QUERY = "context=view&order=asc&orderby=date&status=any&type=simple&stock_status=instock";
 const WOO_REFUSAL_MESSAGE = "only woocommerce api v3 is supported";
+
+const IF_NONE_MATCH_HEADER = "if-none-match";
+const IF_NONE_MATCH_VALUE = "e2e-no-match";
 
 /** The envelope of `POST /api/query/execute` (`QueryResultView`), the fields these tests read. */
 interface QueryEnvelope {
@@ -353,25 +349,72 @@ test.describe("WooCommerce server URL", NODE_SERVICE_DETAILS, () => {
     expect(afterRefusals, "the refused URLs sent nothing: the echo still holds the three requests").toEqual(reached);
   });
 
-  test("D8h woocommerce: a server URL with a trailing slash after the API path gets the API path twice", WOO_TRAILING_SLASH_DETAILS, async ({ page, apiUser, echo }) => {
+  test("D8h woocommerce: a server URL with a trailing slash after the API path gets the API path once, and a v2 URL with one is refused", async ({ page, apiUser, echo }) => {
     const marker = uniqueMarker();
     const row = ROWS.find((candidate) => candidate.plugin === "woocommerce") as WrapperRow;
     const auth = row.auth(marker);
-    const doubled = `/twice${WOO_API_PATH}${WOO_API_PATH}`;
-    const body = ["doubled"];
-    await echo.answer(`${doubled}/products`, canned(body));
-    const datasourceId = await wrapperDatasource(page, apiUser, "woocommerce", { serverURL: `${echo.url}/twice${WOO_API_PATH}/`, ...auth.config });
+    const once = `/once${WOO_API_PATH}`;
+    const body = ["once"];
+    await echo.answer(`${once}/products`, canned(body));
+    const datasourceId = await wrapperDatasource(page, apiUser, "woocommerce", { serverURL: `${echo.url}/once${WOO_API_PATH}/`, ...auth.config });
     const appId = await wrapperApp(page, apiUser, "woocommerce", datasourceId);
     expect(await echo.received(), "before the run the echo holds nothing of this test").toEqual([]);
 
     const answer = await runDraft(page, appId);
 
     expectSucceeded(answer);
-    const record = onlyRecord(await echo.received(), "the request reached the echo");
-    // Measured on the images `3.0.0-e2e` and `3.0.1-e2e`: `prepareServerUrl` recognises `/wc/v3` only at the very end of the URL, so
-    // the trailing slash makes it append `wp-json/wc/v3` again (D-70 candidate, see WOO_TRAILING_SLASH_DEFECT).
-    expectRequest(record, echo, { path: `${echo.path}${doubled}/products?${WOO_QUERY}`, basic: auth.basic }, "doubled API path");
-    expect(envelopeOf(answer).data, "the canned answer of the doubled path").toEqual(body);
+    const record = onlyRecord(await echo.received(), "the request reached the echo (the control for the refusal below)");
+    expectRequest(record, echo, { path: `${echo.path}${once}/products?${WOO_QUERY}`, basic: auth.basic }, "API path once");
+    expect(envelopeOf(answer).data, "the canned answer of the path with the API path once").toEqual(body);
+
+    const refusedId = await wrapperDatasource(page, apiUser, "woocommerce", { serverURL: `${echo.url}/refused/wc/v2/`, ...auth.config });
+    const refused = await runDraft(page, await wrapperApp(page, apiUser, "woocommerce", refusedId));
+    expectRan(refused);
+    expect(envelopeOf(refused).success, "the v2 URL with a trailing slash: the query failed").toBe(false);
+    expect(envelopeOf(refused).message, "the plugin's refusal").toBe(WOO_REFUSAL_MESSAGE);
+    expect(await echo.received(), "the refused URL sent nothing: the echo still holds the one request").toEqual([record]);
+  });
+});
+
+test.describe("CouchDB reads without If-None-Match", NODE_SERVICE_DETAILS, () => {
+  test("D8j couchdb: docGet and designDocGet run with the header empty and send none, and send a value when it is given", async ({ page, apiUser, echo }) => {
+    const marker = uniqueMarker();
+    const row = ROWS.find((candidate) => candidate.plugin === "couchdb") as WrapperRow;
+    const auth = row.auth(marker);
+    const docBody = { _id: "doc1", marker };
+    const designBody = { _id: "_design/dd", marker };
+    await echo.answer("/db1/doc1", canned(docBody));
+    await echo.answer("/db1/_design/dd", canned(designBody));
+    const datasourceId = await wrapperDatasource(page, apiUser, "couchdb", { serverURL: echo.url, ...auth.config });
+    const read = (id: string, variant: string, action: Record<string, unknown>) =>
+      nodePluginQuery({ id, name: id, datasourceId, recorded: recordedPluginQuery("couchdb", variant), action });
+    const { appId } = await createApp(page.request, {
+      orgId: apiUser.orgId,
+      name: "e2e-couchdb-reads",
+      dsl: appDsl([], {
+        queries: [
+          read("docEmpty", "DocGet", { "path_@_db": "db1", "path_@_docid": "doc1", "header_@_If-None-Match": "" }),
+          read("designEmpty", "DesignDocGet", { "path_@_db": "db1", "path_@_ddoc": "dd", "header_@_If-None-Match": "" }),
+          read("docValue", "DocGet", { "path_@_db": "db1", "path_@_docid": "doc1", "header_@_If-None-Match": IF_NONE_MATCH_VALUE }),
+        ],
+      }),
+    });
+    expect(await echo.received(), "before the runs the echo holds nothing of this test").toEqual([]);
+
+    const runQuery = (queryId: string) => executeAppQueryRaw(page.request, { applicationId: appId, queryId, viewMode: false });
+    const doc = await runQuery("docEmpty");
+    const design = await runQuery("designEmpty");
+    const withValue = await runQuery("docValue");
+
+    for (const answer of [doc, design, withValue]) expectSucceeded(answer);
+    expect(envelopeOf(doc).data, "docGet: the canned document").toEqual(docBody);
+    expect(envelopeOf(design).data, "designDocGet: the canned design document").toEqual(designBody);
+    const [docRecord, designRecord, valueRecord] = await echo.received();
+    expect(docRecord?.path, "docGet: the path").toBe(`${echo.path}/db1/doc1`);
+    expect(docRecord?.headers[IF_NONE_MATCH_HEADER], "docGet: no If-None-Match").toBeUndefined();
+    expect(designRecord?.path, "designDocGet: the path").toBe(`${echo.path}/db1/_design/dd`);
+    expect(designRecord?.headers[IF_NONE_MATCH_HEADER], "designDocGet: no If-None-Match").toBeUndefined();
+    expect(valueRecord?.headers[IF_NONE_MATCH_HEADER], "positive control: a value that is given is sent").toBe(IF_NONE_MATCH_VALUE);
   });
 });
 

@@ -726,6 +726,20 @@ describe("woocommerce.prepareServerUrl", () => {
     expect(prepareWooServerUrl(`${SHOP}/`)).toBe(`${SHOP}${WOO_V3_SUFFIX}`);
   });
 
+  test.each(["/", "//"])("a URL ending with /wc/v3%s is kept without the trailing slashes", (slashes) => {
+    expect(prepareWooServerUrl(`${SHOP}${WOO_V3_SUFFIX}${slashes}`)).toBe(`${SHOP}${WOO_V3_SUFFIX}`);
+  });
+
+  test("a shop URL ending with several slashes gets the API path once", () => {
+    expect(prepareWooServerUrl(`${SHOP}//`)).toBe(`${SHOP}${WOO_V3_SUFFIX}`);
+  });
+
+  test.each(["/wc/v1/", "/wc/v2/"])("rejects the unsupported API version %s with a trailing slash", (suffix) => {
+    expect(() => prepareWooServerUrl(`${SHOP}/wp-json${suffix}`)).toThrow(
+      expect.objectContaining({ code: STATUS_BAD_REQUEST, message: WOO_VERSION_ERROR })
+    );
+  });
+
   test("run throws the version error synchronously, before any request is sent", () => {
     const seen = captureAll({});
     expect(() =>
@@ -736,6 +750,53 @@ describe("woocommerce.prepareServerUrl", () => {
       )
     ).toThrow(expect.objectContaining({ code: STATUS_BAD_REQUEST, message: WOO_VERSION_ERROR }));
     expect(seen).toHaveLength(0);
+  });
+});
+
+describe("couchdb: reading a document", () => {
+  const COUCH_DS = { serverURL: "https://couch.test", "BasicAuth.username": "admin", "BasicAuth.password": "relax" };
+  const IF_NONE_MATCH_PARAM = `header${ConfigKeySplit}If-None-Match`;
+  const IF_NONE_MATCH = "if-none-match";
+  const DOC_BODY = { _id: "doc1", _rev: "1-a" };
+  const reads = [
+    { name: "docGet", params: { [`path${ConfigKeySplit}db`]: "db1", [`path${ConfigKeySplit}docid`]: "doc1" }, path: "/db1/doc1" },
+    { name: "designDocGet", params: { [`path${ConfigKeySplit}db`]: "db1", [`path${ConfigKeySplit}ddoc`]: "dd" }, path: "/db1/_design/dd" },
+  ];
+
+  test.each(reads.flatMap((read) => [undefined, ""].map((header) => ({ ...read, header }))))(
+    "$name with the header $header is read without it",
+    async ({ name, params, path, header }) => {
+      const seen = captureAll(DOC_BODY);
+      const input: Json = { actionName: name, ...params };
+      if (header !== undefined) input[IF_NONE_MATCH_PARAM] = header;
+      const result = await (couchdb.run as any)(input, COUCH_DS, {});
+      expect(seen).toHaveLength(1);
+      expect(seen[0].method).toBe("GET");
+      expect(seen[0].url.pathname).toBe(path);
+      expect(seen[0].headers[IF_NONE_MATCH]).toBeUndefined();
+      expect(result).toEqual(DOC_BODY);
+    }
+  );
+
+  test.each(reads)("$name with a value sends it as the header", async ({ name, params, path }) => {
+    const seen = captureAll(DOC_BODY);
+    await (couchdb.run as any)({ actionName: name, ...params, [IF_NONE_MATCH_PARAM]: "x" }, COUCH_DS, {});
+    expect(seen).toHaveLength(1);
+    expect(seen[0].url.pathname).toBe(path);
+    expect(seen[0].headers[IF_NONE_MATCH]).toBe("x");
+  });
+
+  test("no operation of the bundled document requires a header", () => {
+    const document = JSON.parse(fs.readFileSync(path.join(__dirname, "couchdb/CouchDB-3.1.1-resolved.json"), "utf8"));
+    const required: string[] = [];
+    Object.entries<any>(document.paths).forEach(([route, item]) =>
+      Object.entries<any>(item).forEach(([method, operation]) =>
+        (operation?.parameters || [])
+          .filter((p: any) => p.in === "header" && p.required)
+          .forEach((p: any) => required.push(`${method} ${route} ${p.name}`))
+      )
+    );
+    expect(required).toEqual([]);
   });
 });
 

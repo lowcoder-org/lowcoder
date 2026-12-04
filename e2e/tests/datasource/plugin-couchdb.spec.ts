@@ -26,8 +26,8 @@ import { parseUpstreamFailure } from "../../src/datasource/node-plugins";
  * - Every operation the plugin runs answers the JSON body of the server's answer as the query's data (`success: true`, `queryCode: "OK"`).
  * - An answer outside 200-299 fails the query, and its message holds the status and the body: 412 (database exists), 404 (missing database or
  *   document), 409 (stale revision), 401 (wrong password). A conditional read whose ETag still matches is `304`, which has no body.
- * - `docGet` cannot run without an `If-None-Match` header: the bundled document marks it required (the server treats it as optional: a read
- *   without it answers the document), and the plugin refuses the query with its own message (D-81 candidate). A value that is not the
+ * - `docGet` runs without an `If-None-Match` header: the bundled document marks it optional, as the server does (a read
+ *   without it answers the document; D14f). A value that is not the
  *   current ETag (`e2e-no-match` here) reads the document; the current ETag is a 304.
  * - The plugin sends the Basic credentials of the data source (the admin of the sidecar); `_all_dbs` of a fresh node lists the three system
  *   databases the run script creates, plus every database of the tests running at that time, so the exact lists below are scoped by a key range.
@@ -36,9 +36,6 @@ import { parseUpstreamFailure } from "../../src/datasource/node-plugins";
  * sessions (the plugin sends the `Authorization` header only); replication, design documents, partitions, attachments, bulk operations and the
  * rest of the document's operations (the query form offers them; these tests run the ones named below).
  */
-/** Candidate defect: the bundled document marks the `If-None-Match` header of `docGet` required, so the query cannot run without it, and a matching ETag (304) fails it. */
-const IF_NONE_MATCH_DEFECT = { type: "defect", description: "D-81 candidate" } as const;
-
 const HTTP_OK = 200;
 const HTTP_CREATED = 201;
 const HTTP_NOT_MODIFIED = 304;
@@ -82,10 +79,7 @@ const SERVER_ERRORS = {
   NOT_SERVER_ADMIN: { error: "unauthorized", reason: "You are not a server admin." },
 } as const;
 
-/** The plugin's text for a query that omits the required header of `docGet`, and for the 304 answer (no body). */
-const MISSING_HEADER_MESSAGE = "Required parameter If-None-Match is not provided";
-
-/** A header value that is not the current ETag of any document: the workaround that lets `docGet` run (D-81 candidate). */
+/** A header value that is not the current ETag of any document: a conditional read that still reads the document. */
 const NO_MATCH_ETAG = "e2e-no-match";
 
 /** The revision a first write answers (`1-` and the md5 of the body, 32 hex digits), and the one of an update or a delete. */
@@ -138,6 +132,7 @@ const VARIANT = {
   DELETE: "Delete",
   DOC_PUT: "DocPut",
   DOC_GET: "DocGet",
+  DESIGN_DOC_GET: "DesignDocGet",
   DOC_DELETE: "DocDelete",
   DOC_GET_ALL: "DocGetAll",
 } as const;
@@ -154,6 +149,10 @@ const putDocument = (db: string, docid: string, body: unknown, extra: Record<str
 const getDocument = (db: string, docid: string, extra: Record<string, unknown> = {}): CouchQuery => ({
   variant: VARIANT.DOC_GET,
   action: { "path_@_db": db, "path_@_docid": docid, "header_@_If-None-Match": NO_MATCH_ETAG, ...extra },
+});
+const getDesignDocument = (db: string, ddoc: string, extra: Record<string, unknown> = {}): CouchQuery => ({
+  variant: VARIANT.DESIGN_DOC_GET,
+  action: { "path_@_db": db, "path_@_ddoc": ddoc, ...extra },
 });
 const deleteDocument = (db: string, docid: string, extra: Record<string, unknown>): CouchQuery => ({
   variant: VARIANT.DOC_DELETE,
@@ -584,14 +583,17 @@ test.describe("CouchDB data source against a real CouchDB server", { tag: [TAGS.
     }
   });
 
-  test("D14f: docGet refuses to run without If-None-Match, a value that is not the ETag reads the document, a matching ETag fails with 304", { annotation: IF_NONE_MATCH_DEFECT }, async ({ page, apiUser }) => {
+  test("D14f: docGet and designDocGet run without If-None-Match and read the document, a value that is not the ETag reads it too, a matching ETag fails with 304", async ({ page, apiUser }) => {
     const db = uniqueDatabase();
     const docid = "doc-1";
+    const designId = "_design/e2e";
     try {
       await createDirect(db);
       const revision = await putDirect(db, docid, { n: 1 });
+      const designRevision = await putDirect(db, designId, { views: {} });
       const appId = await couchApp(page, apiUser, {
         withoutHeader: getDocument(db, docid, { "header_@_If-None-Match": "" }),
+        designWithoutHeader: getDesignDocument(db, "e2e", { "header_@_If-None-Match": "" }),
         withHeader: getDocument(db, docid),
         matching: getDocument(db, docid, { "header_@_If-None-Match": `"${revision}"` }),
       });
@@ -599,12 +601,14 @@ test.describe("CouchDB data source against a real CouchDB server", { tag: [TAGS.
       // the server's own view (controls): the header is optional, a document without it is read, and the current ETag is 304
       const withoutHeader = await admin("GET", `/${db}/${docid}`);
       expect(withoutHeader, "the server reads the document without the header").toEqual({ status: HTTP_OK, body: { _id: docid, _rev: revision, n: 1 } });
+      const designDirect = await admin("GET", `/${db}/${designId}`);
+      expect(designDirect, "the server reads the design document without the header").toEqual({ status: HTTP_OK, body: { _id: designId, _rev: designRevision, views: {} } });
       const matchingDirect = await admin("GET", `/${db}/${docid}`, { headers: { "If-None-Match": `"${revision}"` } });
       expect(matchingDirect.status, "the server answers 304 to the current ETag").toBe(HTTP_NOT_MODIFIED);
 
-      // D-81 candidate
-      expectFailed(await runDraft(page, appId, "withoutHeader"), MISSING_HEADER_MESSAGE);
-      expect(await runForData(page, appId, "withHeader"), "positive control: with a header of any other value the document is read").toEqual({ _id: docid, _rev: revision, n: 1 });
+      expect(await runForData(page, appId, "withoutHeader"), "docGet without the header reads the document as the server does").toEqual(withoutHeader.body);
+      expect(await runForData(page, appId, "designWithoutHeader"), "designDocGet without the header reads the design document as the server does").toEqual(designDirect.body);
+      expect(await runForData(page, appId, "withHeader"), "with a header of any other value the document is read").toEqual({ _id: docid, _rev: revision, n: 1 });
       const matching = await runDraft(page, appId, "matching");
       expectRan(matching);
       expect(envelopeOf(matching).success, "the matching ETag fails the query").toBe(false);

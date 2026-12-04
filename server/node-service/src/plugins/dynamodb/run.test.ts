@@ -229,6 +229,18 @@ describe("actions", () => {
     expect(sent[0].input.ExpressionAttributeValues).toStrictEqual({ ":b": { B: Buffer.from("hello") } });
   });
 
+  test("a plain ExclusiveStartKey reaches the command in the typed form", async () => {
+    respondTo(ScanCommand, () => ({ Items: [], $metadata: METADATA }));
+    await runDynamoDbQuery(act({ actionName: "Scan", tableName: TABLE, params: { ExclusiveStartKey: { id: 1 } } }), dataSource());
+    expect(sent[0].input).toStrictEqual({ TableName: TABLE, ExclusiveStartKey: { id: { N: "1" } } });
+  });
+
+  test("a typed ExclusiveStartKey reaches the command as given", async () => {
+    respondTo(ScanCommand, () => ({ Items: [], $metadata: METADATA }));
+    await runDynamoDbQuery(act({ actionName: "Scan", tableName: TABLE, params: { ExclusiveStartKey: { id: { S: "a" } } } }), dataSource());
+    expect(sent[0].input).toStrictEqual({ TableName: TABLE, ExclusiveStartKey: { id: { S: "a" } } });
+  });
+
   test("only one of Key, Item and Items is wrapped, chosen in that order (Key before Item)", async () => {
     respondTo(PutItemCommand, () => ({ $metadata: METADATA }));
     await runDynamoDbQuery(act({ actionName: "PutItem", tableName: TABLE, params: { Key: { id: "1" }, Item: { id: "2" } } }), dataSource());

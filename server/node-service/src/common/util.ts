@@ -5,6 +5,13 @@ import path from "path";
 import { appendTags } from "../plugins/openApi/util";
 import _ from "lodash";
 
+const TRAILING_SLASHES = /\/+$/;
+
+/** The URL without the slashes at its end, so a suffix test or a join does not see them. */
+export function stripTrailingSlashes(url: string): string {
+  return url.replace(TRAILING_SLASHES, "");
+}
+
 export function kvToRecord<V>(
   kvs: { key: string; value: V }[],
   trimEmpty: boolean = true

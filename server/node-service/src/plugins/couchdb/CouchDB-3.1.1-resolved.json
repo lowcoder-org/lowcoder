@@ -685,7 +685,7 @@
             "name": "If-None-Match",
             "in": "header",
             "description": "Double quoted document’s revision token",
-            "required": true,
+            "required": false,
             "type": "string"
           },
           {
@@ -3037,7 +3037,7 @@
             "name": "If-None-Match",
             "in": "header",
             "description": "Double quoted document’s revision token",
-            "required": true,
+            "required": false,
             "type": "string"
           },
           {

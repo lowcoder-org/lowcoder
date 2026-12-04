@@ -193,6 +193,61 @@ describe("readFile", () => {
   });
 });
 
+describe("every action on a bucket needs a bucket", () => {
+  const actions: Record<string, unknown>[] = [
+    { actionName: "readFile", fileName: "x.txt" },
+    { actionName: "uploadData", fileName: "x.txt", data: "QQ==" },
+    { actionName: "deleteFile", fileName: "x.txt" },
+    { actionName: "createSignedUrl", fileName: "x.txt" },
+  ];
+
+  test.each(actions)("%j with an empty bucket is a 400 'Bucket is required' and nothing is requested", async (action) => {
+    const err = await run(act({ ...action, bucket: "" }), dataSource).catch((e) => e);
+    expect(err).toBeInstanceOf(ServiceError);
+    expect(err.code).toBe(STATUS_BAD_REQUEST);
+    expect(err.message).toBe("Bucket is required");
+  });
+
+  test.each(actions)("%j without a bucket key is refused the same way", async (action) => {
+    const err = await run(act(action), dataSource).catch((e) => e);
+    expect(err).toBeInstanceOf(ServiceError);
+    expect(err.message).toBe("Bucket is required");
+  });
+});
+
+describe("uploadData content type", () => {
+  const OCTET_STREAM = "application/octet-stream";
+  const TEXT_UTF8 = "text/plain;charset=UTF-8";
+
+  async function uploadedContentType(extra: Record<string, unknown>) {
+    let header: unknown;
+    storage()
+      .post(`${STORAGE}/object/${BUCKET}/ct.bin`)
+      .reply(function () {
+        header = this.req.headers["content-type"];
+        return [STATUS_OK, { Id: "id-1", Key: `${BUCKET}/ct.bin` }];
+      });
+    await run(act({ actionName: "uploadData", bucket: BUCKET, fileName: "ct.bin", data: "QUJD", ...extra }), dataSource);
+    return [header].flat()[0];
+  }
+
+  test("base64 data without a content type is sent as octet-stream", async () => {
+    expect(await uploadedContentType({})).toBe(OCTET_STREAM);
+  });
+
+  test("base64 data with an empty content type is sent as octet-stream", async () => {
+    expect(await uploadedContentType({ contentType: "" })).toBe(OCTET_STREAM);
+  });
+
+  test("text data without a content type is sent as plain text", async () => {
+    expect(await uploadedContentType({ data: "abc", encoding: "utf8" })).toBe(TEXT_UTF8);
+  });
+
+  test("a given content type is sent as given", async () => {
+    expect(await uploadedContentType({ contentType: "image/png" })).toBe("image/png");
+  });
+});
+
 describe("uploadData", () => {
   const original = "héllo wörld";
   type Captured = { headers: Record<string, any>; body: string };
@@ -297,6 +352,18 @@ describe("plugin run (index.ts)", () => {
     expect(err.message).toBe(direct.message);
     expect(err.message).toBe("db down");
   });
+
+  test.each(["readFile", "uploadData", "deleteFile", "createSignedUrl"])(
+    "%s with an empty bucket reaches the caller as the same 400 ServiceError, not a rewrapped one",
+    async (actionName) => {
+      const err = await (supabasePlugin as any)
+        .run(act({ actionName, bucket: "", fileName: "x.txt", data: "QQ==" }), dataSource)
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ServiceError);
+      expect(err.code).toBe(STATUS_BAD_REQUEST);
+      expect(err.message).toBe("Bucket is required");
+    }
+  );
 
   test("a non-storage error passes through unchanged", async () => {
     storage().post(`${STORAGE}/object/${BUCKET}/net.txt`).replyWithError("socket hang up");

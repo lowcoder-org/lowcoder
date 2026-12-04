@@ -74,6 +74,8 @@ type ResultSet = {
   rows_written: number;
   query_duration_ms: number;
 }
+type ResultError = { message?: string; code?: string } | string;
+
 type Result = {
   type: "ok"
   response: {
@@ -82,7 +84,7 @@ type Result = {
   }
 } | {
   type: "error";
-  error: any
+  error: ResultError;
 };
 
 type Response = {
@@ -165,11 +167,24 @@ function parseValue(val: Col & Row): { [key: string]: any } {
   };
 }
 
+const ERROR_RESULT_PREFIX = "Cannot parse result, received error: ";
+
+/** The text of an error the server answered in a pipeline result: a plain string, or an object with a message and a code. */
+function errorTextOf(error: ResultError): string {
+  if (typeof error === "string") {
+    return error;
+  }
+  if (typeof error?.message === "string") {
+    return typeof error.code === "string" ? `${error.code}: ${error.message}` : error.message;
+  }
+  return String(JSON.stringify(error));
+}
+
 function parseResult(
   result: Result
 ): { raw: ResultSet; values: Record<string, any> } | undefined {
   if (result.type === "error") {
-    throw new ServiceError(`Cannot parse result, received error: ${result.error}`);
+    throw new ServiceError(`${ERROR_RESULT_PREFIX}${errorTextOf(result.error)}`);
   }
   
   const res = result.response.result;
