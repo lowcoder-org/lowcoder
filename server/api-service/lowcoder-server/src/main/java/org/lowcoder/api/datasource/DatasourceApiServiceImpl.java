@@ -33,6 +33,7 @@ import org.lowcoder.domain.plugin.client.dto.GetPluginDynamicConfigRequestDTO;
 import org.lowcoder.domain.plugin.service.DatasourceMetaInfoService;
 import org.lowcoder.domain.user.model.User;
 import org.lowcoder.domain.user.service.UserService;
+import org.lowcoder.infra.util.FluxHelper;
 import org.lowcoder.sdk.constants.FieldName;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
@@ -129,12 +130,11 @@ public class DatasourceApiServiceImpl implements DatasourceApiService {
 
     private Flux<DatasourceView> listUsableDataSourcesOfOrg(String orgId, String name, String type) {
         // get datasource
-        Flux<Datasource> datasourceFlux = datasourceService.getByOrgId(orgId)
+        Flux<Datasource> datasourceFlux = FluxHelper.cacheCompletely(datasourceService.getByOrgId(orgId)
                 .filter(datasource -> datasource.getDatasourceStatus() == DatasourceStatus.NORMAL &&
                         (name == null || Strings.CI.contains(datasource.getName(), name)) &&
                         (type == null || datasource.getType().equals(type))
-                )
-                .cache();
+                ));
 
         // get user-datasource permissions
         Mono<Map<String, ResourcePermission>> datasourceId2MaxPermissionMapMono = datasourceFlux
@@ -149,13 +149,12 @@ public class DatasourceApiServiceImpl implements DatasourceApiService {
                 .cache();
 
         // filter by user-datasource permissions
-        datasourceFlux = datasourceFlux
+        datasourceFlux = FluxHelper.cacheCompletely(datasourceFlux
                 .filterWhen(datasource ->
                         datasourceId2MaxPermissionMapMono.map(map -> {
                             ResourcePermission maxPermission = map.get(datasource.getId());
                             return maxPermission != null && maxPermission.getResourceRole().canDo(USE_DATASOURCES);
-                        }))
-                .cache();
+                        })));
 
         // get datasource creator
         Mono<Map<String, User>> userMapMono = datasourceFlux.map(Datasource::getCreatedBy)
