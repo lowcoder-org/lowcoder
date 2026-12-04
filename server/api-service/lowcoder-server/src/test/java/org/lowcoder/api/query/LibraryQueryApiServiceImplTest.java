@@ -13,6 +13,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -416,6 +417,53 @@ class LibraryQueryApiServiceImplTest {
                 .verifyComplete();
         verify(orgDevChecker, never()).checkCurrentOrgDev();
         say("dropDown [%s] -> %s", name, visible.stream().map(LibraryQuery::getName).toList());
+    }
+
+    /** The smallest list that stalled a listing (448 items completed). */
+    private static final int FIRST_STALLING_LIST_SIZE = 449;
+    private static final int LARGE_LIST_SIZE = 1000;
+    private static final Duration LARGE_LIST_WAIT = Duration.ofSeconds(5);
+    private static final String LIST_LISTING = "listLibraryQueries";
+    private static final String DROP_DOWN_LISTING = "dropDownList";
+
+    static Stream<Arguments> largeListings() {
+        return Stream.of(LIST_LISTING, DROP_DOWN_LISTING)
+                .flatMap(listing -> Stream.of(FIRST_STALLING_LIST_SIZE, LARGE_LIST_SIZE)
+                        .map(count -> Arguments.of(listing, count)));
+    }
+
+    /**
+     * Catches a listing that never answers once the organization has 449 or more library queries: every query whose
+     * datasource the visitor may use is listed, the one whose datasource is denied is not, and the answer comes within
+     * the wait.
+     */
+    @ParameterizedTest(name = "{0} with {1} library queries")
+    @MethodSource("largeListings")
+    void largeListings_answerEveryVisibleLibraryQuery(String listing, int count) {
+        List<LibraryQuery> stored = new ArrayList<>();
+        List<String> visibleNames = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            stored.add(libraryQuery("lq-big-" + i, ORG, "big-" + i, DS_PERMITTED, CREATOR_ID));
+            visibleNames.add("big-" + i);
+        }
+        stored.add(libraryQuery("lq-big-denied", ORG, "big-denied", DS_DENIED, CREATOR_ID));
+        when(libraryQueryService.getByOrganizationId(ORG)).thenReturn(Flux.fromIterable(stored));
+        when(datasourceService.getObjectIdsByIdOrGid(any())).thenReturn(Mono.just(Map.of()));
+        when(resourcePermissionService.filterResourceWithPermission(eq(VISITOR_ID), any(), eq(USE_DATASOURCES)))
+                .thenReturn(Flux.just(DS_PERMITTED));
+        when(datasourceService.retainNoneExistAndNonCurrentOrgDatasourceIds(any(), eq(ORG))).thenReturn(Flux.empty());
+        lenient().when(userService.getByIds(any())).thenReturn(Mono.just(Map.of(CREATOR_ID, creator)));
+        lenient().when(libraryQueryRecordService.getByLibraryQueryIdIn(any())).thenReturn(Mono.just(Map.of()));
+
+        Mono<List<String>> names = LIST_LISTING.equals(listing)
+                ? service.listLibraryQueries("").map(views -> views.stream().map(LibraryQueryView::name).toList())
+                : service.dropDownList("").map(views -> views.stream().map(view -> view.libraryQueryMetaView().name()).toList());
+        long startedAt = System.nanoTime();
+        StepVerifier.create(names)
+                .assertNext(listed -> assertThat(listed).containsExactlyInAnyOrderElementsOf(visibleNames))
+                .expectComplete()
+                .verify(LARGE_LIST_WAIT);
+        say("%s with %d library queries: %d listed in %d ms", listing, count, count, (System.nanoTime() - startedAt) / 1_000_000);
     }
 
     // ------------------------------------------------------------------ get

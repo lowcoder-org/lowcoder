@@ -25,6 +25,7 @@ import org.lowcoder.domain.query.service.QueryExecutionService;
 import org.lowcoder.domain.user.model.Connection;
 import org.lowcoder.domain.user.model.User;
 import org.lowcoder.domain.user.service.UserService;
+import org.lowcoder.infra.util.FluxHelper;
 import org.lowcoder.sdk.config.CommonConfig;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.PluginCommonError;
@@ -92,8 +93,7 @@ public class LibraryQueryApiServiceImpl implements LibraryQueryApiService {
      * use permissions are stored under (BF-002).
      */
     private Flux<LibraryQuery> getByOrgIdWithDatasourcePermissions(String orgId) {
-        Flux<LibraryQuery> libraryQueryFlux = libraryQueryService.getByOrganizationId(orgId)
-                .cache();
+        Flux<LibraryQuery> libraryQueryFlux = FluxHelper.cacheCompletely(libraryQueryService.getByOrganizationId(orgId));
 
         Mono<List<String>> referencedIdListMono = libraryQueryFlux.map(LibraryQueryApiServiceImpl::datasourceReference)
                 .filter(StringUtils::isNotBlank)

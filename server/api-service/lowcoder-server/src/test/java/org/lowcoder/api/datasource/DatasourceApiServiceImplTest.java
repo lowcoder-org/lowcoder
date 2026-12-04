@@ -14,6 +14,7 @@ import static org.lowcoder.domain.permission.model.ResourceAction.MANAGE_DATASOU
 import static org.lowcoder.domain.permission.model.ResourceAction.READ_APPLICATIONS;
 import static org.lowcoder.domain.permission.model.ResourceAction.USE_DATASOURCES;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -511,6 +512,70 @@ class DatasourceApiServiceImplTest {
         StepVerifier.create(service.listAppDataSources("unknown", null, null)).verifyComplete();
         verify(datasourceService, times(1)).getByOrgId(any());
         say("listAppDataSources: application org listed, unknown application -> empty");
+    }
+
+    /** The smallest list that stalled a listing (448 items completed). */
+    private static final int FIRST_STALLING_LIST_SIZE = 449;
+    private static final int LARGE_LIST_SIZE = 1000;
+    private static final Duration LARGE_LIST_WAIT = Duration.ofSeconds(5);
+    private static final String ORG_LISTING = "listOrgDataSources";
+    private static final String APP_LISTING = "listAppDataSources";
+
+    static Stream<Arguments> largeListings() {
+        return Stream.of(ORG_LISTING, APP_LISTING)
+                .flatMap(listing -> Stream.of(FIRST_STALLING_LIST_SIZE, LARGE_LIST_SIZE)
+                        .map(count -> Arguments.of(listing, count)));
+    }
+
+    /**
+     * Catches a listing that never answers once the organization has 449 or more datasources: every usable one is
+     * listed, the one without permission and the deleted one are not, and the answer comes within the wait.
+     */
+    @ParameterizedTest(name = "{0} with {1} datasources")
+    @MethodSource("largeListings")
+    void largeListings_answerEveryUsableDatasource(String listing, int count) {
+        stubVisitor();
+        List<Datasource> stored = new ArrayList<>();
+        Map<String, ResourcePermission> permissions = new HashMap<>();
+        List<String> usableIds = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            String id = "big-" + i;
+            stored.add(listed(id, "Name " + i, SQL_TYPE, DatasourceStatus.NORMAL, "u1"));
+            permissions.put(id, ResourcePermission.builder().resourceRole(ResourceRole.OWNER).build());
+            usableIds.add(id);
+        }
+        stored.add(listed("no-permission", "Without use", SQL_TYPE, DatasourceStatus.NORMAL, "u1"));
+        stored.add(listed("deleted", "Deleted", SQL_TYPE, DatasourceStatus.DELETED, "u1"));
+        lenient().when(orgMemberService.getOrgMember(ORG_ID, VISITOR_ID))
+                .thenReturn(Mono.just(new OrgMember(ORG_ID, VISITOR_ID, MemberRole.MEMBER, "CURRENT", 0L)));
+        lenient().when(applicationService.findById(APP_ID))
+                .thenReturn(Mono.just(Application.builder().id(APP_ID).organizationId(ORG_ID).build()));
+        when(datasourceService.getByOrgId(ORG_ID)).thenAnswer(invocation -> Flux.fromIterable(stored));
+        when(resourcePermissionService.getMaxMatchingPermission(eq(VISITOR_ID), anyCollection(), eq(USE_DATASOURCES)))
+                .thenReturn(Mono.just(permissions));
+        User creator = new User();
+        creator.setId("u1");
+        creator.setName("Una");
+        lenient().when(userService.getByIds(anyCollection())).thenReturn(Mono.just(Map.of("u1", creator)));
+        lenient().when(datasourceService.removePasswordTypeKeysFromJsDatasourcePluginConfig(any())).thenReturn(Mono.empty());
+        lenient().when(jsDatasourceHelper.processDynamicQueryConfig(any())).thenReturn(Mono.empty());
+
+        Flux<DatasourceView> views = ORG_LISTING.equals(listing)
+                ? service.listOrgDataSources(ORG_ID, null, null)
+                : service.listAppDataSources(APP_ID, null, null);
+        long startedAt = System.nanoTime();
+        StepVerifier.create(views.collectList())
+                .assertNext(listed -> {
+                    assertThat(listed).extracting(view -> view.datasource().getId())
+                            .containsExactlyInAnyOrderElementsOf(usableIds);
+                    assertThat(listed).allSatisfy(view -> {
+                        assertThat(view.edit()).as("edit flag").isTrue();
+                        assertThat(view.creatorName()).as("creator").isEqualTo("Una");
+                    });
+                })
+                .expectComplete()
+                .verify(LARGE_LIST_WAIT);
+        say("%s with %d datasources: %d listed in %d ms", listing, count, count, (System.nanoTime() - startedAt) / 1_000_000);
     }
 
     // ------------------------------------------------------------------ update

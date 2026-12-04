@@ -31,6 +31,7 @@ import org.lowcoder.domain.permission.model.ResourceType;
 import org.lowcoder.domain.permission.service.ResourcePermissionService;
 import org.lowcoder.domain.user.model.User;
 import org.lowcoder.domain.user.service.UserService;
+import org.lowcoder.infra.util.FluxHelper;
 import org.lowcoder.sdk.constants.FieldName;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
@@ -315,12 +316,11 @@ public class FolderApiServiceImpl implements FolderApiService {
                 .flatMapMany(applicationIds -> folderElementRelationService.getByElementIds(applicationIds))
                 .collectMap(FolderElement::elementId, FolderElement::folderId);
 
-        Flux<Folder> folderFlux = orgMemberMono.flatMapMany(orgMember -> folderService.findByOrganizationId(orgMember.getOrgId()))
+        Flux<Folder> folderFlux = FluxHelper.cacheCompletely(orgMemberMono.flatMapMany(orgMember -> folderService.findByOrganizationId(orgMember.getOrgId()))
                 .filter(folder -> name == null || Strings.CI.contains(folder.getName(), name)
                         || Strings.CI.contains(folder.getType(), name)
                         || Strings.CI.contains(folder.getDescription(), name)
-                        || Strings.CI.contains(folder.getId(), folderId))
-                .cache();
+                        || Strings.CI.contains(folder.getId(), folderId)));
 
         Mono<Map<String, Instant>> folderId2LastViewTimeMapMono = orgMemberMono
                 .flatMapMany(orgMember -> userFolderInteractionService.findByUserId(orgMember.getUserId()))

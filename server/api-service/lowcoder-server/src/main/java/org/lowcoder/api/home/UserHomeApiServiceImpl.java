@@ -37,6 +37,7 @@ import org.lowcoder.domain.user.model.User;
 import org.lowcoder.domain.user.model.UserStatus;
 import org.lowcoder.domain.user.service.UserService;
 import org.lowcoder.domain.user.service.UserStatusService;
+import org.lowcoder.infra.util.FluxHelper;
 import org.lowcoder.infra.util.NetworkUtils;
 import org.lowcoder.infra.util.TupleUtils;
 import org.lowcoder.sdk.config.CommonConfig;
@@ -367,9 +368,8 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                     }
 
                     // application flux
-                    Flux<Application> applicationFlux = Flux.defer(applicationService::findAllMarketplaceApps)
-                            .filter(application -> isNull(applicationType) || application.getApplicationType() == applicationType.getValue())
-                            .cache();
+                    Flux<Application> applicationFlux = FluxHelper.cacheCompletely(Flux.defer(applicationService::findAllMarketplaceApps)
+                            .filter(application -> isNull(applicationType) || application.getApplicationType() == applicationType.getValue()));
 
                     // user map
                     Mono<Map<String, User>> userMapMono = applicationFlux
@@ -441,9 +441,8 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
         return sessionUserService.getVisitorOrgMemberCache()
                 .flatMapMany(orgMember -> {
                     // application flux
-                    Flux<Application> applicationFlux = Flux.defer(applicationService::findAllAgencyProfileApps)
-                            .filter(application -> isNull(applicationType) || application.getApplicationType() == applicationType.getValue())
-                            .cache();
+                    Flux<Application> applicationFlux = FluxHelper.cacheCompletely(Flux.defer(applicationService::findAllAgencyProfileApps)
+                            .filter(application -> isNull(applicationType) || application.getApplicationType() == applicationType.getValue()));
 
                     // user map
                     Mono<Map<String, User>> userMapMono = applicationFlux
@@ -499,8 +498,7 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                     }
 
                     // bundle flux
-                    Flux<Bundle> bundleFlux = Flux.defer(bundleService::findAllMarketplaceBundles)
-                            .cache();
+                    Flux<Bundle> bundleFlux = FluxHelper.cacheCompletely(Flux.defer(bundleService::findAllMarketplaceBundles));
 
                     // user map
                     Mono<Map<String, User>> userMapMono = bundleFlux
@@ -553,8 +551,7 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
         return sessionUserService.getVisitorOrgMemberCache()
                 .flatMapMany(orgMember -> {
                     // bundle flux
-                    Flux<Bundle> bundleFlux = Flux.defer(bundleService::findAllAgencyProfileBundles)
-                            .cache();
+                    Flux<Bundle> bundleFlux = FluxHelper.cacheCompletely(Flux.defer(bundleService::findAllAgencyProfileBundles));
 
                     // user map
                     Mono<Map<String, User>> userMapMono = bundleFlux
