@@ -38,6 +38,21 @@ export class EditorPage {
     return this.page.getByRole("heading", { name: NOT_IN_WORKSPACE_MESSAGE });
   }
 
+  /** The "Insert" tab of the right panel. */
+  get insertTab(): Locator {
+    return this.page.getByRole("tab", { name: EXTENSIONS_LABELS.INSERT_TAB });
+  }
+
+  /** The "State" tab of the left panel in a module's editor, which opens on its Settings tab; it lists the components and hooks. */
+  get stateTab(): Locator {
+    return this.page.getByRole("tab", { name: "State", exact: true });
+  }
+
+  /** The component tiles of the insert panel (each has the test id `insert-comp-<type>`); none while another tab is open. */
+  get insertTiles(): Locator {
+    return this.page.getByTestId(/^insert-comp-/);
+  }
+
   /** The canvas items of a component type; Lowcoder adds the class `lowcoder-<compType>` to each. */
   canvasItems(compType: string): Locator {
     return this.page.locator(`.lowcoder-${compType}`);
