@@ -818,4 +818,95 @@ class UserHomeApiServiceImplTest {
         assertThat(byId.get("b1").getOrgName()).isEmpty();
         assertThat(byId.get("b2").getOrgName()).isEqualTo("Acme");
     }
+
+    // ---------------------------------------------------- long listings
+
+    /** The smallest list that stalled a listing (448 items completed). */
+    private static final int FIRST_STALLING_LIST_SIZE = 449;
+    private static final int LARGE_LIST_SIZE = 1000;
+    private static final String MARKETPLACE_APPLICATIONS = "getAllMarketplaceApplications";
+    private static final String AGENCY_APPLICATIONS = "getAllAgencyProfileApplications";
+    private static final String MARKETPLACE_BUNDLES = "getAllMarketplaceBundles";
+    private static final String AGENCY_BUNDLES = "getAllAgencyProfileBundles";
+    private static final String AUTHORISED_APPLICATIONS = "getAllAuthorisedApplications4CurrentOrgMember";
+    private static final String AUTHORISED_BUNDLES = "getAllAuthorisedBundles4CurrentOrgMember";
+    private static final String BIG_PREFIX = "big-";
+
+    static Stream<Arguments> largeListings() {
+        return Stream.of(MARKETPLACE_APPLICATIONS, AGENCY_APPLICATIONS, MARKETPLACE_BUNDLES, AGENCY_BUNDLES,
+                        AUTHORISED_APPLICATIONS, AUTHORISED_BUNDLES)
+                .flatMap(listing -> Stream.of(FIRST_STALLING_LIST_SIZE, LARGE_LIST_SIZE)
+                        .map(count -> Arguments.of(listing, count)));
+    }
+
+    private static List<String> bigIds(int count) {
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            ids.add(BIG_PREFIX + i);
+        }
+        return ids;
+    }
+
+    /**
+     * Catches a listing that never answers once there are 449 or more items to list: the marketplace and agency lists
+     * (applications and bundles), and the visitor's own applications and bundles. Every listed item is returned. The
+     * application listings also hold one item that the type or the permission check drops, and the visitor's bundle
+     * listing one that is not readable; the marketplace and agency bundle listings have nothing to drop. The two
+     * authorised listings pin the form that already completes.
+     */
+    @ParameterizedTest(name = "{0} with {1} items")
+    @MethodSource("largeListings")
+    void largeListings_answerEveryVisibleItem(String listing, int count) {
+        List<String> expected = bigIds(count);
+        List<String> listed;
+        long startedAt = System.nanoTime();
+        switch (listing) {
+            case MARKETPLACE_APPLICATIONS, AGENCY_APPLICATIONS -> {
+                signedIn(false, true);
+                List<Application> stored = new ArrayList<>(expected.stream()
+                        .map(id -> marketplaceApp(id, id, ApplicationType.APPLICATION, "u1", ORG, CREATED)).toList());
+                stored.add(marketplaceApp("big-module", "module", ApplicationType.MODULE, "u1", ORG, CREATED));
+                when(applicationService.findAllMarketplaceApps()).thenReturn(Flux.fromIterable(stored));
+                when(applicationService.findAllAgencyProfileApps()).thenReturn(Flux.fromIterable(stored));
+                when(userService.getByIds(anyCollection())).thenReturn(Mono.just(Map.of("u1", user("u1", "creator@example.com", null))));
+                when(organizationService.getByIds(anyCollection())).thenReturn(Flux.just(org(ORG, "Acme", null)));
+                listed = collect(MARKETPLACE_APPLICATIONS.equals(listing)
+                        ? service.getAllMarketplaceApplications(ApplicationType.APPLICATION)
+                        : service.getAllAgencyProfileApplications(ApplicationType.APPLICATION))
+                        .stream().map(MarketplaceApplicationInfoView::getApplicationId).toList();
+            }
+            case MARKETPLACE_BUNDLES, AGENCY_BUNDLES -> {
+                signedIn(false, true);
+                stubBundleCollaborators(expected.stream()
+                        .map(id -> bundle(id, id, BundleStatus.NORMAL, "u1", ORG)).toArray(Bundle[]::new));
+                listed = collect(MARKETPLACE_BUNDLES.equals(listing)
+                        ? service.getAllMarketplaceBundles()
+                        : service.getAllAgencyProfileBundles())
+                        .stream().map(MarketplaceBundleInfoView::getBundleId).toList();
+            }
+            case AUTHORISED_APPLICATIONS -> {
+                List<Application> stored = new ArrayList<>(expected.stream()
+                        .map(id -> app(id, id, ApplicationType.APPLICATION, ApplicationStatus.NORMAL, "sales", "u-creator", ORG)).toList());
+                stored.add(HIDDEN);
+                stubApplications(stored.toArray(Application[]::new));
+                listed = collect(service.getAllAuthorisedApplications4CurrentOrgMember(ApplicationType.APPLICATION, null, false, null, null))
+                        .stream().map(ApplicationInfoView::getApplicationId).toList();
+            }
+            case AUTHORISED_BUNDLES -> {
+                List<Bundle> stored = new ArrayList<>(expected.stream()
+                        .map(id -> bundle(id, id, BundleStatus.NORMAL, "u-creator", ORG)).toList());
+                bundlesReadable(stored.toArray(Bundle[]::new));
+                Bundle unreadable = bundle("big-unreadable", "unreadable", BundleStatus.NORMAL, "u-creator", ORG);
+                when(bundleService.findByUserId(VISITOR)).thenReturn(Flux.fromIterable(
+                        java.util.stream.Stream.concat(stored.stream(), java.util.stream.Stream.of(unreadable)).toList()));
+                listed = collect(service.getAllAuthorisedBundles4CurrentOrgMember(null))
+                        .stream().map(view -> (String) field(view, "bundleId")).toList();
+            }
+            default -> throw new IllegalArgumentException(listing);
+        }
+
+        assertThat(listed).containsExactlyInAnyOrderElementsOf(expected);
+        System.out.println("[UserHomeApiServiceImplTest] " + listing + " with " + count + " items: " + listed.size()
+                + " listed in " + (System.nanoTime() - startedAt) / 1_000_000 + " ms");
+    }
 }

@@ -771,6 +771,37 @@ class FolderApiServiceImplTest {
         System.out.println("[FolderApiServiceImplTest] root listing " + root.size() + " elements");
     }
 
+    /** The smallest list that stalled the listing (448 folders completed). */
+    private static final int FIRST_STALLING_LIST_SIZE = 449;
+    private static final int LARGE_LIST_SIZE = 1000;
+
+    /**
+     * Catches a folder listing that never answers once the organization has 449 or more folders: every folder is
+     * listed, as visible (the visitor is a developer, so an empty folder shows).
+     */
+    @ParameterizedTest(name = "{0} folders")
+    @ValueSource(ints = {FIRST_STALLING_LIST_SIZE, LARGE_LIST_SIZE})
+    void getElements_root_listsEveryFolderOfALargeOrganization(int count) {
+        when(orgDevChecker.isCurrentOrgDev()).thenReturn(Mono.just(true));
+        List<Folder> folders = new ArrayList<>();
+        List<String> expected = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            folders.add(folder("big-" + i, ORG, null, "Folder " + i, OTHER_USER));
+            expected.add("big-" + i);
+        }
+        stubListing(folders, List.of(), Map.of(), List.of());
+
+        long startedAt = System.nanoTime();
+        List<Object> root = listing(null, null);
+
+        assertThat(root).allMatch(element -> element instanceof FolderInfoView);
+        assertThat(root).extracting(element -> ((FolderInfoView) element).getFolderId())
+                .containsExactlyInAnyOrderElementsOf(expected);
+        assertThat(root).allMatch(element -> ((FolderInfoView) element).isVisible());
+        System.out.println("[FolderApiServiceImplTest] " + count + " folders: " + root.size() + " listed in "
+                + (System.nanoTime() - startedAt) / 1_000_000 + " ms");
+    }
+
     /**
      * BF-036 fixed: the creator rule of {@code manageable} compared the visitor's user id with {@code FolderInfoView.createBy},
      * the creator's display name, so a non-admin creator managed a folder only when the name happened to equal the id. Now
