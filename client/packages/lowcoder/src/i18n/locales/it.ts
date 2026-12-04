@@ -425,6 +425,8 @@ export const it = {
 "publishSuccess": "Pubblicato con successo",
 "recoverFailed": "Recupero fallito",
 "needUpdate": "La versione attuale è obsoleta. Si prega di aggiornare alla versione più recente.",
+"editingDslNotSaved": "Le tue ultime modifiche non sono ancora state salvate. Nuovo tentativo in corso...",
+"editingDslRefused": "Le tue ultime modifiche non sono state salvate: {message}. Verranno inviate di nuovo con la prossima modifica.",
 },
 "codeEditor": {
   ...en.codeEditor,

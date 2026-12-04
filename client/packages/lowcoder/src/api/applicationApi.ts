@@ -1,4 +1,5 @@
 import Api from "api/api";
+import { v4 as uuidv4 } from "uuid";
 import { AxiosPromise } from "axios";
 import {
   CreateApplicationPayload,
@@ -25,6 +26,26 @@ import {
 import { CommonSettingResponseData } from "./commonSettingApi";
 import { ResourceType } from "@lowcoder-ee/constants/queryConstants";
 import {fetchAppRequestType, GenericApiPaginationResponse} from "@lowcoder-ee/util/pagination/type";
+
+/**
+ * The order of one editor page load's saves: a random session id made once per page load and a counter that grows with
+ * every save sent. The keys are the query parameters the server reads; with them the server refuses a save older than one
+ * of the same session that it already holds. The session id is made with `uuid`, not `crypto.randomUUID`, which exists
+ * only in secure contexts, and Lowcoder may be served over plain http.
+ */
+export type EditingDslSaveMarker = {
+  editingDslSession: string;
+  editingDslSequence: number;
+};
+
+const editingDslSession = uuidv4();
+let editingDslSequence = 0;
+
+/** The marker of the next save of this page load: the page's session and the next number, the first being 1. */
+export function nextEditingDslSaveMarker(): EditingDslSaveMarker {
+  editingDslSequence += 1;
+  return { editingDslSession, editingDslSequence };
+}
 
 export interface HomeOrgMeta {
   id: string;
@@ -166,14 +187,17 @@ class ApplicationApi extends Api {
     return Api.delete(ApplicationApi.deleteApplicationURL(request.applicationId));
   }
 
-  static updateApplication(request: {
-    applicationId: string;
-    name?: string;
-    publishedApplicationDSL?: object;
-    editingApplicationDSL?: object;
-  }): AxiosPromise<ApplicationResp> {
+  static updateApplication(
+    request: {
+      applicationId: string;
+      name?: string;
+      publishedApplicationDSL?: object;
+      editingApplicationDSL?: object;
+    },
+    marker?: EditingDslSaveMarker
+  ): AxiosPromise<ApplicationResp> {
     const { applicationId, ...rest } = request;
-    return Api.put(ApplicationApi.updateApplicationURL(applicationId), rest);
+    return Api.put(ApplicationApi.updateApplicationURL(applicationId), rest, marker);
   }
 
   static publishApplication(

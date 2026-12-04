@@ -426,7 +426,9 @@ export const en = {
   "api": {
     "publishSuccess": "Published Successfully",
     "recoverFailed": "Recovery Failed",
-    "needUpdate": "Your current version is outdated. Please upgrade to the latest version."
+    "needUpdate": "Your current version is outdated. Please upgrade to the latest version.",
+    "editingDslNotSaved": "Your latest changes are not saved yet. Trying again...",
+    "editingDslRefused": "Your latest changes were not saved: {message}. They are sent again with your next change."
   },
   "codeEditor": {
     "notSupportAutoFormat": "The current code editor does not support auto-formatting.",
