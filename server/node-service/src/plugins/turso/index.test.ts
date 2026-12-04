@@ -14,6 +14,7 @@ import { runWithOutbound } from "../../common/outbound";
 
 const STATUS_OK = 200;
 const STATUS_UNAUTHORIZED = 401;
+const STATUS_SERVER_ERROR = 500;
 const PIPELINE_PATH = "/v2/pipeline";
 const TOKEN = "tok-123";
 const SQL = "select id, name from t";
@@ -103,6 +104,28 @@ describe("errors", () => {
     const error = await runQuery(SQL, false).catch((e) => e);
     expect(error).toBeInstanceOf(ServiceError);
     expect(error.message).toBe("Cannot parse result, received error: no such table: t");
+  });
+
+  const errorResult = (error: unknown) => {
+    reply = { status: STATUS_OK, body: { baton: null, base_url: null, results: [{ type: "error", error }] } };
+    return runQuery(SQL, false).catch((e) => e);
+  };
+
+  test("an error object of the server gives its code and message", async () => {
+    const error = await errorResult({ message: "no such column: nope", code: "SQLITE_ERROR" });
+    expect(error).toBeInstanceOf(ServiceError);
+    expect(error.code).toBe(STATUS_SERVER_ERROR);
+    expect(error.message).toBe("Cannot parse result, received error: SQLITE_ERROR: no such column: nope");
+  });
+
+  test("an error object without a code gives its message alone", async () => {
+    const error = await errorResult({ message: "e2e-boom" });
+    expect(error.message).toBe("Cannot parse result, received error: e2e-boom");
+  });
+
+  test("an error object without a message is printed as JSON", async () => {
+    const error = await errorResult({ code: "X" });
+    expect(error.message).toBe('Cannot parse result, received error: {"code":"X"}');
   });
 });
 

@@ -9,7 +9,7 @@ import {
   UpdateItemCommand,
   GetItemCommand,
 } from "@aws-sdk/client-dynamodb";
-import { binariesToBase64, fromAttributeMap, toAttributeMap, typedBinariesToBytes } from "./attributeValues";
+import { binariesToBase64, fromAttributeMap, toAttributeMap, toKeyAttributeMap, typedBinariesToBytes } from "./attributeValues";
 import { withOutboundHeaders } from "../../common/awsOutbound";
 import { badRequest } from "../../common/error";
 import _ from "lodash";
@@ -30,6 +30,7 @@ const commandMap: Record<ActionName, { new (params: any): any }> = {
 };
 
 interface DataWithTypeWrappedData {
+  ExclusiveStartKey?: any;
   Item?: any;
   Items?: any[];
   Key?: any;
@@ -78,10 +79,14 @@ export async function runDynamoDbQuery(
     tableName = actionData.tableName;
   }
 
+  const converted = processItems(params, (item) => toAttributeMap(item));
+  if (_.isPlainObject(converted.ExclusiveStartKey)) {
+    converted.ExclusiveStartKey = toKeyAttributeMap(converted.ExclusiveStartKey);
+  }
   const res = await client.send(
     new Command({
       TableName: tableName,
-      ...typedBinariesToBytes(processItems(params, (item) => toAttributeMap(item))),
+      ...typedBinariesToBytes(converted),
     })
   );
   return binariesToBase64(_.omit(processItems(res as DataWithTypeWrappedData, fromAttributeMap), "$metadata"));

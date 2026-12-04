@@ -28,18 +28,15 @@ import { expect, test } from "../../src/fixtures";
  *   column's text a `Date` (an ISO string in the answer), a `null` `null`. A blob cell becomes base64 text, and an integer outside
  *   the safe range the text of its digits.
  * - A SQL error is answered by the server with HTTP 200 and `results[0] = { type: "error", error: { message, code } }`; the plugin prints it
- *   as `[object Object]` (D-66 candidate, the defect D5d shows against a canned answer).
+ *   as `<code>: <message>` (D13f; before the fix it printed `[object Object]`, as D5d shows against a canned answer).
  * - A bad token is HTTP 401 `Unauthorized`; a read-only token that writes is HTTP 403 `Forbidden`; both fail the query with the plugin's
  *   `Endpoint returned <status>: <statusText>.`
  *
  * Not covered: the `libsql://` to `https://` rewrite of the URL (the sidecar speaks plain HTTP and the rewritten URL is https, so it cannot
  * be exercised here); Turso's cloud features (branches, groups, per-database tokens); a stream with a baton (the plugin always closes).
  */
-/** Candidate defect: an `error` result of the pipeline is printed as `${result.error}` (an object): the server's own message never reaches the app. */
-const ERROR_TEXT_DEFECT = { type: "defect", description: "D-66 candidate" } as const;
-
-/** What the plugin prints for an `error` result (measured): the error object is printed as `[object Object]`. */
-const MEASURED_ERROR_TEXT = "Cannot parse result, received error: [object Object]";
+/** The text the plugin builds for an `error` result: this prefix, then the server's code and message. */
+const ERROR_RESULT_PREFIX = "Cannot parse result, received error: ";
 
 const HTTP_OK = 200;
 const HTTP_UNAUTHORIZED = 401;
@@ -304,7 +301,7 @@ test.describe("Turso data source against a real libSQL server", { tag: [TAGS.NOD
     expect(envelopeOf(values).data, "the plugin's row").toEqual([{ big: BEYOND_SAFE, negative: `-${BEYOND_SAFE}`, safe: LARGEST_SAFE }]);
   });
 
-  test("D13f: a SQL error of the server fails the query with [object Object]", { annotation: ERROR_TEXT_DEFECT }, async ({ page, apiUser }) => {
+  test("D13f: a SQL error of the server fails the query with the server's code and message", async ({ page, apiUser }) => {
     const table = uniqueTable();
     const sidecar = libsqlConnection();
     const appId = await tursoApp(page, apiUser, {
@@ -332,9 +329,10 @@ test.describe("Turso data source against a real libSQL server", { tag: [TAGS.NOD
     });
 
     expectSucceeded(await runDraft(page, appId, "control"));
-    // D-66 candidate: whatever the server said, the app gets the same text
+    // the app gets the server's own code and message for each statement
     for (const name of ["syntax", "column", "duplicate", "many"]) {
-      expectFailed(await runDraft(page, appId, name), MEASURED_ERROR_TEXT);
+      const { code, message } = (serverErrors[name] as { error: { code: string; message: string } }).error;
+      expectFailed(await runDraft(page, appId, name), `${ERROR_RESULT_PREFIX}${code}: ${message}`);
     }
   });
 

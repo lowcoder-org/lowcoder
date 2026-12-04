@@ -2,10 +2,15 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { RequestInit } from "node-fetch";
 import { fetch } from "../../common/fetch";
 import path from "path";
-import { ServiceError } from "../../common/error";
+import { badRequest } from "../../common/error";
 import { DataSourceDataType } from "./dataSourceConfig";
 import { ActionDataType } from "./queryConfig";
-import { uploadBytes } from "../../common/base64";
+import { BASE64_ENCODING, uploadBytes } from "../../common/base64";
+
+const BUCKET_REQUIRED_MESSAGE = "Bucket is required";
+const TEXT_ENCODING = "utf8";
+/** What an upload without a content type is stored as: storage-js's own default for text, a binary type for the rest. */
+const DEFAULT_CONTENT_TYPE = { TEXT: "text/plain;charset=UTF-8", BINARY: "application/octet-stream" };
 
 const NOT_MODIFIED = 304; // a null-body status: the Response constructor rejects a body for it
 
@@ -61,6 +66,16 @@ async function getFileSignedUrl(bucket: string, fileName: string, client: Supaba
   return ret.data.signedUrl;
 }
 
+function requireBucket(bucket: string): void {
+  if (!bucket) {
+    throw badRequest(BUCKET_REQUIRED_MESSAGE);
+  }
+}
+
+function defaultContentType(encoding: string | undefined): string {
+  return (encoding || BASE64_ENCODING) === TEXT_ENCODING ? DEFAULT_CONTENT_TYPE.TEXT : DEFAULT_CONTENT_TYPE.BINARY;
+}
+
 export default async function run(action: ActionDataType, dataSourceConfig: DataSourceDataType) {
   const client = getClient(dataSourceConfig);
   const bucket = getBucket(action, dataSourceConfig);
@@ -76,9 +91,7 @@ export default async function run(action: ActionDataType, dataSourceConfig: Data
 
   // list
   if (action.actionName === "listObjects") {
-    if (!bucket) {
-      throw new ServiceError("Bucket is required", 400);
-    }
+    requireBucket(bucket);
     const ret = await client.storage.from(bucket).list(action.path, {
       limit: action.limit,
       offset: action.offset,
@@ -113,6 +126,7 @@ export default async function run(action: ActionDataType, dataSourceConfig: Data
 
   // read
   if (action.actionName === "readFile") {
+    requireBucket(bucket);
     const encoding = (action.encoding || "base64") as BufferEncoding;
     const ret = await client.storage
       .from(bucket)
@@ -131,10 +145,11 @@ export default async function run(action: ActionDataType, dataSourceConfig: Data
 
   // upload
   if (action.actionName === "uploadData") {
+    requireBucket(bucket);
     const ret = await client.storage
       .from(bucket)
       .upload(action.fileName, uploadBytes(action.data, action.encoding), {
-        contentType: action.contentType,
+        contentType: action.contentType || defaultContentType(action.encoding),
       });
     if (ret.error) {
       throw ret.error;
@@ -150,6 +165,7 @@ export default async function run(action: ActionDataType, dataSourceConfig: Data
   }
 
   if (action.actionName === "deleteFile") {
+    requireBucket(bucket);
     const ret = await client.storage.from(bucket).remove([action.fileName]);
     if (ret.error) {
       throw ret.error;
@@ -160,6 +176,7 @@ export default async function run(action: ActionDataType, dataSourceConfig: Data
   }
 
   if (action.actionName === "createSignedUrl") {
+    requireBucket(bucket);
     const signedUrl = await getFileSignedUrl(bucket, action.fileName, client);
     return {
       signedUrl,

@@ -17,13 +17,11 @@ import type { EchoRecord, EchoTarget } from "../../src/security/echo";
  */
 const NODE_SERVICE_DETAILS = { tag: [TAGS.NODE_SERVICE] };
 
-/** Candidate defect: an `error` result of the pipeline is printed as `${result.error}` (an object), so the server's own message never reaches the app. */
-const ERROR_TEXT_DEFECT = { type: "defect", description: "D-66 candidate" } as const;
-const ERROR_TEXT_DETAILS = { annotation: ERROR_TEXT_DEFECT };
-/** The message of the canned error result. */
+/** The code and message of the canned error result, as a Hrana server sends them. */
 const ERROR_MESSAGE = "e2e-boom";
-/** What the plugin prints for it (measured on the images `3.0.0-e2e` and `3.0.1-e2e`): the object is printed as `[object Object]`. */
-const MEASURED_ERROR_TEXT = "Cannot parse result, received error: [object Object]";
+const ERROR_CODE = "SQLITE_ERROR";
+/** What the plugin reports for it: the prefix, the code and the server's message. */
+const EXPECTED_ERROR_TEXT = `Cannot parse result, received error: ${ERROR_CODE}: ${ERROR_MESSAGE}`;
 
 /** The route the Turso plugin appends to the data source URL (Hrana over HTTP, pipeline endpoint). */
 const PIPELINE_PATH = "/v2/pipeline";
@@ -218,8 +216,8 @@ test.describe("Turso data source against the echo", NODE_SERVICE_DETAILS, () => 
     expect((await echo.received()).length, "positive control: the request did reach the echo").toBe(1);
   });
 
-  test("D5d: an error result fails the query", ERROR_TEXT_DETAILS, async ({ page, apiUser, echo }) => {
-    await cannedPipeline(echo, { status: HTTP_OK, body: JSON.stringify({ baton: null, base_url: null, results: [{ type: "error", error: { message: ERROR_MESSAGE } }, { type: "ok", response: { type: "close" } }] }) });
+  test("D5d: an error result fails the query with the server's code and message", async ({ page, apiUser, echo }) => {
+    await cannedPipeline(echo, { status: HTTP_OK, body: JSON.stringify({ baton: null, base_url: null, results: [{ type: "error", error: { message: ERROR_MESSAGE, code: ERROR_CODE } }, { type: "ok", response: { type: "close" } }] }) });
     const { appId } = await tursoApp(page, apiUser, echo, "e2e-token", { queryString: "SELECT 1" });
 
     const answer = await runDraft(page, appId);
@@ -227,8 +225,7 @@ test.describe("Turso data source against the echo", NODE_SERVICE_DETAILS, () => 
     expect(answer.status, "the request itself is answered").toBe(HTTP_OK);
     expect(envelopeOf(answer).success, "the query failed").toBe(false);
     expect(envelopeOf(answer).queryCode, "the query code").toBe(QUERY_CODE_FAILED);
-    // The plugin prints `result.error`, which is an object: the server's message is lost (D-66 candidate, see ERROR_TEXT_DEFECT).
-    expect(envelopeOf(answer).message, "the measured message").toBe(MEASURED_ERROR_TEXT);
+    expect(envelopeOf(answer).message, "the message carries the code and the server's message").toBe(EXPECTED_ERROR_TEXT);
     expect((await echo.received()).length, "positive control: the request did reach the echo").toBe(1);
   });
 

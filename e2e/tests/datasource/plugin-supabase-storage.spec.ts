@@ -26,10 +26,9 @@ import { recordsContain, type EchoRecord, type EchoTarget } from "../../src/secu
  */
 const NODE_SERVICE_DETAILS = { tag: [TAGS.NODE_SERVICE] };
 
-/** Candidate defect: only listObjects checks the bucket (`Bucket is required`); the other operations send a request for an empty bucket name. */
-const EMPTY_BUCKET_DEFECT = { type: "defect", description: "D-77 candidate" } as const;
-/** Observation: an upload without a content type sends an empty `content-type` header (the editor's default is an empty text). */
-const EMPTY_CONTENT_TYPE_OBSERVATION = { type: "observation", description: "an upload without a content type sends an empty content-type header" } as const;
+/** What an upload without a content type is stored as: a binary type for base64 data, storage-js's own default for text. */
+const BINARY_CONTENT_TYPE = "application/octet-stream";
+const TEXT_DEFAULT_CONTENT_TYPE = "text/plain;charset=UTF-8";
 
 const HTTP_OK = 200;
 const HTTP_UNAUTHORIZED = 401;
@@ -427,23 +426,24 @@ test.describe("Supabase Storage data source against the echo", NODE_SERVICE_DETA
     expect(envelopeOf(answer).data, "the path the API answered, its id and the full path").toEqual({ path: "up.txt", id: UPLOAD_ANSWER.Id, fullPath: UPLOAD_ANSWER.Key });
   });
 
-  test("D11j: uploadData of base64 without a content type posts the decoded bytes with an empty content-type header", { annotation: EMPTY_CONTENT_TYPE_OBSERVATION }, async ({ page, apiUser, echo }) => {
+  test("D11j: uploadData without a content type posts the bytes with a content type of its data type: octet-stream for base64, plain text for text", async ({ page, apiUser, echo }) => {
     const key = keyOf(uniqueMarker());
     await answerStorage(echo, `/object/${BUCKET}`, HTTP_OK, UPLOAD_ANSWER);
-    const appId = await supabaseApp(page, apiUser, echo, key, "UploadData", { bucket: BUCKET, fileName: "up.txt", data: Buffer.from("hello", "utf8").toString("base64") });
+    const base64App = await supabaseApp(page, apiUser, echo, key, "UploadData", { bucket: BUCKET, fileName: "up.txt", data: Buffer.from("hello", "utf8").toString("base64") });
+    const textApp = await supabaseApp(page, apiUser, echo, key, "UploadData", { bucket: BUCKET, fileName: "up.txt", encoding: "utf8", data: "hello text" });
 
-    const answer = await runDraft(page, appId);
+    const base64Answer = await runDraft(page, base64App);
+    const textAnswer = await runDraft(page, textApp);
 
-    expectSucceeded(answer);
+    expectSucceeded(base64Answer);
+    expectSucceeded(textAnswer);
     const records = await echo.received();
-    expectStorageRequest(
-      onlyRecord(records),
-      echo,
-      { method: "POST", path: `/object/${BUCKET}/up.txt`, key, rawBody: "hello", contentType: "", extraHeaders: { "cache-control": UPLOAD_CACHE_CONTROL, "x-upsert": UPLOAD_UPSERT } },
-      "uploadData without a content type",
-    );
-    expectKeyOnlyInItsHeaders(records, key, [answer], "uploadData without a content type");
-    expect(envelopeOf(answer).data, "the stored path").toEqual({ path: "up.txt", id: UPLOAD_ANSWER.Id, fullPath: UPLOAD_ANSWER.Key });
+    expect(records, "one request per upload").toHaveLength(2);
+    const extraHeaders = { "cache-control": UPLOAD_CACHE_CONTROL, "x-upsert": UPLOAD_UPSERT };
+    expectStorageRequest(records[0] as EchoRecord, echo, { method: "POST", path: `/object/${BUCKET}/up.txt`, key, rawBody: "hello", contentType: BINARY_CONTENT_TYPE, extraHeaders }, "base64 without a content type");
+    expectStorageRequest(records[1] as EchoRecord, echo, { method: "POST", path: `/object/${BUCKET}/up.txt`, key, rawBody: "hello text", contentType: TEXT_DEFAULT_CONTENT_TYPE, extraHeaders }, "text without a content type");
+    expectKeyOnlyInItsHeaders(records, key, [base64Answer, textAnswer], "uploadData without a content type");
+    expect(envelopeOf(base64Answer).data, "the stored path").toEqual({ path: "up.txt", id: UPLOAD_ANSWER.Id, fullPath: UPLOAD_ANSWER.Key });
   });
 
   test("D11s: uploadData refuses text that is not base64 without sending it, and posts the bytes of a data URL", async ({ page, apiUser, echo }) => {
@@ -458,7 +458,7 @@ test.describe("Supabase Storage data source against the echo", NODE_SERVICE_DETA
     expectStorageRequest(
       onlyRecord(await echo.received()),
       echo,
-      { method: "POST", path: `/object/${BUCKET}/up.txt`, key, rawBody: "hello", contentType: "", extraHeaders: { "cache-control": UPLOAD_CACHE_CONTROL, "x-upsert": UPLOAD_UPSERT } },
+      { method: "POST", path: `/object/${BUCKET}/up.txt`, key, rawBody: "hello", contentType: BINARY_CONTENT_TYPE, extraHeaders: { "cache-control": UPLOAD_CACHE_CONTROL, "x-upsert": UPLOAD_UPSERT } },
       "uploadData of a data URL",
     );
   });
@@ -629,40 +629,27 @@ test.describe("Supabase Storage data source against the echo", NODE_SERVICE_DETA
     });
   });
 
-  test("D11p: only listObjects refuses an empty bucket; the other operations send a request for it", { annotation: EMPTY_BUCKET_DEFECT }, async ({ page, apiUser, echo }) => {
+  test("D11p: every operation on a bucket refuses an empty bucket and sends nothing", async ({ page, apiUser, echo }) => {
     const key = keyOf(uniqueMarker());
     await answerStorage(echo, "/object", HTTP_OK, UPLOAD_ANSWER);
     await answerStorage(echo, "/object/sign", HTTP_OK, { signedURL: "/object/sign/x?token=t4" });
-    const listing = await supabaseApp(page, apiUser, echo, key, "ListObjects", { bucket: "" });
-
-    const refused = await runDraft(page, listing);
-    expectFailed(refused, BUCKET_REQUIRED);
-    expect(await echo.received(), "listObjects sent nothing").toEqual([]);
-
-    // D-77 candidate: the other four send a request whose path has an empty bucket segment
-    const rows: Array<{ variant: string; action: Record<string, unknown>; request: Omit<ExpectedStorageRequest, "key"> }> = [
-      { variant: "ReadFile", action: { bucket: "", fileName: "x.txt", encoding: "utf8" }, request: { method: "GET", path: "/object//x.txt" } },
-      {
-        variant: "UploadData",
-        action: { bucket: "", fileName: "x.txt", encoding: "utf8", data: "x", contentType: TEXT_CONTENT_TYPE },
-        request: { method: "POST", path: "/object//x.txt", rawBody: "x", contentType: TEXT_CONTENT_TYPE, extraHeaders: { "cache-control": UPLOAD_CACHE_CONTROL, "x-upsert": UPLOAD_UPSERT } },
-      },
-      { variant: "DeleteFile", action: { bucket: "", fileName: "x.txt" }, request: { method: "DELETE", path: "/object/", json: { prefixes: ["x.txt"] } } },
-      { variant: "CreateSignedUrl", action: { bucket: "", fileName: "x.txt" }, request: { method: "POST", path: "/object/sign//x.txt" } },
+    const rows: Array<{ variant: string; action: Record<string, unknown> }> = [
+      { variant: "ListObjects", action: { bucket: "" } },
+      { variant: "ReadFile", action: { bucket: "", fileName: "x.txt", encoding: "utf8" } },
+      { variant: "UploadData", action: { bucket: "", fileName: "x.txt", encoding: "utf8", data: "x", contentType: TEXT_CONTENT_TYPE } },
+      { variant: "DeleteFile", action: { bucket: "", fileName: "x.txt" } },
+      { variant: "CreateSignedUrl", action: { bucket: "", fileName: "x.txt" } },
     ];
-    const answers: RawAnswer[] = [refused];
-    for (const [index, row] of rows.entries()) {
+    for (const row of rows) {
       const appId = await supabaseApp(page, apiUser, echo, key, row.variant, row.action);
-      const answer = await runDraft(page, appId);
-      answers.push(answer);
-      expectSucceeded(answer);
-      const records = await echo.received();
-      expect(records, `${row.variant}: exactly one more request reached the echo`).toHaveLength(index + 1);
-      const record = records[index] as EchoRecord;
-      const request = row.variant === "CreateSignedUrl" ? { ...row.request, json: { expiresIn: expiresInOf(record, row.variant) } } : row.request;
-      expectStorageRequest(record, echo, { ...request, key }, `${row.variant} with an empty bucket`);
+      expectFailed(await runDraft(page, appId), BUCKET_REQUIRED);
     }
-    expectKeyOnlyInItsHeaders(await echo.received(), key, answers, "the empty-bucket calls");
+    expect(await echo.received(), "no operation without a bucket reached the echo").toEqual([]);
+
+    // positive control: the same data source and a bucket does send its request, so the empty echo above is not an echo that cannot be reached
+    const control = await supabaseApp(page, apiUser, echo, key, "ReadFile", { bucket: BUCKET, fileName: "x.txt", encoding: "utf8" });
+    expectSucceeded(await runDraft(page, control));
+    expectStorageRequest(onlyRecord(await echo.received()), echo, { method: "GET", path: `/object/${BUCKET}/x.txt`, key }, "the control readFile");
   });
 
   test("D11q: the published view shows the bucket name after a click", async ({ page, apiUser, echo }) => {

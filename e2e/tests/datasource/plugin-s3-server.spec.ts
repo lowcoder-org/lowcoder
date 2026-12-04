@@ -26,7 +26,7 @@ import { DatasourcePage } from "../../src/pages/DatasourcePage";
  * Measured on the images `3.0.0-e2e` and `3.0.1-e2e` against versitygw v1.11.0 (the AWS SDK of the plugin is the one D10 measures, version 3.668.0 in its user agent):
  * - Every answer of the plugin is `success: true, queryCode: "OK"` with the data below, or `success: false, queryCode: "FAILED"` with the server's own message and no data.
  * - `listBuckets`: `[{ name }]`. `listObjects`: `[{ name, size, lastModified, signedUrl, url }]`: it sends ListObjects (version 1) with the prefix, the delimiter and `limit` as
- *   max-keys and nothing else, so the keys that a delimiter folds into prefixes are dropped (D-87) and a truncated listing cannot be continued (D-86).
+ *   max-keys and nothing else, the keys that a delimiter folds into prefixes come back as folder entries (D16g), and a truncated listing cannot be continued (D-86).
  * - `readFile`: `{ contentType, length, lastModified, data }` (the echo scenarios saw neither `length` nor `lastModified`: its canned answers carry no such headers).
  * - `uploadData`: `{ fileName, signedUrl, url }`; `deleteFile`: `{ success: true }` for a key that exists and for one that does not.
  * - A service error fails the query with the server's message: `NoSuchBucket`, `NoSuchKey`, `InvalidAccessKeyId`, `SignatureDoesNotMatch`.
@@ -37,11 +37,6 @@ import { DatasourcePage } from "../../src/pages/DatasourcePage";
  */
 /** Candidate defect: `listObjects` has no continuation: it sends no marker and returns neither `IsTruncated` nor a next marker, so a bucket with more keys than `limit` silently shows its first page. */
 const NO_CONTINUATION_DEFECT = { type: "defect", description: "D-86 candidate" } as const;
-/** Candidate defect: `listObjects` with a delimiter returns only `Contents`: the common prefixes ("folders") the server answers are dropped. */
-const COMMON_PREFIXES_DEFECT = { type: "defect", description: "D-87 candidate" } as const;
-/** Candidate defect: the `url` of `listObjects` and `uploadData` is the endpoint, the bucket and the key joined as they are: a key with `?`, `#` or `%` names another resource, and a space or non-ASCII text is not a valid URL until a client encodes it. */
-const UNENCODED_URL_DEFECT = { type: "defect", description: "D-89 candidate" } as const;
-
 const HTTP_OK = 200;
 const HTTP_FORBIDDEN = 403;
 const HTTP_NOT_FOUND = 404;
@@ -78,10 +73,8 @@ const SERVER_MESSAGES = {
   SIGNATURE_MISMATCH: "The request signature we calculated does not match the signature you provided. Check your key and signing method.",
 } as const;
 
-/** What the plugin answers for an empty bucket name: `listObjects` checks it itself, the other actions hand the SDK's own text to the user (D-73 candidate, as in D10). */
+/** What the plugin answers for an empty bucket name, whatever the action (as in D10). */
 const BUCKET_REQUIRED_MESSAGE = "Bucket is required";
-const SDK_EMPTY_BUCKET_MESSAGE = "Empty value provided for input HTTP label: Bucket.";
-const BUCKET_CHECK_DEFECT = { type: "defect", description: "D-73 candidate" } as const;
 const INVALID_BASE64_MESSAGE = "data is not valid base64: it holds a character that base64 does not use. Choose the Text data type for plain text.";
 
 /** The shapes of values the server generates. */
@@ -239,7 +232,15 @@ async function tcpOutcome(host: string, port: number): Promise<string> {
 const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
 /** The URL the plugin reports for an object: the endpoint, the bucket and the key, not encoded (`getFileUrl`). */
-const fileUrl = (bucket: string, key: string): string => `${server().endpointUrl}/${bucket}/${key}`;
+/** The characters `encodeURIComponent` leaves as they are and the SDK still escapes in the path of a request. */
+const SDK_EXTRA_ESCAPES = /[!'()*]/g;
+/** A name as the SDK writes it in a request path: every `/`-separated segment percent-encoded, the `/` kept. */
+const encodedPath = (name: string): string =>
+  name
+    .split("/")
+    .map((segment) => encodeURIComponent(segment).replace(SDK_EXTRA_ESCAPES, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`))
+    .join("/");
+const fileUrl = (bucket: string, key: string): string => `${server().endpointUrl}/${bucket}/${encodedPath(key)}`;
 
 test.describe("S3 data source against a real S3-compatible server", { tag: [TAGS.NODE_SERVICE, TAGS.NODE_SERVICE_SIDECAR] }, () => {
   test("D16a: the connection test lists the buckets with the right key pair, and the server itself refuses a wrong access key, a wrong secret and a wrong region", async ({ page, apiUser }) => {
@@ -423,7 +424,7 @@ test.describe("S3 data source against a real S3-compatible server", { tag: [TAGS
     }
   });
 
-  test("D16g: listObjects with a delimiter returns only the keys of that level and drops the common prefixes the server answers", { annotation: COMMON_PREFIXES_DEFECT }, async ({ page, apiUser }) => {
+  test("D16g: listObjects with a delimiter returns the keys of that level, then the common prefixes the server answers as folders", async ({ page, apiUser }) => {
     const bucket = uniqueBucket();
     const keys = ["p/a.txt", "p/sub/c.txt", "q/d.txt", "root.txt"];
     try {
@@ -437,8 +438,15 @@ test.describe("S3 data source against a real S3-compatible server", { tag: [TAGS
         prefixes: ["p/", "q/"],
       });
 
-      expect((await runForData(page, appId, "top") as Array<{ name: string }>).map((entry) => entry.name), "the plugin shows the key and no folder").toEqual(["root.txt"]);
-      expect((await runForData(page, appId, "inP") as Array<{ name: string }>).map((entry) => entry.name), "below a prefix the same: the key of that level only, the sub-folder is missing").toEqual(["p/a.txt"]);
+      const top = (await runForData(page, appId, "top")) as Array<Record<string, unknown>>;
+      expect(top.map((entry) => entry.name), "the plugin shows the key, then the two folders").toEqual(["root.txt", "p/", "q/"]);
+      expect(top.slice(1), "a folder entry holds its name and nothing else").toEqual([
+        { name: "p/", isFolder: true },
+        { name: "q/", isFolder: true },
+      ]);
+      expect(top[0], "the file entry is not marked as a folder").not.toHaveProperty("isFolder");
+      const inP = (await runForData(page, appId, "inP")) as Array<Record<string, unknown>>;
+      expect(inP.map((entry) => entry.name), "below a prefix the same: the key of that level, then its sub-folder").toEqual(["p/a.txt", "p/sub/"]);
     } finally {
       await s3RemoveBucket(server(), bucket);
     }
@@ -521,7 +529,7 @@ test.describe("S3 data source against a real S3-compatible server", { tag: [TAGS
     }
   });
 
-  test("D16j: keys with spaces, unicode, reserved characters and slashes are stored under their exact names, listed, and read back", { annotation: UNENCODED_URL_DEFECT }, async ({ page, apiUser }) => {
+  test("D16j: keys with spaces, unicode, reserved characters and slashes are stored under their exact names, listed, and read back, with an encoded url", async ({ page, apiUser }) => {
     const bucket = uniqueBucket();
     const keys = ["a+b&c=d.txt", "dir/e2e file.txt", "deep/er/est/key.txt", "percent%20sign.txt", "q?mark#hash.txt", "quote'(star)*!.txt", "semi;colon,comma.txt", "ünï/日本語.txt"];
     try {
@@ -532,6 +540,7 @@ test.describe("S3 data source against a real S3-compatible server", { tag: [TAGS
         queries[`read${index}`] = readFile(bucket, key, "utf8");
       });
       queries.list = listObjects(bucket, { limit: 100 });
+      queries.listSigned = listObjects(bucket, { limit: 100, returnSignedUrl: true });
       const appId = await s3App(page, apiUser, queries);
 
       expect(await s3DirectKeys(server(), bucket), "before the uploads the bucket is empty").toEqual([]);
@@ -545,7 +554,11 @@ test.describe("S3 data source against a real S3-compatible server", { tag: [TAGS
       }
       const listed = (await runForData(page, appId, "list")) as Array<{ name: string; url: string }>;
       expect(listed.map((file) => file.name), "the listing shows the same names").toEqual([...keys].sort());
-      expect(listed.map((file) => file.url), "the `url` of each object is the endpoint, the bucket and the key as they are: spaces and reserved characters are not encoded").toEqual([...keys].sort().map((key) => fileUrl(bucket, key)));
+      expect(listed.map((file) => file.url), "the `url` of each object is the endpoint, the bucket and the percent-encoded key").toEqual([...keys].sort().map((key) => fileUrl(bucket, key)));
+      const signedListing = (await runForData(page, appId, "listSigned")) as Array<{ name: string; url: string; signedUrl: string }>;
+      for (const file of signedListing) {
+        expect(new URL(file.url).pathname, `${file.name}: the path of the url is the path of the presigned URL (both are the SDK's encoding)`).toBe(new URL(file.signedUrl).pathname);
+      }
     } finally {
       await s3RemoveBucket(server(), bucket);
     }
@@ -590,7 +603,7 @@ test.describe("S3 data source against a real S3-compatible server", { tag: [TAGS
     }
   });
 
-  test("D16l: a bucket call without a bucket name reaches no bucket", { annotation: BUCKET_CHECK_DEFECT }, async ({ page, apiUser }) => {
+  test("D16l: a bucket call without a bucket name is refused with the bucket message and reaches no bucket", async ({ page, apiUser }) => {
     const bucket = uniqueBucket();
     try {
       await s3CreateBucket(server(), bucket);
@@ -602,11 +615,9 @@ test.describe("S3 data source against a real S3-compatible server", { tag: [TAGS
         listReal: listObjects(bucket),
       });
 
-      // the one operation that checks the bucket itself; D-73 candidate: the others hand the SDK's own text to the user (measured)
-      expectFailed(await runDraft(page, appId, "listEmpty"), BUCKET_REQUIRED_MESSAGE);
-      expectFailed(await runDraft(page, appId, "readEmpty"), SDK_EMPTY_BUCKET_MESSAGE);
-      expectFailed(await runDraft(page, appId, "uploadEmpty"), SDK_EMPTY_BUCKET_MESSAGE);
-      expectFailed(await runDraft(page, appId, "deleteEmpty"), SDK_EMPTY_BUCKET_MESSAGE);
+      for (const queryId of ["listEmpty", "readEmpty", "uploadEmpty", "deleteEmpty"]) {
+        expectFailed(await runDraft(page, appId, queryId), BUCKET_REQUIRED_MESSAGE);
+      }
       expect(await s3DirectKeys(server(), bucket), "nothing was stored in the existing bucket").toEqual([]);
       // positive control: the same data source with a bucket name works, so the refusals above came from the missing name
       expect(await runForData(page, appId, "listReal"), "the listing of the real, empty bucket").toEqual([]);

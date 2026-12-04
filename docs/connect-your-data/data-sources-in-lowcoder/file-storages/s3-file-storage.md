@@ -57,6 +57,8 @@ Choose "List Buckets" to get a JSON List of your S3 Buckets.
 ]
 ```
 
+Every file action (list, read, upload and delete files) needs a bucket name; without one the query fails with "Bucket is required".
+
 With the name of the Bucket you can now request a list of all Files.
 
 <figure><img src="../../../.gitbook/assets/Data Plugin  S3 Get Files.png" alt=""><figcaption><p>Get a List of all Files in your Bucket as JSON</p></figcaption></figure>
@@ -80,6 +82,16 @@ With the name of the Bucket you can now request a list of all Files.
   }
 ]
 ```
+
+The `url` of a file is the endpoint, the bucket and the file name, percent-encoded like the request the plugin sends: a name with a space, a non-ASCII or a reserved character (`?`, `#`, `%`) gives a valid URL.
+
+With a delimiter (for example `/`), the folders follow the files as entries of their own:
+
+```json
+{ "name": "photos/", "isFolder": true }
+```
+
+A folder entry has no size, date or URL. Skip entries with `isFolder` when you handle the files.
 
 ### Read / use Files
 
