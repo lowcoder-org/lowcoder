@@ -66,6 +66,8 @@ type InitAction = {
 type DSLType = any;
 type UpdateDslAction = {
   type: "updateDsl";
+  /** The module app the definition belongs to. */
+  appId: string;
   dsl: DSLType;
   moduleDsl: Record<string, DSLType>;
 };
@@ -73,6 +75,8 @@ type UpdateDslAction = {
 export type ModuleReadyAction = {
   type: "moduleReady";
   comp: RootComp;
+  /** The module app the definition was loaded for. */
+  appId: string;
 };
 
 type DelegatedAction = {
@@ -265,11 +269,12 @@ class ModuleTmpComp extends ModuleCompBase {
     return !!moduleDsl[appId];
   }
 
-  updateDSL(dsl: DSLType, moduleDsl?: DSLType) {
+  updateDSL(appId: string, dsl: DSLType, moduleDsl?: DSLType) {
     this.dispatch(
       customAction<UpdateDslAction>(
         {
           type: "updateDsl",
+          appId,
           dsl,
           moduleDsl,
         },
@@ -289,7 +294,7 @@ class ModuleTmpComp extends ModuleCompBase {
       const reduceContext = getReduceContext();
       const dsl = reduceContext.moduleDSL[appId];
       if (dsl) {
-        this.updateDSL(dsl);
+        this.updateDSL(appId, dsl);
       } else {
         ApplicationApi.getApplicationDetail({
           applicationId: appId,
@@ -306,23 +311,29 @@ class ModuleTmpComp extends ModuleCompBase {
             return;
           }
 
-          this.updateDSL(applicationDSL, moduleDSL);
+          this.updateDSL(appId, applicationDSL, moduleDSL);
         });
       }
-      return setFieldsNoTypeCheck(this, { loadedAppId: appId });
+      // another module app replaces a loaded one: the old module is not the one the queries wait for, so the instance is
+      // loading again until the definition of the new app is ready (a late response or preload of the previous app is ignored)
+      return setFieldsNoTypeCheck(this, { loadedAppId: appId, isReady: false });
     }
 
     // update dsl to init module root
     if (isMyCustomAction<UpdateDslAction>(action, "updateDsl")) {
       if (getReduceContext().disableUpdateState) return this;
-      const { dsl, moduleDsl } = action.value;
+      const { appId: definitionAppId, dsl, moduleDsl } = action.value;
+      // the definition of an app the instance no longer points to (a late response) is dropped
+      if (definitionAppId !== this.loadedAppId) {
+        return this;
+      }
       const moduleRootComp = new RootComp({
         dispatch: this.getModuleDispatchFn(this.dispatch),
         value: dsl,
       });
       moduleRootComp.setModuleRoot(true);
-      moduleRootComp.preload(`module-${this.loadedAppId}`).then((comp) => {
-        this.dispatch(customAction<ModuleReadyAction>({ type: "moduleReady", comp }, false));
+      moduleRootComp.preload(`module-${definitionAppId}`).then((comp) => {
+        this.dispatch(customAction<ModuleReadyAction>({ type: "moduleReady", comp, appId: definitionAppId }, false));
       });
 
       return setFieldsNoTypeCheck(this, { moduleDsl });
@@ -331,6 +342,9 @@ class ModuleTmpComp extends ModuleCompBase {
     // module ready
     if (isMyCustomAction<ModuleReadyAction>(action, "moduleReady")) {
       if (getReduceContext().disableUpdateState) return this;
+      if (action.value.appId !== this.loadedAppId) {
+        return this;
+      }
       const moduleRootComp = action.value.comp;
       if (!moduleRootComp) {
         return this;
