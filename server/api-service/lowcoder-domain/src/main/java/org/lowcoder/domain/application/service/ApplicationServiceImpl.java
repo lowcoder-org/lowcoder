@@ -9,10 +9,12 @@ import java.util.stream.Collectors;
 
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import org.bson.Document;
 import org.lowcoder.domain.application.model.Application;
 import org.lowcoder.domain.application.model.ApplicationVersion;
 import org.lowcoder.domain.application.model.ApplicationRequestType;
 import org.lowcoder.domain.application.model.ApplicationStatus;
+import org.lowcoder.domain.application.model.EditingDslSaveMarker;
 import org.lowcoder.domain.application.repository.ApplicationRepository;
 import org.lowcoder.domain.permission.model.ResourceRole;
 import org.lowcoder.domain.permission.model.ResourceType;
@@ -27,6 +29,8 @@ import org.lowcoder.sdk.constants.FieldName;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
 import org.lowcoder.sdk.models.HasIdAndAuditing;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.stereotype.Service;
 
 import com.google.common.collect.Lists;
@@ -42,6 +46,16 @@ import reactor.core.publisher.Mono;
 public class ApplicationServiceImpl implements ApplicationService {
 
     private static final String CANT_FIND_APPLICATION = "CANT_FIND_APPLICATION";
+
+    /**
+     * The array of the application document that holds the last marked saves, as {@code {session, sequence}} entries. It is
+     * not a property of {@link Application}: only {@link #updateEditingDslInOrder} writes it and only that write's filter
+     * reads it, so no JSON answer or request carries it and no entity read or partial write touches it.
+     */
+    static final String EDITING_DSL_SAVES = "editingDslSaves";
+    static final String EDITING_DSL_SAVE_SESSION = "session";
+    static final String EDITING_DSL_SAVE_SEQUENCE = "sequence";
+    static final int EDITING_DSL_SAVES_KEPT = 100;
 
     private final MongoUpsertHelper mongoUpsertHelper;
     private final ResourcePermissionService resourcePermissionService;
@@ -86,6 +100,18 @@ public class ApplicationServiceImpl implements ApplicationService {
         }
 
         return mongoUpsertHelper.updateById(application, applicationId);
+    }
+
+    @Override
+    public Mono<Boolean> updateEditingDslInOrder(String applicationId, Application update, EditingDslSaveMarker marker) {
+        if (applicationId == null) {
+            return Mono.error(new BizException(BizError.INVALID_PARAMETER, "INVALID_PARAMETER", FieldName.ID));
+        }
+        Query notBehindASaveOfTheSession = new Query(Criteria.where(FieldName.guessFieldNameFromId(applicationId)).is(applicationId)
+                .and(EDITING_DSL_SAVES).not().elemMatch(Criteria.where(EDITING_DSL_SAVE_SESSION).is(marker.session())
+                        .and(EDITING_DSL_SAVE_SEQUENCE).gt(marker.sequence())));
+        Document entry = new Document(EDITING_DSL_SAVE_SESSION, marker.session()).append(EDITING_DSL_SAVE_SEQUENCE, marker.sequence());
+        return mongoUpsertHelper.updateAndAppend(update, notBehindASaveOfTheSession, EDITING_DSL_SAVES, entry, EDITING_DSL_SAVES_KEPT);
     }
 
     @Override
@@ -208,44 +234,11 @@ public class ApplicationServiceImpl implements ApplicationService {
     @Override
     public Mono<Boolean> setApplicationPublicToMarketplace(String applicationId, Boolean publicToMarketplace) {
 
+        // findById only proves the application exists; the write carries the flag alone, like the other flags, so a
+        // save of the editing DSL that commits in between is not undone
         return findById(applicationId)
-
-                .map(application -> {
-
-                    Map<String, Object> applicationDsl = application.getEditingApplicationDSL();
-                    
-                    // Falk: this logic is not needed anymore, because we set Meta Data in Settings in the UI already
-                    /* if (applicationDsl.containsKey("ui")) {
-                        Map<String, Object> dataObject = (Map<String, Object>) applicationDsl.get("ui");
-
-                        if(publicToMarketplace) {
-                            Map<String, Object> marketplaceMeta = new HashMap<>();
-                            marketplaceMeta.put("title", title);
-                            marketplaceMeta.put("description", description);
-                            marketplaceMeta.put("category", category);
-                            marketplaceMeta.put("image", image);
-                            if (dataObject.containsKey("marketplaceMeta")) {
-                                dataObject.replace("marketplaceMeta", marketplaceMeta);
-                            } else {
-                                dataObject.put("marketplaceMeta", marketplaceMeta);
-                            }
-                        } else {
-                            dataObject.remove("marketplaceMeta");
-                        }
-
-                        applicationDsl.replace("ui", dataObject);
-
-                    } */
-
-                    return Application.builder()
-                            .publicToMarketplace(publicToMarketplace)
-                            .editingApplicationDSL(applicationDsl)
-                            .build();
-
-                })
-                .flatMap(application -> mongoUpsertHelper.updateById(application, applicationId));
-
-
+                .flatMap(application -> mongoUpsertHelper.updateById(
+                        Application.builder().publicToMarketplace(publicToMarketplace).build(), applicationId));
     }
 
     @Override
@@ -367,13 +360,16 @@ public class ApplicationServiceImpl implements ApplicationService {
         return repository.findAll();
     }
 
+    /**
+     * Writes only {@code lastEditedAt} and {@code editingUserId} (and the audit fields the helper sets), never the DSL, so
+     * an editor save that commits at the same moment is not overwritten. Answers whether the write changed an application: the
+     * helper stamps the update time with the current instant, so a found application is changed on every call; a write that
+     * lands in the same millisecond as the previous one with the same values would answer {@code false} for a found one.
+     */
     @Override
     public Mono<Boolean> updateLastEditedAt(String applicationId, Instant time, String visitorId) {
-        return repository.findByIdIn(List.of(applicationId))
-                .doOnNext(application -> application.setLastEditedAt(time))
-                .doOnNext(application -> application.setEditingUserId(visitorId))
-                .flatMap(repository::save)
-                .hasElements();
+        Application partial = Application.builder().lastEditedAt(time).editingUserId(visitorId).build();
+        return mongoUpsertHelper.updateById(partial, applicationId);
     }
 
     @Override
@@ -384,6 +380,12 @@ public class ApplicationServiceImpl implements ApplicationService {
                         .map(Application::getEditingApplicationDSL));
     }
 
+    /**
+     * Writes only the slug (and the audit fields the helper sets): the read goes through {@code repository.findById}, which
+     * projects a field list, so replacing the document with that object would drop the rest of it. A write that changed nothing
+     * answers {@code false} although a document matched, so then the application is read again only to prove it exists, and
+     * the object already held, with the new slug set, is answered (the re-read one carries no slug: the projection leaves it out).
+     */
     @Override
     public Mono<Application> updateSlug(String applicationId, String newSlug) {
         return repository.findById(applicationId).flatMap(application -> repository.existsByOrganizationIdAndSlug(application.getOrganizationId(), newSlug).flatMap(exists -> {
@@ -394,7 +396,10 @@ public class ApplicationServiceImpl implements ApplicationService {
                 return Mono.error(new BizException(BizError.SLUG_DUPLICATE_ENTRY, "SLUG_DUPLICATE_ENTRY"));
             }
             application.setSlug(newSlug);
-            return repository.save(application);
+            return mongoUpsertHelper.updateById(Application.builder().slug(newSlug).build(), applicationId)
+                    .flatMap(written -> written
+                            ? Mono.just(application)
+                            : repository.findById(applicationId).map(found -> application));
         }));
     }
 }

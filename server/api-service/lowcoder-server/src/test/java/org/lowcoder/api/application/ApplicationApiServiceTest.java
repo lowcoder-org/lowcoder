@@ -243,7 +243,8 @@ public class ApplicationApiServiceTest {
             .flatMap(appId -> applicationApiService.update(
                 appId,
                 Application.builder().name("updated-app-name").build(),
-                false
+                false,
+                null
             ));
 
         // Verify the application's name is updated
@@ -665,7 +666,7 @@ public class ApplicationApiServiceTest {
 
         // update
         applicationIdMono = applicationIdMono
-                .delayUntil(id -> applicationApiService.update(id, Application.builder().editingApplicationDSL(Map.of("comp", "table")).build(), false)).cache();
+                .delayUntil(id -> applicationApiService.update(id, Application.builder().editingApplicationDSL(Map.of("comp", "table")).build(), false, null)).cache();
 
         // edit dsl after publish
         StepVerifier.create(applicationIdMono.flatMap(id -> applicationApiService.getEditingApplication(id, false)))

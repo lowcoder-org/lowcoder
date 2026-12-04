@@ -10,10 +10,12 @@ import static org.lowcoder.domain.application.service.ApplicationServiceImplTest
 import static org.lowcoder.domain.application.service.ApplicationServiceImplTestSupport.version;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -27,17 +29,20 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.bson.Document;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lowcoder.domain.application.model.Application;
 import org.lowcoder.domain.application.model.ApplicationRequestType;
 import org.lowcoder.domain.application.model.ApplicationStatus;
+import org.lowcoder.domain.application.model.EditingDslSaveMarker;
 import org.lowcoder.domain.permission.model.ResourceRole;
 import org.lowcoder.domain.permission.model.ResourceType;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.mongodb.core.query.Query;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -368,9 +373,9 @@ class ApplicationServiceImplTest {
         assertThat(second.getValue().isPublicToAll()).isFalse();
     }
 
-    /** Catches: the marketplace flag written without the editing DSL, or without the existence check. */
+    /** Catches: the marketplace flag write carrying the DSL it read (it would undo a save that commits in between), or no existence check. */
     @Test
-    void publicToMarketplaceWritesTheFlagAndTheEditingDslAfterAnExistenceCheck() {
+    void publicToMarketplaceWritesOnlyTheFlagAfterAnExistenceCheck() {
         Map<String, Object> dsl = new HashMap<>(Map.of("k", "v"));
         when(s.repository.findByIdWithDsl("a1")).thenReturn(Mono.just(app("a1", dsl)));
         when(s.mongoUpsertHelper.updateById(any(Application.class), eq("a1"))).thenReturn(Mono.just(true));
@@ -379,8 +384,10 @@ class ApplicationServiceImplTest {
 
         ArgumentCaptor<Application> patch = ArgumentCaptor.forClass(Application.class);
         verify(s.mongoUpsertHelper).updateById(patch.capture(), eq("a1"));
+        System.out.println("[ApplicationServiceImplTest] marketplace partial: flag=" + patch.getValue().isPublicToMarketplace()
+                + " dsl=" + patch.getValue().getEditingApplicationDSLOrNull());
         assertThat(patch.getValue().isPublicToMarketplace()).isTrue();
-        assertThat(patch.getValue().getEditingApplicationDSL()).isEqualTo(dsl);
+        assertThat(patch.getValue().getEditingApplicationDSLOrNull()).isNull();
         assertThat(failure(() -> service.setApplicationPublicToMarketplace("nope", true).block(TIMEOUT)).getError())
                 .isEqualTo(BizError.NO_RESOURCE_FOUND);
         verify(s.mongoUpsertHelper, never()).updateById(any(Application.class), eq("nope"));
@@ -487,20 +494,30 @@ class ApplicationServiceImplTest {
         assertThat(idQueries.get()).isZero();
     }
 
-    /** Catches: updateLastEditedAt writing another time or user, saving nothing, answering true for an unknown application. */
+    /**
+     * Catches: updateLastEditedAt rewriting the whole application (a concurrent editor save would be overwritten), writing
+     * another time or user, answering true for an unknown application.
+     */
     @Test
-    void updateLastEditedAtStoresTimeAndUserAndAnswersWhetherAnApplicationWasFound() {
-        Application application = app("a1");
+    void updateLastEditedAtWritesOnlyTheTimeAndTheUser() {
         Instant time = Instant.parse("2026-02-03T04:05:06Z");
-        when(s.repository.findByIdIn(List.of("a1"))).thenReturn(Flux.just(application));
-        when(s.repository.save(any(Application.class))).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(s.mongoUpsertHelper.updateById(any(Application.class), eq("a1"))).thenReturn(Mono.just(true));
+        when(s.mongoUpsertHelper.updateById(any(Application.class), eq("unknown"))).thenReturn(Mono.just(false));
 
         assertThat(service.updateLastEditedAt("a1", time, USER).block(TIMEOUT)).isTrue();
-
-        verify(s.repository).save(application);
-        assertThat(application.getLastEditedAt()).isEqualTo(time);
-        assertThat(application.getEditingUserId()).isEqualTo(USER);
         assertThat(service.updateLastEditedAt("unknown", time, USER).block(TIMEOUT)).isFalse();
+
+        ArgumentCaptor<Application> written = ArgumentCaptor.forClass(Application.class);
+        verify(s.mongoUpsertHelper).updateById(written.capture(), eq("a1"));
+        Application partial = written.getValue();
+        System.out.println("[ApplicationServiceImplTest] partial write: lastEditedAt=" + partial.getLastEditedAt()
+                + " editingUserId=" + partial.getEditingUserId() + " name=" + partial.getName()
+                + " editingDsl=" + partial.getEditingApplicationDSLOrNull());
+        assertThat(partial.getLastEditedAt()).isEqualTo(time);
+        assertThat(partial.getEditingUserId()).isEqualTo(USER);
+        assertThat(partial.getEditingApplicationDSLOrNull()).isNull();
+        assertThat(partial.getName()).isNull();
+        verify(s.repository, never()).save(any(Application.class));
     }
 
     /** Catches: the live DSL not being the latest record's, the editing fallback missing, an unknown id not failing. */
@@ -516,24 +533,104 @@ class ApplicationServiceImplTest {
         assertThat(failure(() -> service.getLiveDSLByApplicationId("nope").block(TIMEOUT)).getError()).isEqualTo(BizError.NO_RESOURCE_FOUND);
     }
 
-    /** Catches: the slug checks in a different order, a duplicate asked in another org, the slug not saved, an unknown application answering. */
+    /** Catches: the slug checks in a different order, a duplicate asked in another org, the slug not written, the whole document replaced, an unknown application answering. */
     @Test
-    void updateSlugValidatesRejectsDuplicatesInTheSameOrgAndSaves() {
+    void updateSlugValidatesRejectsDuplicatesInTheSameOrgAndWritesOnlyTheSlug() {
         Application application = Application.builder().organizationId("org-1").build();
         application.setId("a1");
         when(s.repository.findById("a1")).thenReturn(Mono.just(application));
         when(s.repository.existsByOrganizationIdAndSlug("org-1", "free")).thenReturn(Mono.just(false));
         when(s.repository.existsByOrganizationIdAndSlug("org-1", "taken")).thenReturn(Mono.just(true));
         when(s.repository.existsByOrganizationIdAndSlug("org-1", "bad slug!")).thenReturn(Mono.just(true));
-        when(s.repository.save(any(Application.class))).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(s.mongoUpsertHelper.updateById(any(Application.class), eq("a1"))).thenReturn(Mono.just(true));
 
         assertThat(failure(() -> service.updateSlug("a1", "bad slug!").block(TIMEOUT)).getError()).as("invalid wins over duplicate").isEqualTo(BizError.SLUG_INVALID);
         assertThat(failure(() -> service.updateSlug("a1", "taken").block(TIMEOUT)).getError()).isEqualTo(BizError.SLUG_DUPLICATE_ENTRY);
-        verify(s.repository, never()).save(any(Application.class));
+        verify(s.mongoUpsertHelper, never()).updateById(any(Application.class), anyString());
 
         Application saved = service.updateSlug("a1", "free").block(TIMEOUT);
+        ArgumentCaptor<Application> partial = ArgumentCaptor.forClass(Application.class);
+        verify(s.mongoUpsertHelper).updateById(partial.capture(), eq("a1"));
+        System.out.println("[ApplicationServiceImplTest] slug partial: slug=" + partial.getValue().getSlug()
+                + " dsl=" + partial.getValue().getEditingApplicationDSLOrNull() + " name=" + partial.getValue().getName()
+                + "; answer slug=" + saved.getSlug());
+        assertThat(partial.getValue().getSlug()).isEqualTo("free");
+        assertThat(partial.getValue().getEditingApplicationDSLOrNull()).isNull();
+        assertThat(partial.getValue().getName()).isNull();
+        verify(s.repository, never()).save(any(Application.class));
         assertThat(saved.getSlug()).isEqualTo("free");
-        verify(s.repository).save(application);
         assertThat(service.updateSlug("unknown", "free").blockOptional(TIMEOUT)).isEmpty();
+    }
+
+    /** Catches: a write that matched no document answering the application, or recreating it. */
+    @Test
+    void updateSlugAnswersNothingWhenNoDocumentMatchesTheWrite() {
+        Application application = Application.builder().organizationId("org-1").build();
+        application.setId("a1");
+        when(s.repository.findById("a1")).thenReturn(Mono.just(application), Mono.empty());
+        when(s.repository.existsByOrganizationIdAndSlug("org-1", "free")).thenReturn(Mono.just(false));
+        when(s.mongoUpsertHelper.updateById(any(Application.class), eq("a1"))).thenReturn(Mono.just(false));
+
+        assertThat(service.updateSlug("a1", "free").blockOptional(TIMEOUT)).isEmpty();
+        verify(s.repository, never()).save(any(Application.class));
+        System.out.println("[ApplicationServiceImplTest] write false and the document gone -> completes empty");
+    }
+
+    /**
+     * Catches: a matched write that changed nothing answering empty, or the answer being the re-read object (its slug is projected
+     * out of the repository's findById, so it would carry no slug).
+     */
+    @Test
+    void updateSlugAnswersTheApplicationWhenTheWriteMatchesButChangesNothing() {
+        Application held = Application.builder().organizationId("org-1").build();
+        held.setId("a1");
+        Application reread = Application.builder().organizationId("org-1").build();
+        reread.setId("a1");
+        when(s.repository.findById("a1")).thenReturn(Mono.just(held), Mono.just(reread));
+        when(s.repository.existsByOrganizationIdAndSlug("org-1", "free")).thenReturn(Mono.just(false));
+        when(s.mongoUpsertHelper.updateById(any(Application.class), eq("a1"))).thenReturn(Mono.just(false));
+
+        Application answered = service.updateSlug("a1", "free").block(TIMEOUT);
+        System.out.println("[ApplicationServiceImplTest] write false, document found -> answered slug=" + answered.getSlug()
+                + " same object as held=" + (answered == held));
+        assertThat(answered).isSameAs(held);
+        assertThat(answered.getSlug()).isEqualTo("free");
+        assertThat(reread.getSlug()).isNull();
+        verify(s.repository, never()).save(any(Application.class));
+    }
+
+    /**
+     * Catches: the order condition missing from the query, a marker entry not appended, the kept count changed, the plain write
+     * used, or the helper's answer not passed on.
+     */
+    @Test
+    void updateEditingDslInOrderAppendsTheSaveAndWritesOnlyWithoutAHigherSaveOfTheSession() {
+        Map<String, Object> dsl = new HashMap<>(Map.of("k", "v"));
+        Application partial = Application.builder().editingApplicationDSL(dsl).build();
+        EditingDslSaveMarker marker = new EditingDslSaveMarker("s1", 5L);
+        when(s.mongoUpsertHelper.updateAndAppend(any(Application.class), any(Query.class), anyString(), any(), anyInt()))
+                .thenReturn(Mono.just(true), Mono.just(false));
+
+        assertThat(service.updateEditingDslInOrder("a1", partial, marker).block(TIMEOUT)).isTrue();
+        assertThat(service.updateEditingDslInOrder("a1", partial, marker).block(TIMEOUT)).isFalse();
+
+        ArgumentCaptor<Application> written = ArgumentCaptor.forClass(Application.class);
+        ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
+        ArgumentCaptor<String> field = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Object> entry = ArgumentCaptor.forClass(Object.class);
+        ArgumentCaptor<Integer> kept = ArgumentCaptor.forClass(Integer.class);
+        verify(s.mongoUpsertHelper, times(2)).updateAndAppend(written.capture(), query.capture(), field.capture(), entry.capture(), kept.capture());
+        String filter = query.getAllValues().get(0).getQueryObject().toJson();
+        System.out.println("[ApplicationServiceImplTest] filter " + filter + "; field " + field.getValue() + "; entry " + entry.getValue()
+                + "; kept " + kept.getValue());
+        assertThat(filter).isEqualTo("{\"id\": \"a1\", \"editingDslSaves\": {\"$not\": {\"$elemMatch\": "
+                + "{\"session\": \"s1\", \"sequence\": {\"$gt\": 5}}}}}");
+        assertThat(written.getValue()).isSameAs(partial);
+        assertThat(written.getValue().getEditingApplicationDSLOrNull()).isEqualTo(dsl);
+        assertThat(written.getValue().getName()).isNull();
+        assertThat(field.getValue()).isEqualTo("editingDslSaves");
+        assertThat(entry.getValue()).isEqualTo(new Document("session", "s1").append("sequence", 5L));
+        assertThat(kept.getValue()).isEqualTo(100);
+        verify(s.mongoUpsertHelper, never()).updateById(any(Application.class), anyString());
     }
 }

@@ -198,7 +198,7 @@ class ApplicationApiServiceImplDatasourceGidTest {
         stubMongo(ORG_ID);
         stubUpdate(Set.of());
 
-        StepVerifier.create(service.update(APP_ID, requestUsing(DATASOURCE_ID), false))
+        StepVerifier.create(service.update(APP_ID, requestUsing(DATASOURCE_ID), false, null))
                 .expectErrorSatisfies(ApplicationApiServiceImplDatasourceGidTest::assertLackOfDatasourcePermission)
                 .verify();
 
@@ -212,7 +212,7 @@ class ApplicationApiServiceImplDatasourceGidTest {
         stubMongo(ORG_ID);
         stubUpdate(Set.of(DATASOURCE_ID));
 
-        StepVerifier.create(service.update(APP_ID, requestUsing(DATASOURCE_ID), false)).expectNextCount(1).verifyComplete();
+        StepVerifier.create(service.update(APP_ID, requestUsing(DATASOURCE_ID), false, null)).expectNextCount(1).verifyComplete();
 
         verify(applicationService).updateById(eq(APP_ID), any(Application.class));
     }
@@ -227,7 +227,7 @@ class ApplicationApiServiceImplDatasourceGidTest {
         stubMongo(ORG_ID);
         stubUpdate(Set.of());
 
-        StepVerifier.create(service.update(APP_ID, requestUsing(DATASOURCE_GID), false))
+        StepVerifier.create(service.update(APP_ID, requestUsing(DATASOURCE_GID), false, null))
                 .expectErrorSatisfies(ApplicationApiServiceImplDatasourceGidTest::assertLackOfDatasourcePermission)
                 .verify();
 
@@ -244,7 +244,7 @@ class ApplicationApiServiceImplDatasourceGidTest {
         stubMongo(ORG_ID);
         stubUpdate(Set.of(DATASOURCE_ID));
 
-        StepVerifier.create(service.update(APP_ID, requestUsing(DATASOURCE_GID), false)).expectNextCount(1).verifyComplete();
+        StepVerifier.create(service.update(APP_ID, requestUsing(DATASOURCE_GID), false, null)).expectNextCount(1).verifyComplete();
 
         verify(resourcePermissionService).getMaxMatchingPermission(VISITOR_ID, Set.of(DATASOURCE_ID), ResourceAction.USE_DATASOURCES);
         verify(applicationService).updateById(eq(APP_ID), any(Application.class));
@@ -257,7 +257,7 @@ class ApplicationApiServiceImplDatasourceGidTest {
         stubMongo(FOREIGN_ORG_ID);
         stubUpdate(Set.of());
 
-        StepVerifier.create(service.update(APP_ID, requestUsing(DATASOURCE_GID), false)).expectNextCount(1).verifyComplete();
-        StepVerifier.create(service.update(APP_ID, requestUsing(DATASOURCE_ID), false)).expectNextCount(1).verifyComplete();
+        StepVerifier.create(service.update(APP_ID, requestUsing(DATASOURCE_GID), false, null)).expectNextCount(1).verifyComplete();
+        StepVerifier.create(service.update(APP_ID, requestUsing(DATASOURCE_ID), false, null)).expectNextCount(1).verifyComplete();
     }
 }

@@ -10,6 +10,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -47,6 +48,7 @@ import org.lowcoder.domain.application.model.ApplicationRequestType;
 import org.lowcoder.domain.application.model.ApplicationStatus;
 import org.lowcoder.domain.application.model.ApplicationType;
 import org.lowcoder.domain.application.model.ApplicationVersion;
+import org.lowcoder.domain.application.model.EditingDslSaveMarker;
 import org.lowcoder.domain.application.service.ApplicationHistorySnapshotService;
 import org.lowcoder.domain.application.service.ApplicationRecordService;
 import org.lowcoder.domain.application.service.ApplicationService;
@@ -1086,7 +1088,7 @@ class ApplicationApiServiceImplBranchesTest {
         lenient().when(applicationService.updateById(eq(APP_ID), written.capture())).thenReturn(Mono.just(true));
         Map<String, Object> newDsl = dsl("ui", dsl());
 
-        Mono<ApplicationView> result = service.update(APP_ID, updateRequest(newDsl, requestedStatus), updateStatus);
+        Mono<ApplicationView> result = service.update(APP_ID, updateRequest(newDsl, requestedStatus), updateStatus, null);
 
         if (refused) {
             StepVerifier.create(result)
@@ -1116,6 +1118,88 @@ class ApplicationApiServiceImplBranchesTest {
         }
         say("update updateStatus=%s stored=%s requested=%s role=%s -> refused=%s written status=%s",
                 updateStatus, storedStatus, requestedStatus, role, refused, writtenStatus);
+    }
+
+    private static final EditingDslSaveMarker SAVE_MARKER = new EditingDslSaveMarker("0b6c1f3e-9d2a-4c57-8e41-7a5d3f9b2c10", 5L);
+    private static final String MSG_EDITING_DSL_OUTDATED = "EDITING_DSL_OUTDATED";
+    private static final int HTTP_CONFLICT = 409;
+    private static final int EDITING_DSL_OUTDATED_CODE = 5310;
+
+    /** Catches: a marked DSL save written without the order condition, or also by the plain write. */
+    @Test
+    void update_withASaveMarker_writesInOrder() {
+        Application stored = appBuilder(APP_ID, dsl()).applicationStatus(ApplicationStatus.NORMAL).build();
+        stubUpdate(stored);
+        ArgumentCaptor<Application> written = ArgumentCaptor.forClass(Application.class);
+        when(applicationService.updateEditingDslInOrder(eq(APP_ID), written.capture(), eq(SAVE_MARKER))).thenReturn(Mono.just(true));
+        Map<String, Object> newDsl = dsl("ui", dsl());
+
+        StepVerifier.create(service.update(APP_ID, updateRequest(newDsl, ApplicationStatus.NORMAL), false, SAVE_MARKER))
+                .expectNextCount(1).verifyComplete();
+
+        assertThat(written.getValue().getEditingApplicationDSLOrNull()).isEqualTo(newDsl);
+        assertThat(written.getValue().getName()).isEqualTo("renamed");
+        verify(applicationService, never()).updateById(any(), any());
+        say("update with a save marker -> ordered write, the plain write not used");
+    }
+
+    /** Catches: a refused (older) save answered as a success, or as another error; the read-back that tells it from a gone document. */
+    @Test
+    void update_outdatedSave_isRefusedWithAConflict() {
+        Application stored = appBuilder(APP_ID, dsl()).applicationStatus(ApplicationStatus.NORMAL).build();
+        stubUpdate(stored);
+        when(applicationService.updateEditingDslInOrder(eq(APP_ID), any(Application.class), eq(SAVE_MARKER))).thenReturn(Mono.just(false));
+
+        StepVerifier.create(service.update(APP_ID, updateRequest(dsl("ui", dsl()), ApplicationStatus.NORMAL), false, SAVE_MARKER))
+                .expectErrorSatisfies(error -> {
+                    assertBizError(error, BizError.EDITING_DSL_OUTDATED, MSG_EDITING_DSL_OUTDATED);
+                    BizException biz = (BizException) error;
+                    say("update outdated save -> HTTP %s code %s", biz.getHttpStatus(), biz.getBizErrorCode());
+                    assertThat(biz.getHttpStatus()).isEqualTo(HTTP_CONFLICT);
+                    assertThat(biz.getBizErrorCode()).isEqualTo(EDITING_DSL_OUTDATED_CODE);
+                })
+                .verify();
+        // the datasource check and the read-back
+        verify(applicationService, times(2)).findById(APP_ID);
+        verify(applicationService, never()).updateById(any(), any());
+    }
+
+    /**
+     * Catches: a document gone at the write answered as an outdated save (409) instead of not found, with or without a marker
+     * (without one the write's answer stays ignored, as before).
+     */
+    @ParameterizedTest(name = "marker={0}")
+    @ValueSource(booleans = {false, true})
+    void update_applicationGoneAtTheWrite_isNotFound(boolean withMarker) {
+        Application stored = appBuilder(APP_ID, dsl()).applicationStatus(ApplicationStatus.NORMAL).build();
+        stubUpdate(stored);
+        BizException gone = new BizException(BizError.NO_RESOURCE_FOUND, MSG_CANT_FIND_APPLICATION, APP_ID);
+        when(applicationService.findById(APP_ID)).thenReturn(Mono.just(stored), Mono.error(gone));
+        // each row uses one of the two writes: the one without a marker, the one with it
+        lenient().when(applicationService.updateById(eq(APP_ID), any(Application.class))).thenReturn(Mono.just(false));
+        lenient().when(applicationService.updateEditingDslInOrder(eq(APP_ID), any(Application.class), any())).thenReturn(Mono.just(false));
+
+        StepVerifier.create(service.update(APP_ID, updateRequest(dsl("ui", dsl()), ApplicationStatus.NORMAL), false,
+                        withMarker ? SAVE_MARKER : null))
+                .expectErrorSatisfies(error -> {
+                    say("update gone at the write marker=%s -> %s", withMarker, ((BizException) error).getError());
+                    assertBizError(error, BizError.NO_RESOURCE_FOUND, MSG_CANT_FIND_APPLICATION);
+                })
+                .verify();
+    }
+
+    /** Catches: a name-only save ordered against the DSL saves. */
+    @Test
+    void update_saveMarkerWithoutDsl_isTheUnconditionalWrite() {
+        Application stored = appBuilder(APP_ID, dsl()).applicationStatus(ApplicationStatus.NORMAL).build();
+        stubUpdate(stored);
+        Application nameOnly = Application.builder().name("renamed").build();
+
+        StepVerifier.create(service.update(APP_ID, nameOnly, false, SAVE_MARKER)).expectNextCount(1).verifyComplete();
+
+        verify(applicationService).updateById(eq(APP_ID), any(Application.class));
+        verify(applicationService, never()).updateEditingDslInOrder(any(), any(), any());
+        say("update with a marker and no DSL -> the plain write");
     }
 
     private Application requestWithDatasources(String... datasourceIds) {
@@ -1175,7 +1259,7 @@ class ApplicationApiServiceImplBranchesTest {
                     .thenReturn(Flux.fromIterable(noneExistIds));
         }
 
-        Mono<ApplicationView> result = service.update(APP_ID, requestWithDatasources(usedIds), false);
+        Mono<ApplicationView> result = service.update(APP_ID, requestWithDatasources(usedIds), false, null);
 
         if (allowed) {
             StepVerifier.create(result).expectNextCount(1).verifyComplete();
