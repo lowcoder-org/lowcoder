@@ -17,6 +17,9 @@ import org.lowcoder.api.util.GidService;
 import org.lowcoder.domain.application.model.Application;
 import org.lowcoder.domain.application.model.ApplicationRequestType;
 import org.lowcoder.domain.application.model.ApplicationStatus;
+import org.lowcoder.domain.application.model.EditingDslSaveMarker;
+import org.lowcoder.sdk.exception.BizError;
+import org.lowcoder.sdk.exception.BizException;
 import org.lowcoder.domain.application.service.ApplicationRecordService;
 import org.lowcoder.domain.permission.model.ResourceRole;
 import org.mockito.Mockito;
@@ -28,6 +31,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.when;
 
@@ -43,6 +47,8 @@ class ApplicationEndpointsTest {
     private static final String TEST_APPLICATION_ID = "test-app-id";
     private static final String TEST_ORGANIZATION_ID = "test-org-id";
     private static final String TEST_TEMPLATE_ID = "template-123";
+    private static final String SAVE_SESSION = "0b6c1f3e-9d2a-4c57-8e41-7a5d3f9b2c10";
+    private static final long SAVE_SEQUENCE = 5L;
 
     @BeforeEach
     void setUp() {
@@ -1044,10 +1050,10 @@ class ApplicationEndpointsTest {
         Application mockApplication = createMockApplication();
         when(applicationApiService.getEditingApplication(TEST_APPLICATION_ID, true))
                 .thenReturn(Mono.just(mockApplicationView));
-        when(applicationApiService.update(TEST_APPLICATION_ID, mockApplication, null))
+        when(applicationApiService.update(TEST_APPLICATION_ID, mockApplication, null, null))
                 .thenReturn(Mono.just(mockApplicationView));
 
-        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, null);
+        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, null, null, null);
 
         StepVerifier.create(result)
                 .expectNextMatches(response -> {
@@ -1066,11 +1072,11 @@ class ApplicationEndpointsTest {
         Application mockApplication = createMockApplication();
         when(applicationApiService.getEditingApplication(TEST_APPLICATION_ID, true))
                 .thenReturn(Mono.just(mockApplicationView));
-        when(applicationApiService.update(TEST_APPLICATION_ID, mockApplication, true))
+        when(applicationApiService.update(TEST_APPLICATION_ID, mockApplication, true, null))
                 .thenReturn(Mono.just(mockApplicationView));
 
         // Test the controller method directly
-        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, true);
+        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, true, null, null);
 
         // Verify the result
         StepVerifier.create(result)
@@ -1083,6 +1089,40 @@ class ApplicationEndpointsTest {
                 .verifyComplete();
     }
 
+    /** Both save order parameters reach the service as one marker; neither as null; one alone is refused before the service. */
+    @Test
+    void update_passesTheParsedSaveMarker() {
+        ApplicationView mockApplicationView = createMockApplicationView();
+        Application mockApplication = createMockApplication();
+        when(applicationApiService.getEditingApplication(TEST_APPLICATION_ID, true))
+                .thenReturn(Mono.just(mockApplicationView));
+        when(applicationApiService.update(eq(TEST_APPLICATION_ID), eq(mockApplication), any(), any()))
+                .thenReturn(Mono.just(mockApplicationView));
+        EditingDslSaveMarker expected = new EditingDslSaveMarker(SAVE_SESSION, SAVE_SEQUENCE);
+
+        StepVerifier.create(controller.update(TEST_APPLICATION_ID, mockApplication, null, SAVE_SESSION, Long.toString(SAVE_SEQUENCE)))
+                .expectNextCount(1).verifyComplete();
+        Mockito.verify(applicationApiService).update(TEST_APPLICATION_ID, mockApplication, null, expected);
+        System.out.println("[ApplicationEndpointsTest] both parameters -> marker " + expected);
+
+        StepVerifier.create(controller.update(TEST_APPLICATION_ID, mockApplication, null, null, null))
+                .expectNextCount(1).verifyComplete();
+        Mockito.verify(applicationApiService).update(TEST_APPLICATION_ID, mockApplication, null, null);
+        System.out.println("[ApplicationEndpointsTest] no parameters -> null marker");
+
+        Mockito.clearInvocations(applicationApiService);
+        when(applicationApiService.getEditingApplication(TEST_APPLICATION_ID, true))
+                .thenReturn(Mono.just(mockApplicationView));
+        StepVerifier.create(controller.update(TEST_APPLICATION_ID, mockApplication, null, SAVE_SESSION, null))
+                .expectErrorSatisfies(error -> {
+                    System.out.println("[ApplicationEndpointsTest] session alone -> " + error);
+                    assertThat(error).isInstanceOfSatisfying(BizException.class,
+                            biz -> assertThat(biz.getError()).isEqualTo(BizError.EDITING_DSL_SAVE_MARKER_INVALID));
+                })
+                .verify();
+        Mockito.verify(applicationApiService, Mockito.never()).update(anyString(), any(), any(), any());
+    }
+
     @Test
     void testUpdate_serviceError() {
         // Mock service error
@@ -1091,7 +1131,7 @@ class ApplicationEndpointsTest {
                 .thenReturn(Mono.error(new RuntimeException("Application not found")));
 
         // Test the controller method directly
-        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, null);
+        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, null, null, null);
 
         // Verify the error is propagated
         StepVerifier.create(result)
@@ -1106,11 +1146,11 @@ class ApplicationEndpointsTest {
         Application mockApplication = createMockApplication();
         when(applicationApiService.getEditingApplication(TEST_APPLICATION_ID, true))
                 .thenReturn(Mono.just(mockApplicationView));
-        when(applicationApiService.update(TEST_APPLICATION_ID, mockApplication, null))
+        when(applicationApiService.update(TEST_APPLICATION_ID, mockApplication, null, null))
                 .thenReturn(Mono.error(new RuntimeException("Update operation failed")));
 
         // Test the controller method directly
-        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, null);
+        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, null, null, null);
 
         // Verify the error is propagated
         StepVerifier.create(result)

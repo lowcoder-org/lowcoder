@@ -149,7 +149,7 @@ public class ApplicationApiServiceIntegrationTest {
                             .editingApplicationDSL(applicationView.getApplicationDSL())
                             .name("app03")
                             .build();
-                    return applicationApiService.update(applicationView.getApplicationInfoView().getApplicationId(), application, false);
+                    return applicationApiService.update(applicationView.getApplicationInfoView().getApplicationId(), application, false, null);
                 });
 
         StepVerifier.create(applicationViewMono)
@@ -157,6 +157,32 @@ public class ApplicationApiServiceIntegrationTest {
                         && bizException.getError() == BizError.NOT_AUTHORIZED
                         && bizException.getMessageKey().equals("APPLICATION_EDIT_ERROR_LACK_OF_DATASOURCE_PERMISSIONS"))
                 .verify();
+    }
+
+    /**
+     * The partial write of {@link ApplicationService#updateLastEditedAt} against a real MongoDB: true for a stored
+     * application, false for an unknown id, and the DSL of the application stays as it was.
+     */
+    @Test
+    @WithMockUser
+    public void testUpdateLastEditedAtAnswersWhetherTheApplicationWasFoundAndKeepsTheDsl() {
+        Map<String, Object> dsl = Map.of("comp", "kept");
+        Mono<String> applicationIdMono = applicationApiService.create(new CreateApplicationRequest("org01", null, "app1", ApplicationType.APPLICATION.getValue(), dsl, null, null, null))
+                .map(applicationView -> applicationView.getApplicationInfoView().getApplicationId())
+                .cache();
+
+        StepVerifier.create(applicationIdMono.flatMap(applicationId -> applicationService.updateLastEditedAt(applicationId, Instant.now(), EDITING_USER_ID)))
+                .expectNext(true)
+                .verifyComplete();
+        StepVerifier.create(applicationService.updateLastEditedAt("unknown-application-id", Instant.now(), EDITING_USER_ID))
+                .expectNext(false)
+                .verifyComplete();
+        StepVerifier.create(applicationIdMono.flatMap(applicationId -> applicationApiService.getEditingApplication(applicationId, false)))
+                .assertNext(application -> {
+                    Assertions.assertEquals(EDITING_USER_ID, application.getApplicationInfoView().getEditingUserId());
+                    Assertions.assertEquals(dsl, application.getApplicationDSL());
+                })
+                .verifyComplete();
     }
 
     /**

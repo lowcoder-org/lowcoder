@@ -390,7 +390,7 @@ public class ApplicationApiServiceImpl implements ApplicationApiService {
     }
 
     @Override
-    public Mono<ApplicationView> update(String applicationId, Application application, Boolean updateStatus) {
+    public Mono<ApplicationView> update(String applicationId, Application application, Boolean updateStatus, EditingDslSaveMarker marker) {
         // a status change needs the owner right, like recycle, restore and delete (D-9)
         ResourceAction required = Boolean.TRUE.equals(updateStatus) ? MANAGE_APPLICATIONS : EDIT_APPLICATIONS;
         return (Boolean.TRUE.equals(updateStatus) ? Mono.empty() : checkApplicationStatus(applicationId, NORMAL))
@@ -400,19 +400,28 @@ public class ApplicationApiServiceImpl implements ApplicationApiService {
                 // the organization of the stored application, not of the request body, which the client may leave out
                 .delayUntil(__ -> applicationService.findById(applicationId)
                         .flatMap(stored -> checkDatasourcePermissions(application, stored.getOrganizationId())))
-                .flatMap(permission -> doUpdateApplication(applicationId, application, updateStatus)
+                .flatMap(permission -> doUpdateApplication(applicationId, application, updateStatus, marker)
                         .flatMap(applicationUpdated -> buildView(applicationUpdated, permission.getResourceRole().getValue()).map(appInfoView -> ApplicationView.builder()
                                 .applicationInfoView(appInfoView)
                                 .applicationDSL(applicationUpdated.getEditingApplicationDSL())
                                 .build())));
     }
 
-    private Mono<Application> doUpdateApplication(String applicationId, Application application, Boolean updateStatus) {
+    private Mono<Application> doUpdateApplication(String applicationId, Application application, Boolean updateStatus, EditingDslSaveMarker marker) {
         Application applicationUpdate = Application.builder()
                 .editingApplicationDSL(application.getEditingApplicationDSLOrNull())
                 .name(application.getName())
                 .applicationStatus(Boolean.TRUE.equals(updateStatus) ? application.getApplicationStatus() : null)
                 .build();
+        if (marker != null && applicationUpdate.getEditingApplicationDSLOrNull() != null) {
+            // refused when a save of this editor session with a higher number is held; read back to tell that from a
+            // document that is gone, which stays NO_RESOURCE_FOUND
+            return applicationService.updateEditingDslInOrder(applicationId, applicationUpdate, marker)
+                    .flatMap(written -> applicationService.findById(applicationId)
+                            .flatMap(stored -> written
+                                    ? Mono.just(stored)
+                                    : Mono.<Application>error(new BizException(BizError.EDITING_DSL_OUTDATED, "EDITING_DSL_OUTDATED"))));
+        }
         return applicationService.updateById(applicationId, applicationUpdate)
                 .then(applicationService.findById(applicationId));
     }

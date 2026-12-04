@@ -6,6 +6,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 
+import org.bson.Document;
 import org.bson.types.ObjectId;
 import org.junit.jupiter.api.Test;
 import org.lowcoder.infra.InfraMongoTestConfiguration;
@@ -42,6 +43,11 @@ class MongoUpsertHelperTest {
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final BiRelationBizType BIZ_TYPE = BiRelationBizType.RESOURCE;
     private static final String SOURCE_ID = "sourceId";
+    /** An array field that BiRelation does not declare, the entries appended to it and how many are kept. */
+    private static final String LOG_FIELD = "appendLog";
+    private static final String STEP_FIELD = "step";
+    private static final int APPENDS = 3;
+    private static final int KEPT = 2;
 
     @Autowired
     private MongoUpsertHelper helper;
@@ -158,6 +164,53 @@ class MongoUpsertHelperTest {
         assertThat(reloaded.getUpdatedAt()).isEqualTo(partial.getUpdatedAt().truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
         assertThat(noMatch).isFalse();
         assertThat(reload(other.getId()).getExtParam1()).as("another row keeps its field").isEqualTo("");
+    }
+
+    /**
+     * {@code updateAndAppend} on a row with an array field the entity does not declare: each call writes the partial, stamps
+     * the audit fields as {@code update} does and appends one entry, and the array keeps only the last entries. It answers
+     * whether the query matched (the condition belongs in the query), and writes nothing when it matches no row.
+     */
+    @Test
+    void updateAndAppend_keepsTheLastEntriesStampsTheAuditFieldsAndAnswersWhetherTheQueryMatched() {
+        BiRelation saved = save(source("a"), "old");
+        BiRelation untouched = save(source("b"), "old");
+        int eventsBefore = recorder.events().size();
+        BiRelation lastPartial = null;
+        for (int step = 1; step <= APPENDS; step++) {
+            lastPartial = partial("v" + step);
+            Boolean matched = helper.updateAndAppend(lastPartial, bySource(source("a")), LOG_FIELD, new Document(STEP_FIELD, step), KEPT)
+                    .block(TIMEOUT);
+            assertThat(matched).as("append " + step).isTrue();
+        }
+
+        Document raw = rawRow(saved.getId());
+        List<Integer> steps = raw.getList(LOG_FIELD, Document.class).stream().map(entry -> entry.getInteger(STEP_FIELD)).toList();
+        BiRelation reloaded = reload(saved.getId());
+        System.out.println("[MongoUpsertHelperTest] updateAndAppend kept steps " + steps + ", relation=" + reloaded.getRelation()
+                + ", updatedAt=" + reloaded.getUpdatedAt());
+        assertThat(steps).as("the last " + KEPT + " entries, oldest first").containsExactly(2, 3);
+        assertThat(reloaded.getRelation()).as("the partial is written").isEqualTo("v" + APPENDS);
+        assertThat(reloaded.getState()).as("fields the partial does not carry are kept").isEqualTo("state");
+        assertThat(reloaded.getUpdatedAt()).isEqualTo(lastPartial.getUpdatedAt().truncatedTo(java.time.temporal.ChronoUnit.MILLIS));
+        assertThat(reloaded.getModifiedBy()).isEqualTo(GlobalContext.SYSTEM_USER_ID);
+        assertThat(recorder.events().subList(eventsBefore, recorder.events().size())).hasSize(APPENDS)
+                .allSatisfy(event -> assertThat(event.source()).isInstanceOf(BiRelation.class));
+        assertThat(recorder.events().get(recorder.events().size() - 1).source()).isSameAs(lastPartial);
+
+        BiRelation noMatchPartial = partial("never");
+        Boolean noMatch = helper.updateAndAppend(noMatchPartial, bySource(source("missing")), LOG_FIELD, new Document(STEP_FIELD, 99), KEPT)
+                .block(TIMEOUT);
+        System.out.println("[MongoUpsertHelperTest] updateAndAppend with a query that matches nothing -> " + noMatch);
+        assertThat(noMatch).isFalse();
+        assertThat(reload(untouched.getId()).getRelation()).isEqualTo("old");
+        assertThat(rawRow(untouched.getId()).get(LOG_FIELD)).as("no row was written").isNull();
+        assertThat(count(source("missing"))).isZero();
+    }
+
+    private Document rawRow(String id) {
+        return template.findOne(new Query(Criteria.where("_id").is(new ObjectId(id))), Document.class, template.getCollectionName(BiRelation.class))
+                .block(TIMEOUT);
     }
 
     @Test
