@@ -64,7 +64,7 @@ import { selectCompModifierKeyPressed } from "util/keyUtils";
 import { defaultLayout, GridItemComp, GridItemDataType } from "../gridItemComp";
 import { ThemeContext } from "comps/utils/themeContext";
 import { defaultTheme } from "@lowcoder-ee/constants/themeConstants";
-import { ExpandViewContext } from "../tableComp/expansionControl";
+import { ExpandViewContext } from "../tableComp/tableContext";
 
 const childrenMap = {
   layout: valueComp<Layout>({}),
