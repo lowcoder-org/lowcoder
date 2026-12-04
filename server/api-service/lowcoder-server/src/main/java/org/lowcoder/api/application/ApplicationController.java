@@ -127,10 +127,12 @@ public class ApplicationController implements ApplicationEndpoints {
     @Override
     public Mono<ResponseView<ApplicationView>> update(@PathVariable String applicationId,
             @RequestBody Application newApplication,
-            @RequestParam(required = false) Boolean updateStatus) {
+            @RequestParam(required = false) Boolean updateStatus,
+            @RequestParam(required = false) String editingDslSession,
+            @RequestParam(required = false) String editingDslSequence) {
         return gidService.convertApplicationIdToObjectId(applicationId).flatMap(appId ->
                 applicationApiService.getEditingApplication(appId, true).flatMap(originalApplicationView ->
-                    applicationApiService.update(appId, newApplication, updateStatus)
+                    applicationApiService.update(appId, newApplication, updateStatus, org.lowcoder.domain.application.model.EditingDslSaveMarker.parse(editingDslSession, editingDslSequence))
                         .delayUntil(applicationView -> businessEventPublisher.publishApplicationCommonEvent(originalApplicationView, applicationView, APPLICATION_UPDATE))
                         .map(ResponseView::success)));
     }

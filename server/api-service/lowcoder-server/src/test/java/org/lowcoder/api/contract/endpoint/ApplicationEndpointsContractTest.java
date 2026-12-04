@@ -37,6 +37,7 @@ import org.lowcoder.domain.application.model.ApplicationRequestType;
 import org.lowcoder.domain.application.model.ApplicationStatus;
 import org.lowcoder.domain.application.model.ApplicationType;
 import org.lowcoder.domain.application.model.ApplicationVersion;
+import org.lowcoder.domain.application.model.EditingDslSaveMarker;
 import org.lowcoder.domain.application.service.ApplicationRecordService;
 import org.lowcoder.domain.permission.model.ResourceRole;
 import org.lowcoder.infra.constant.NewUrl;
@@ -59,6 +60,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -115,6 +117,11 @@ class ApplicationEndpointsContractTest {
     /** Matches {@code GroupView.groupName} ignoring case, and not {@code OrgMemberView.name}. */
     static final String GROUP_SEARCH = "groupview.GROUPNAME";
     static final String TRUE = "true";
+    /** The save order query parameters of the editor's save and a valid value of each. */
+    static final String SESSION_PARAM = "editingDslSession";
+    static final String SEQUENCE_PARAM = "editingDslSequence";
+    static final String SAVE_SESSION = "0b6c1f3e-9d2a-4c57-8e41-7a5d3f9b2c10";
+    static final String SAVE_SEQUENCE = "5";
     /** NEW-4: the message key of the editing view's refusal of a user outside the application's org. */
     static final String INSUFFICIENT_PERMISSION_KEY = "INSUFFICIENT_PERMISSION";
     /** The business events are fire-and-forget {@code Mono<Void>}s; their mock completes empty. */
@@ -257,7 +264,7 @@ class ApplicationEndpointsContractTest {
         Mockito.verify(applicationApiService, Mockito.never()).recycle(anyString());
         Mockito.verify(applicationApiService, Mockito.never()).restore(anyString());
         Mockito.verify(applicationApiService, Mockito.never()).delete(anyString());
-        Mockito.verify(applicationApiService, Mockito.never()).update(anyString(), any(), any());
+        Mockito.verify(applicationApiService, Mockito.never()).update(anyString(), any(), any(), any());
         System.out.println("[ApplicationEndpointsContractTest] NEW-4 " + method + " with a refused preflight -> 403, operation not called");
     }
 
@@ -279,15 +286,56 @@ class ApplicationEndpointsContractTest {
     @Test
     void update() {
         stubOriginalView();
-        Mockito.when(applicationApiService.update(eq(APPLICATION_ID), any(), eq(Boolean.TRUE))).thenReturn(Mono.just(ApplicationSamples.applicationView()));
+        Mockito.when(applicationApiService.update(eq(APPLICATION_ID), any(), eq(Boolean.TRUE), any())).thenReturn(Mono.just(ApplicationSamples.applicationView()));
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "update", Map.of("updateStatus", TRUE),
                     EndpointContract.d1(Application.class), APPLICATION_ID);
             EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(EndpointContract.s1(ApplicationView.class)));
             ArgumentCaptor<Application> application = ArgumentCaptor.forClass(Application.class);
-            Mockito.verify(applicationApiService).update(eq(APPLICATION_ID), application.capture(), eq(Boolean.TRUE));
+            Mockito.verify(applicationApiService).update(eq(APPLICATION_ID), application.capture(), eq(Boolean.TRUE), isNull());
             PayloadAssertions.assertBindsTo(PayloadSamples.of(Application.class), application.getValue());
         }
+    }
+
+    /** Both save order parameters reach the service as one parsed marker, and the request still answers its view. */
+    @Test
+    void update_withASaveMarker() {
+        stubOriginalView();
+        Mockito.when(applicationApiService.update(eq(APPLICATION_ID), any(), any(), any())).thenReturn(Mono.just(ApplicationSamples.applicationView()));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "update",
+                    Map.of(SESSION_PARAM, SAVE_SESSION, SEQUENCE_PARAM, SAVE_SEQUENCE), EndpointContract.d1(Application.class), APPLICATION_ID);
+            EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(EndpointContract.s1(ApplicationView.class)));
+            ArgumentCaptor<EditingDslSaveMarker> marker = ArgumentCaptor.forClass(EditingDslSaveMarker.class);
+            Mockito.verify(applicationApiService).update(eq(APPLICATION_ID), any(), any(), marker.capture());
+            System.out.println("[ApplicationEndpointsContractTest] save marker reached the service: " + marker.getValue());
+            assertThat(marker.getValue()).isEqualTo(new EditingDslSaveMarker(SAVE_SESSION, Long.parseLong(SAVE_SEQUENCE)));
+        }
+    }
+
+    /**
+     * A save marker that is not both parameters, valid: HTTP 400 with code 5311 (not the 500 of a request parameter that fails
+     * conversion), nothing written, whatever the body.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"sessionOnly", "sequenceOnly", "bothEmpty", "sequenceNotANumber", "sequenceNegative"})
+    void update_withAnInvalidSaveMarker(String kind) {
+        stubOriginalView();
+        Map<String, String> query = switch (kind) {
+            case "sessionOnly" -> Map.of(SESSION_PARAM, SAVE_SESSION);
+            case "sequenceOnly" -> Map.of(SEQUENCE_PARAM, SAVE_SEQUENCE);
+            case "bothEmpty" -> Map.of(SESSION_PARAM, "", SEQUENCE_PARAM, "");
+            case "sequenceNotANumber" -> Map.of(SESSION_PARAM, SAVE_SESSION, SEQUENCE_PARAM, "abc");
+            case "sequenceNegative" -> Map.of(SESSION_PARAM, SAVE_SESSION, SEQUENCE_PARAM, "-1");
+            default -> throw new IllegalArgumentException(kind);
+        };
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "update", query, EndpointContract.d1(Application.class), APPLICATION_ID);
+            System.out.println("[ApplicationEndpointsContractTest] save marker " + kind + " " + query + " -> " + result.getStatus().value());
+            assertThat(result.getStatus().value()).as("not the 500 of a failed parameter conversion").isEqualTo(HttpStatus.BAD_REQUEST.value());
+            EndpointContract.assertBizError(result, BizError.EDITING_DSL_SAVE_MARKER_INVALID, "EDITING_DSL_SAVE_MARKER_INVALID");
+        }
+        Mockito.verify(applicationApiService, Mockito.never()).update(anyString(), any(), any(), any());
     }
 
     /** With a body and a latest record: the body is passed on as it is; the record's patch version is incremented. */

@@ -183,7 +183,7 @@ class ApplicationKeyResolutionIntegrationTest {
                 .editingApplicationDSL(new HashMap<>(Map.of(DSL_KEY, new HashMap<String, Object>()))).build();
         say("E4 X=%s (foreign) Y=%s (org01, slug = X.id)", x.getId(), y.getId());
 
-        Throwable error = outcomeError(() -> applicationApiService.update(x.getId(), patch, KEEP_STATUS));
+        Throwable error = outcomeError(() -> applicationApiService.update(x.getId(), patch, KEEP_STATUS, null));
 
         assertNotAuthorized("E4 update of " + x.getId(), error);
         assertThat(storedName(x)).as("E4 stored name of X").isEqualTo(NAME_PREFIX + "E4-X");
