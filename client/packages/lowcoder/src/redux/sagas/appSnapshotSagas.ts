@@ -13,7 +13,7 @@ import {
   FetchSnapshotsPayload,
   RecoverSnapshotPayload,
 } from "redux/reduxActions/appSnapshotActions";
-import ApplicationApi, { ApplicationResp } from "api/applicationApi";
+import ApplicationApi, { ApplicationResp, nextEditingDslSaveMarker } from "api/applicationApi";
 import { ApiResponse } from "api/apiResponses";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 
@@ -111,7 +111,8 @@ export function* recoverAppSnapshotSaga(action: ReduxAction<RecoverSnapshotPaylo
         {
           applicationId: applicationId,
           editingApplicationDSL: response.data.data.applicationsDsl as object,
-        }
+        },
+        nextEditingDslSaveMarker()
       );
       if (validateResponse(updateResp)) {
         window.location.reload();

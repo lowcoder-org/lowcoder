@@ -33,15 +33,15 @@ export const MODULE_SCENARIO = {
 
 /** `actionTimeout` of the module specs that drive the editor: a stuck click fails in this time, not at the test timeout. */
 export const MODULE_ACTION_TIMEOUT_MS = 10_000;
-/** The time limit of the specs that save through the editor (retried once by D-3 retry). */
+/** The time limit of the specs that save through the editor: the editor steps and the handler retry. */
 export const EDITOR_SAVE_SPEC_TIMEOUT_MS = 180_000;
-/** Annotation type of M3's handler retry (the D-3 retry's is `D3_RETRY_ANNOTATION`); the PR lists every one of the gate runs. */
+/** Annotation type of M3's handler retry; a gate run counts it. */
 export const HANDLER_RETRY_ANNOTATION = "handler retry";
-/** Handler retries of one M3 test, over all its D-3 attempts: at most one per test. */
+/** Handler retries of one M3 test: at most one per test. */
 export const HANDLER_RETRY_LIMIT = 1;
 
 /**
- * The handler-retry budget of one test: counted over the whole test, so the fresh app of a D-3 retry does not reset it.
+ * The handler-retry budget of one test: counted over the whole test.
  * A step-4 failure after the budget is spent fails the test instead of starting another retry.
  */
 export class HandlerRetryBudget {

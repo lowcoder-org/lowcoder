@@ -194,12 +194,6 @@ export const NEW_USER_GUIDANCE_STATUS = "newUserGuidance";
 /** The `example.test` domain cannot receive mail (RFC 2606). */
 export const TEST_EMAIL_DOMAIN = "example.test";
 
-/**
- * Annotation type of a test that lost an editor save (defect D-3) and redid its steps on a fresh app. The
- * D-3 threshold reporter counts the tests that carry it (src/reporters/d3-threshold-reporter.ts).
- */
-export const D3_RETRY_ANNOTATION = "D-3 retry";
-
 export const TAGS = {
   SMOKE: "@smoke",
   CORE: "@core",
@@ -308,6 +302,24 @@ export const SUPER_ADMIN_ENV = {
 export const GRID_SETTLE_MS = 1500;
 
 export const SAVE_POLL_TIMEOUT_MS = 20_000;
+/**
+ * How long the editor holds a change of the app before it hands it to the save (the 1 s throttle of `useSaveComp`,
+ * `client/packages/lowcoder/src/pages/editor/appEditorInternal.tsx`). A test that waits for "nothing is sent" waits
+ * two of these.
+ */
+export const EDITOR_SAVE_THROTTLE_MS = 1_000;
+/** The notice the editor shows while a change is not saved yet (`api.editingDslNotSaved` of the English locale). */
+export const EDITOR_SAVE_RETRY_NOTICE = "Your latest changes are not saved yet";
+/** The status a route answers to make a save fail in a way that is sent again (500 or more). */
+export const SAVE_FAILURE_STATUS = 503;
+/**
+ * The status and the code of the server's refusal of a save that reaches it after a newer save of the same editor page
+ * (`EDITING_DSL_OUTDATED`, `BizError.java`).
+ */
+export const EDITING_DSL_OUTDATED_STATUS = 409;
+export const EDITING_DSL_OUTDATED_CODE = 5310;
+/** The query parameter of the editor's save that carries the number of the save within its page load (`editingDslSequence`). */
+export const EDITING_DSL_SEQUENCE_PARAM = "editingDslSequence";
 export const INSERT_PANEL_TIMEOUT_MS = 30_000;
 export const INSERT_PANEL_ATTEMPT_TIMEOUT_MS = 3_000;
 

@@ -3,6 +3,7 @@ import ApplicationApi, {
   ApplicationResp,
   AppPermissionResponse,
   HomeDataResponse,
+  nextEditingDslSaveMarker,
 } from "api/applicationApi";
 import { AxiosResponse } from "axios";
 import {
@@ -12,7 +13,8 @@ import {
   ReduxActionWithCallbacks,
 } from "constants/reduxActionConstants";
 import log from "loglevel";
-import { all, call, put, takeLatest } from "redux-saga/effects";
+import { buffers, Channel } from "redux-saga";
+import { actionChannel, all, call, delay, flush, fork, put, race, take, takeLatest } from "redux-saga/effects";
 import {
   CreateApplicationPayload,
   DeleteApplicationPayload,
@@ -31,7 +33,7 @@ import { doValidResponse, validateResponse } from "api/apiUtils";
 import { APPLICATION_VIEW_URL, BASE_URL } from "constants/routesURL";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 
-import { SERVER_ERROR_CODES } from "constants/apiConstants";
+import { ERROR_CODES, SERVER_ERROR_CODES } from "constants/apiConstants";
 import history from "util/history";
 import { ApplicationMeta, AppTypeEnum } from "constants/applicationConstants";
 import { trans } from "i18n";
@@ -147,15 +149,159 @@ export function* deleteApplicationSaga(
   }
 }
 
-export function* updateApplicationSaga(action: ReduxAction<UpdateApplicationPayload>) {
+/** The waits before a change that could not be saved is sent again; the last one repeats until it is saved. */
+export const EDITING_DSL_RETRY_DELAYS_MS = [2_000, 4_000, 8_000, 16_000, 30_000];
+/** The one message the editor keeps on screen while a change is unsaved or was refused. */
+export const EDITING_DSL_SAVE_NOTICE_KEY = "editing-dsl-save-notice";
+const HTTP_CLIENT_ERROR_MIN = 400;
+const HTTP_SERVER_ERROR_MIN = 500;
+/** Client errors that say "later": request timeout (408), too early (425) and too many requests (429). */
+const HTTP_TRANSIENT_CLIENT_ERRORS: ReadonlySet<number> = new Set([408, 425, 429]);
+
+export type EditingDslOutcome =
+  | { kind: "saved" }
+  | { kind: "retry" }
+  | { kind: "refused"; message: string }
+  | { kind: "signedOut" };
+
+/**
+ * What an answer of the server (one that was resolved, see `apiFailureResponseInterceptor`) means for a save. Status 500
+ * or more, status 408, 425 and 429, and no answer at all, may pass later and are sent again; any other refusal is not.
+ */
+export function classifyEditingDslAnswer(response: AxiosResponse<ApiResponse> | undefined): EditingDslOutcome {
+  const status = response?.status;
+  if (typeof status === "number" && (status >= HTTP_SERVER_ERROR_MIN || HTTP_TRANSIENT_CLIENT_ERRORS.has(status))) {
+    return { kind: "retry" };
+  }
+  if (!response || (!response.data && typeof status !== "number")) {
+    return { kind: "retry" };
+  }
+  if (typeof status === "number" && status >= HTTP_CLIENT_ERROR_MIN) {
+    return { kind: "refused", message: response.data?.message || response.statusText || String(status) };
+  }
+  if (!response.data) {
+    return { kind: "refused", message: String(status) };
+  }
+  return response.data.success
+    ? { kind: "saved" }
+    : { kind: "refused", message: response.data.message || String(status) };
+}
+
+/** What a rejected save means: a sign-out is not sent again, every other rejection (offline, timeout, 502) is. */
+export function classifyEditingDslFailure(error: any): EditingDslOutcome {
+  return error?.code === ERROR_CODES.REQUEST_NOT_AUTHORISED ? { kind: "signedOut" } : { kind: "retry" };
+}
+
+function* sendEditingDsl(payload: UpdateApplicationPayload) {
   try {
-    const response: AxiosResponse<ApplicationResp> = yield call(
-      ApplicationApi.updateApplication,
-      action.payload
-    );
-    validateResponse(response);
+    const response: AxiosResponse<ApiResponse> = yield call(ApplicationApi.updateApplication, payload, nextEditingDslSaveMarker());
+    return classifyEditingDslAnswer(response);
   } catch (error) {
     log.error("update application error: ", error);
+    return classifyEditingDslFailure(error);
+  }
+}
+
+/**
+ * Sends the DSL of the editor to the server, one request at a time. Only the newest unsent DSL of each application is
+ * kept: every request carries the whole DSL, so a newer one makes an older one pointless. A save that may pass later
+ * (offline, no answer, timeout, status 500 or more, 408, 425 or 429) is sent again after `EDITING_DSL_RETRY_DELAYS_MS` while the tab is
+ * open, behind the changes that arrived meanwhile, with a warning on screen. A refused save (any other status 400 to
+ * 499, or `success: false`) is not sent again: its message stays on screen, and the next change sends the whole DSL.
+ *
+ * Every send, a retry included, carries the next number of this page load's saves, so the server refuses (409) a save that
+ * reaches it after a newer one of the same page load, and that refusal is not sent again.
+ *
+ * Limits: nothing is kept across a reload or a closed tab, the public editor's `public_app` is never sent, and a request
+ * of another tab or of an earlier page load that commits late is not ordered against this tab's saves.
+ */
+export function* saveEditingDslSaga() {
+  const channel: Channel<ReduxAction<UpdateApplicationPayload>> = yield actionChannel(
+    ReduxActionTypes.UPDATE_APPLICATION,
+    buffers.expanding()
+  );
+  const unsent = new Map<string, UpdateApplicationPayload>();
+  const failed = new Map<string, UpdateApplicationPayload>();
+  let failures = 0;
+  let retryAt = 0;
+
+  const add = (action: ReduxAction<UpdateApplicationPayload>) => {
+    const payload = action.payload;
+    if (payload.applicationId === PUBLIC_APP_ID) {
+      return;
+    }
+    failed.delete(payload.applicationId);
+    unsent.set(payload.applicationId, payload);
+  };
+  // The notice and the backoff end only when no application is left unsaved: a retry sends the failed ones together, so
+  // the first success of a batch may leave others waiting in `unsent`.
+  const closeNotice = () => {
+    if (failed.size === 0 && unsent.size === 0) {
+      failures = 0;
+      messageInstance.destroy(EDITING_DSL_SAVE_NOTICE_KEY);
+    }
+  };
+
+  while (true) {
+    if (unsent.size === 0 && failed.size === 0) {
+      add(yield take(channel));
+    }
+    const arrived: ReduxAction<UpdateApplicationPayload>[] = yield flush(channel);
+    arrived.forEach(add);
+    if (unsent.size === 0 && failed.size === 0) {
+      continue;
+    }
+
+    if (unsent.size === 0) {
+      const wait = Math.max(0, retryAt - Date.now());
+      const winner: { action?: ReduxAction<UpdateApplicationPayload> } = yield race({
+        action: take(channel),
+        waited: delay(wait),
+      });
+      if (winner.action) {
+        add(winner.action);
+        continue;
+      }
+      failed.forEach((payload, applicationId) => unsent.set(applicationId, payload));
+      failed.clear();
+    }
+
+    const [applicationId, payload] = unsent.entries().next().value as [string, UpdateApplicationPayload];
+    unsent.delete(applicationId);
+    const outcome: EditingDslOutcome = yield call(sendEditingDsl, payload);
+    const arrivedDuring: ReduxAction<UpdateApplicationPayload>[] = yield flush(channel);
+    arrivedDuring.forEach(add);
+
+    switch (outcome.kind) {
+      case "saved":
+        closeNotice();
+        break;
+      case "refused":
+        messageInstance.open({
+          key: EDITING_DSL_SAVE_NOTICE_KEY,
+          duration: 0,
+          type: "error",
+          content: trans("api.editingDslRefused", { message: outcome.message }),
+        });
+        break;
+      case "retry": {
+        const retryDelay = EDITING_DSL_RETRY_DELAYS_MS[Math.min(failures, EDITING_DSL_RETRY_DELAYS_MS.length - 1)];
+        failures += 1;
+        retryAt = Date.now() + retryDelay;
+        if (!unsent.has(applicationId)) {
+          failed.set(applicationId, payload);
+        }
+        messageInstance.open({
+          key: EDITING_DSL_SAVE_NOTICE_KEY,
+          duration: 0,
+          type: "warning",
+          content: trans("api.editingDslNotSaved"),
+        });
+        break;
+      }
+      case "signedOut":
+        break;
+    }
   }
 }
 
@@ -446,7 +592,7 @@ export default function* applicationSagas() {
     takeLatest(ReduxActionTypes.FETCH_HOME_DATA, fetchHomeDataSaga),
     takeLatest(ReduxActionTypes.CREATE_APPLICATION_INIT, createApplicationSaga),
     takeLatest(ReduxActionTypes.DELETE_APPLICATION_INIT, deleteApplicationSaga),
-    takeLatest(ReduxActionTypes.UPDATE_APPLICATION, updateApplicationSaga),
+    fork(saveEditingDslSaga),
     takeLatest(ReduxActionTypes.UPDATE_APPLICATION_META, updateApplicationMetaSaga),
     takeLatest(ReduxActionTypes.PUBLISH_APPLICATION, publishApplicationSaga),
     takeLatest(ReduxActionTypes.FETCH_APP_PERMISSIONS, fetchApplicationPermissions),

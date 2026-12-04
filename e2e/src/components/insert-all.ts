@@ -26,11 +26,11 @@ export function testIdOf(compType: string): string {
   return `probe-${compType}`;
 }
 
-/** The editor did not save the dropped component within `SAVE_POLL_TIMEOUT_MS`: defect D-3, the caller may retry once. */
+/** The editor did not save the dropped component within `SAVE_POLL_TIMEOUT_MS`. */
 export class SavedDslTimeoutError extends Error {
   constructor(appId: string, compType: string, timeoutMs: number) {
     super(
-      `app ${appId}: the saved DSL did not hold a ${compType} within ${timeoutMs} ms of the drop (the editor's autosave was lost, defect D-3)`,
+      `app ${appId}: the saved DSL did not hold a ${compType} within ${timeoutMs} ms of the drop (the editor's autosave did not send it)`,
     );
     this.name = "SavedDslTimeoutError";
   }

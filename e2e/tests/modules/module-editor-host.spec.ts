@@ -1,6 +1,6 @@
 import type { Page, TestInfo } from "@playwright/test";
 import { createApp, createModule, getAppDsl, publishApp, updateApp } from "../../src/api/client";
-import { D3_RETRY_ANNOTATION, TAGS } from "../../src/constants";
+import { TAGS } from "../../src/constants";
 import { appDsl, tempState, text } from "../../src/dsl/builders";
 import { expect, test } from "../../src/fixtures";
 import { expectTextStays } from "../../src/logic/helpers";
@@ -29,12 +29,12 @@ const HOST_STATE_TEXT_ID_NAME = "tState";
 const TEXT_GAP_ROWS = 2;
 const TEXT_HEIGHT_ROWS = 5;
 
-// M3 saves through the editor, so it carries the D-3 retry and the handler retry and no Playwright retry (the config adds
-// one under CI, which would multiply the documented ones). The longer limit holds two attempts and the handler retry.
+// M3 saves through the editor, so it carries the handler retry and no Playwright retry (the config adds one under CI,
+// which would multiply the documented ones). The longer limit holds the editor steps and the handler retry.
 test.describe.configure({ retries: 0, timeout: EDITOR_SAVE_SPEC_TIMEOUT_MS });
 test.use({ actionTimeout: MODULE_ACTION_TIMEOUT_MS });
 
-// The D-3 gate counts the retry annotations of the repeated runs, and the reporters of a shared checkout
+// The handler retry is the only annotation a gate run counts, and the reporters of a shared checkout
 // overwrite each other's files: every run prints its own, one line per annotation.
 test.afterEach(({}, testInfo) => {
   for (const { type, description } of testInfo.annotations) {
@@ -47,7 +47,7 @@ function annotate(testInfo: TestInfo, type: string, description: string): void {
   testInfo.annotations.push({ type, description });
 }
 
-/** Thrown when the handler's save is still missing after the one handler retry: fails the test, no D-3 retry. */
+/** Thrown when the handler's save is still missing after the one handler retry: fails the test. */
 class HandlerSaveError extends Error {
   constructor(appId: string, cause: string) {
     super(`the saved module2 handler of app ${appId} is not setTempState/${M.STATE}/${M.FIRED_VALUE} after the handler retry: ${cause}`);
@@ -62,18 +62,18 @@ const handlerKey = (instance: Awaited<ReturnType<typeof readSavedInstance>>): st
 const EXPECTED_HANDLER = `setTempState|${M.STATE}|${M.FIRED_VALUE}`;
 
 /**
- * One attempt of the editor steps on a fresh host app. A saved-DSL poll that times out (a lost save, D-3) throws
+ * The editor steps on a fresh host app. A saved-DSL poll that times out (a lost save) throws
  * SavedDslTimeoutError, except the one of the handler (step 4), which belongs to the handler retry.
  */
 async function buildHostInEditor(
   page: Page,
   testInfo: TestInfo,
   retries: HandlerRetryBudget,
-  params: { orgId: string; moduleId: string; attempt: number },
+  params: { orgId: string; moduleId: string },
 ): Promise<string> {
   const { appId } = await createApp(page.request, {
     orgId: params.orgId,
-    name: `e2e-m3-host-${params.attempt}`,
+    name: "e2e-m3-host",
     dsl: appDsl([], { tempStates: [tempState({ id: "s1", name: M.STATE, value: "null" })] }),
   });
   const editor = new EditorPage(page);
@@ -103,7 +103,7 @@ async function buildHostInEditor(
   // 4. its action: set the temporary state. The handler retry owns a failed step and a timeout of this save poll.
   await properties.setTempStateAction(M.STATE, M.FIRED_VALUE, {
     eventName: M.EVENT,
-    // One handler retry per test, over all D-3 attempts: when attempt 1 spent it, a failure here fails the test.
+    // One handler retry per test: once it is spent, a failure here fails the test.
     retryAllowed: retries.available,
     onRetry: (reason) => {
       retries.spend();
@@ -165,17 +165,7 @@ test("a host built in the editor: two module instances, an input, and an event h
   await publishApp(page.request, moduleId);
   const retries = new HandlerRetryBudget();
 
-  // D-3 retry: a lost save redoes the editor steps once on a fresh app; a second lost save fails the test.
-  let appId: string;
-  try {
-    appId = await buildHostInEditor(page, testInfo, retries, { orgId: apiUser.orgId, moduleId, attempt: 1 });
-  } catch (error) {
-    if (!(error instanceof SavedDslTimeoutError)) {
-      throw error;
-    }
-    annotate(testInfo, D3_RETRY_ANNOTATION, `app ${error.appId}: ${error.message}`);
-    appId = await buildHostInEditor(page, testInfo, retries, { orgId: apiUser.orgId, moduleId, attempt: 2 });
-  }
+  const appId = await buildHostInEditor(page, testInfo, retries, { orgId: apiUser.orgId, moduleId });
 
   // The saved DSL (the last poll above guarded this read).
   const first = await readSavedInstance(page.request, appId, M.FIRST_INSTANCE);

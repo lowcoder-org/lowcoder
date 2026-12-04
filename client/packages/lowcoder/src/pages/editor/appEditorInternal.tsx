@@ -28,14 +28,22 @@ import React from "react";
 import { isEqual } from "lodash";
 import { isPublicApplication } from "@lowcoder-ee/redux/selectors/applicationSelector";
 
+/** How long a change of the comp may be held before it is handed to the save saga. */
+const SAVE_THROTTLE_MS = 1000;
+
 /**
- * FIXME: optimize the logic of saving comps
- * compose debounce + throttle
- * make sure savingComps succeed before executing
+ * Hands every change of the comp to the save saga (`saveEditingDslSaga`), which owns delivery and retries.
  *
- * Returns whether the baseline exists: the first comp state seen after mounting is taken as the baseline and is
- * never sent, so an edit that lands before this is true is not saved. It is false while the app is read-only or
- * editing is blocked, because no baseline is taken then.
+ * The baseline is the comp the editor first sees while saving is allowed, read without the throttle: in the normal open
+ * path that is the comp that `init()` produced, and no edit can come before it. Only a later change is sent, so opening
+ * an app sends nothing, and an edit made in the first second is not mistaken for the baseline. A change that the
+ * throttle still holds when the editor is left is sent then.
+ *
+ * Returns whether the baseline exists (false while the app is read-only or editing is blocked).
+ *
+ * Limits: when saving becomes allowed later (the editing lock ended), the baseline is the comp of that moment, so a
+ * change made while saving was off is not sent. After the application id changes, the comp shown for a moment may
+ * still be the previous container's.
  */
 function useSaveComp(
   applicationId: string,
@@ -45,12 +53,19 @@ function useSaveComp(
 ): boolean {
   const originalComp = rootCompInstance?.comp;
   // throttle comp change
-  const comp = useThrottle(originalComp, 1000);
+  const comp = useThrottle(originalComp, SAVE_THROTTLE_MS);
   const dispatch = useDispatch();
-  const [prevComp, setPrevComp] = useState<Comp>();
-  const [prevJsonStr, setPrevJsonStr] = useState<string>();
-  const [prevAppId, setPrevAppId] = useState<string>();
+  const canSave = !readOnly && !blockEditing;
+  const [baselineTaken, setBaselineTaken] = useState(false);
+  const baselineAppIdRef = useRef<string>();
+  const lastQueuedJsonRef = useRef<string>();
+  const latestCompRef = useRef<Comp | null>();
+  const canSaveRef = useRef(canSave);
+  const applicationIdRef = useRef(applicationId);
   const mountedRef = useRef(true);
+  latestCompRef.current = originalComp;
+  canSaveRef.current = canSave;
+  applicationIdRef.current = applicationId;
 
   useEffect(() => {
     return () => {
@@ -58,55 +73,72 @@ function useSaveComp(
     };
   }, []);
 
+  // While saving is off nothing is kept as saved: a change made then is not sent when saving is allowed again, the
+  // comp of that moment becomes the baseline.
   useEffect(() => {
-    if (readOnly || blockEditing || !mountedRef.current) {
+    if (canSave || baselineAppIdRef.current === undefined) {
       return;
     }
-    if (!comp || comp === prevComp) {
-      return;
-    }
+    baselineAppIdRef.current = undefined;
+    setBaselineTaken(false);
+  }, [canSave]);
 
+  // The baseline: the first comp seen while saving is allowed, before the throttle can delay it.
+  useEffect(() => {
+    if (!canSave || !mountedRef.current || !originalComp || !applicationId) {
+      return;
+    }
+    if (baselineAppIdRef.current === applicationId) {
+      return;
+    }
+    lastQueuedJsonRef.current = JSON.stringify(originalComp.toJsonValue());
+    baselineAppIdRef.current = applicationId;
+    setBaselineTaken(true);
+  }, [originalComp, applicationId, canSave]);
+
+  useEffect(() => {
+    if (!canSave || !mountedRef.current || !comp || baselineAppIdRef.current !== applicationId) {
+      return;
+    }
     const curJson = comp.toJsonValue();
     const curJsonStr = JSON.stringify(curJson);
-
-    if (!Boolean(prevAppId) && Boolean(applicationId)) {
-      return setPrevAppId(applicationId);
-    }
-    if (prevAppId !== applicationId) {
-      return setPrevAppId(applicationId);
-    }
-    if (!Boolean(prevJsonStr) && Boolean(curJsonStr)) {
-      setPrevComp(comp)
-      return setPrevJsonStr(curJsonStr);
-    }
-    if (prevJsonStr === curJsonStr) {
+    if (curJsonStr === lastQueuedJsonRef.current) {
       return;
     }
-
-    // the first time is a normal change, the latter is the manual update
-    if (prevComp && mountedRef.current) {
-      dispatch(
-        updateApplication({
-          applicationId: applicationId,
-          editingApplicationDSL: curJson as object,
-        })
-      );
-      // save to local
-      localEnv() && saveMainComp(curJson);
-    }
-    setPrevComp(comp);
-    setPrevJsonStr(curJsonStr);
-    setPrevAppId(applicationId);
-  }, [comp, applicationId, readOnly, dispatch, blockEditing, prevComp, prevJsonStr, prevAppId]);
+    dispatch(
+      updateApplication({
+        applicationId: applicationId,
+        editingApplicationDSL: curJson as object,
+      })
+    );
+    // save to local
+    localEnv() && saveMainComp(curJson);
+    lastQueuedJsonRef.current = curJsonStr;
+  }, [comp, applicationId, canSave, dispatch]);
 
   useUnmount(() => {
-    setPrevComp(undefined);
-    setPrevJsonStr(undefined);
-    setPrevAppId(undefined);
+    const latest = latestCompRef.current;
+    if (!canSaveRef.current || !latest || baselineAppIdRef.current !== applicationIdRef.current) {
+      return;
+    }
+    try {
+      const curJson = latest.toJsonValue();
+      if (JSON.stringify(curJson) !== lastQueuedJsonRef.current) {
+        dispatch(
+          updateApplication({
+            applicationId: applicationIdRef.current,
+            editingApplicationDSL: curJson as object,
+          })
+        );
+      }
+    } catch (error) {
+      // the change the throttle still holds is dropped, as before
+      console.error("saving the last change of the editor failed", error);
+    }
   });
 
   // Saving is off while read-only or blocked, so no edit is saved then, whatever baseline was taken before.
-  return Boolean(prevJsonStr) && !readOnly && !blockEditing;
+  return baselineTaken && canSave;
 }
 
 const exportAppToJson = (appDSL?: any) => {
