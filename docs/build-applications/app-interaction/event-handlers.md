@@ -41,14 +41,16 @@ To control a component, select a component in the **Component** dropdown list an
 Run your own JavaScript code when the event happens.
 
 {% hint style="warning" %}
-`await` cannot be used at the top level of the code: the script fails with a `SyntaxError` ("await is only valid in async functions") and the error shows only in the browser console. To wait for a promise, wrap the code in an async function and call it:
+`await` cannot be used at the top level of the code. The code runs as the body of a function that is not `async`, so `await` there is a `SyntaxError` ("await is only valid in async functions"); the code editor marks it, and the handler does not run. To wait for a promise, wrap the code in an async function, call it, and return the promise it gives, so that the handler finishes when the function does and a failure inside is reported:
 
 ```javascript
-(async () => {
-  await query1.run();
-  input1.setValue(query1.data);
+return (async () => {
+  const data = await query1.run();
+  await input1.setValue(data);
 })();
 ```
+
+`query1.run()` resolves with the data of the query run, so use that value; `query1.data` read afterwards in the same code can still show the value from before the run, because the code sees the values as they were when it started.
 {% endhint %}
 
 ### Set temporary state
