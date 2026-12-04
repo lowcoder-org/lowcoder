@@ -8,7 +8,7 @@ import { ResizeHandleAxis } from "layout/gridLayoutPropTypes";
 import { Layout } from "layout/utils";
 import _ from "lodash";
 import { CompAction, CompActionTypes } from "lowcoder-core";
-import { ReactElement, useId, useMemo } from "react";
+import { ReactElement, useMemo } from "react";
 import { JSONValue } from "util/jsonTypes";
 import { Section, sectionNames } from "lowcoder-design";
 import { getAllCompItems, IContainer } from "../containerBase";
@@ -53,12 +53,6 @@ const moduleContainerId = "moduleContainer";
 function ModuleLayoutView(props: IProps) {
   const { containerSize, containerView, positionParams, onPositionParamsChange, onLayoutChange } =
     props;
-  const reactId = useId();
-  const canvasContainerId = useMemo(
-    () => `module-canvas-${reactId.replace(/:/g, "")}`,
-    [reactId]
-  );
-
   const layout = useMemo(
     () => ({
       [moduleContainerId]: {
@@ -96,7 +90,6 @@ function ModuleLayoutView(props: IProps) {
       dispatch={_.noop}
       onLayoutChange={onLayoutChange}
       extraHeight="0px"
-      canvasContainerId={canvasContainerId}
     />
   );
 }
