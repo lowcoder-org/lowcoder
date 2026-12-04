@@ -5,14 +5,13 @@ import {
   prepareForPublish,
   READY_TEST_ID,
   READY_TEXT,
-  SavedDslTimeoutError,
   testIdOf,
   VIEW_NETWORK_IDLE_TIMEOUT_MS,
   VIEW_OBSERVATION_MS,
   waitForSavedType,
   type SavedDsl,
 } from "../../src/components/insert-all";
-import { D3_RETRY_ANNOTATION, DROP_TARGET, TAGS } from "../../src/constants";
+import { DROP_TARGET, TAGS } from "../../src/constants";
 import { expect, test } from "../../src/fixtures";
 import { AppViewPage } from "../../src/pages/AppViewPage";
 import { EditorPage } from "../../src/pages/EditorPage";
@@ -23,39 +22,23 @@ import { EditorPage } from "../../src/pages/EditorPage";
  * e2e/scripts/run-in-docker.sh --grep @insert-all`. Asserts insertion, save, publish and load, never a component's
  * content (behaviour is S2-S20); the 9 class-C types are included.
  *
- * Defect D-3 (an editor save can be lost even after the readiness marker): a lost save is retried once on a fresh app
- * with the annotation `D-3 retry`; a second lost save fails the test. Playwright's own retries are off here (the
- * config enables one under CI, which would come on top). A run fails when more than half of the file's tests (56 of
- * 112) carry the annotation: no test can see the count, src/reporters/d3-threshold-reporter.ts counts it and fails the run.
+ * The editor sends every change it holds, so a save that does not arrive fails the test. Playwright's own retries are
+ * off here (the config enables one under CI, which would hide a lost save).
  */
 test.describe.configure({ retries: 0, timeout: 180_000 });
-
-/** One attempt is the first save plus the retry after a lost one. */
-const MAX_SAVE_ATTEMPTS = 2;
 
 interface InsertedApp {
   appId: string;
   saved: SavedDsl;
 }
 
-/** Creates an empty app, drops the tile of `compType` in its editor and waits for the saved DSL to hold it (D-3 retry). */
+/** Creates an empty app, drops the tile of `compType` in its editor and waits for the saved DSL to hold it. */
 async function insertAndSave(page: Page, orgId: string, compType: string): Promise<InsertedApp> {
   const editor = new EditorPage(page);
-  for (let attempt = 1; ; attempt += 1) {
-    const { appId } = await createApp(page.request, { orgId, name: `e2e-insert-${compType}-${attempt}` });
-    await editor.open(appId);
-    await editor.dragFromInsertPanel(compType, searchTextOf(compType), DROP_TARGET);
-    try {
-      return { appId, saved: await waitForSavedType(page.request, appId, compType) };
-    } catch (error) {
-      if (!(error instanceof SavedDslTimeoutError) || attempt >= MAX_SAVE_ATTEMPTS) {
-        throw error;
-      }
-      test.info().annotations.push({ type: D3_RETRY_ANNOTATION, description: error.message });
-      // The reporters' stdout is what a gate run counts the retries from (the JUnit file is rewritten by the next run).
-      console.log(`${D3_RETRY_ANNOTATION}: ${compType}: ${error.message}`);
-    }
-  }
+  const { appId } = await createApp(page.request, { orgId, name: `e2e-insert-${compType}` });
+  await editor.open(appId);
+  await editor.dragFromInsertPanel(compType, searchTextOf(compType), DROP_TARGET);
+  return { appId, saved: await waitForSavedType(page.request, appId, compType) };
 }
 
 for (const compType of INSERT_TYPES) {

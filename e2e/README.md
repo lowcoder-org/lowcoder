@@ -114,7 +114,7 @@ lifecycle (insert, save, publish, load) is covered by S1 when `@insert-all` runs
   shared and read-only.
 - **Config** (`playwright.config.ts`): `testDir ./tests`, 4 workers, test timeout 60 s, expect timeout 15 s, viewport
   1600x1000, `fullyParallel`. One global retry exists and only under `CI` (`retries: IS_CI ? 1 : 0`); S1 and M3 switch it
-  off with `test.describe.configure({ retries: 0, ... })`. Reporters: list, html, junit and the D-3 threshold reporter.
+  off with `test.describe.configure({ retries: 0, ... })`. Reporters: list, html, junit and blob.
   `LOWCODER_BASE_URL` is required.
 
 ## Quick start
@@ -188,9 +188,8 @@ E2E_STACK_PROFILE=enterprise e2e/scripts/run-in-docker.sh --repeat-each=10 --wor
 ```
 
 `--workers` only works as a CLI argument: `run-in-docker.sh` does not forward `E2E_WORKERS` into the runner.
-A CLI `--reporter=...` REPLACES the reporters of `playwright.config.ts`, including the D-3 threshold reporter, so a
-real S1 or M3 gate must not use it; a passing run prints `D-3 gate within the limit: ...` on stderr, and a missing line
-means the gate did not run. `--reporter=list` is for `--list` only.
+A CLI `--reporter=...` REPLACES the reporters of `playwright.config.ts` (the html, junit and blob files of the run
+are then not written). `--reporter=list` is for `--list` only.
 
 Tags (`TAGS` in `src/constants.ts`):
 
@@ -252,7 +251,7 @@ repository root paths above.
 ```
 e2e/
   package.json, package-lock.json   @playwright/test 1.64.0, typescript
-  playwright.config.ts              config; grep and grepInvert from src/run-selection.ts; D-3 reporter
+  playwright.config.ts              config; grep and grepInvert from src/run-selection.ts
   tsconfig.json                     strict, noUncheckedIndexedAccess
   client-hooks.patch                test hooks applied to the 3.0.0 client
   scripts/                          run-in-docker.sh, build-e2e-image.sh, app-host.sh, echo-server.js (the HTTP echo sidecar and the mail sink)
@@ -263,7 +262,7 @@ e2e/
   fixtures/dsl/n8n/                 n8nQuery.json (the query the editor saved for "Retrieve all workflows", reduced to type and action) and n8nDatasource.json (the data source form's create body, without workspace, target or key); no id or timestamp of the recording session survives (a unit test checks); a subfolder so the component catalog test does not count them
   fixtures/dsl/plugins/             `<id>/<id>Datasource.json` and `<id>Query.json` per node-service data source plugin (loaders `recordedPluginQuery` and `recordedPluginDatasource`, same reduction and no-session-value rule as `fixtures/dsl/n8n/`); a subfolder so the component catalog test does not count them; recorded so far: `duckdb`, `turso`, `slack`, `gitlab`, `shopify`, `openApi` (its data source body keeps the `extra` the form stored: the spec text and the key field definition), `couchdb` (the form's body with placeholders, `couchdbQuery.json` is the editor's saved `allDBs`, and one query recording per further operation of the CouchDB sidecar tests, `couchdb<Action>Query.json`: Put, Get, Delete, DocPut, DocGet, DocDelete, DocGetAll; recorded in a session on a stack with the sidecar, the data source typed with the sidecar's own host and login, operation picked in the editor's Resource and Operation lists; the field values of every recording are the editor's empty defaults, so no host or login survives), `jira`, `datadog`, `woocommerce`, `supabaseApi`, `lowcoder`, `OpenAI`, `apiTemplate`, `carboneIo`, `uiPath` (their forms have no dynamic config, so the body holds only the typed fields; the queries are the editor's saved defaults for one read-only operation each; `uiPath`'s query is built by hand in the shape the editor saved for the others, because the editor cannot list that plugin's operations, D-71 candidate), `firebird` (the form's body with the sidecar's own host, port, database path and throw-away login, because the host cannot be a placeholder, and the editor's saved query; recorded in a session on a stack with the sidecar), `supabase` (the form's body, and one query recording per action: `supabaseQuery.json` is listBuckets, the others are `supabase<Action>Query.json`: ListObjects, ReadFile, UploadData, DeleteFile, CreateSignedUrl), `dynamodb` and `s3` (the form's body, and one query recording per action because the saved query differs by action: `<id>Query.json` is the editor's default action, the others are `<id><Action>Query.json`, loaded by `recordedPluginQuery(id, "<Action>")`: `dynamodb` Query, Scan, PutItem, GetItem, UpdateItem, DeleteItem, ListTables, CreateTable (the first four were recorded against the echo, the other four in a session on a stack with the DynamoDB Local sidecar: the data source typed with the sidecar's own endpoint and throw-away key, one query per action picked in the editor's Action list; the field values are the editor's defaults, so no host or key survives); `s3` listBuckets, ListObjects, ReadFile, UploadData, DeleteFile)
   src/
-    constants.ts                    TAGS, RUN_FLAGS, D3_RETRY_ANNOTATION, API paths, timeouts with reasons, PRODUCTS, labels
+    constants.ts                    TAGS, RUN_FLAGS, API paths, timeouts with reasons, PRODUCTS, labels
     fixtures.ts                     `test` with networkGuard, apiUser, newUserSession, actor, superAdmin; uniqueEmail
     run-selection.ts                grepInvert from the three opt-in variables, grep from the stack profile
     postgres.ts                     postgresConnection()
@@ -279,7 +278,6 @@ e2e/
     modules/moduleScenario.ts       module scenario DSL, saved-instance polling, HandlerRetryBudget
     security/echo.ts                `echoTargetPath`, `echoReadPrefix`, `echoBaseUrl`, `echoUrlByIp`, `recordsContain` (boolean: never prints the needle), `EchoRecord`, `EchoTarget` (the `echo` fixture)
     security/actors.ts, scene.ts, quarantine.ts, assertions.ts, tokens.ts, super-admin.ts   security helpers (joinWorkspace, makeDeveloper, grantApp, seedPrivateApp, adminOfApiUser, sceneOf, memberOf, roleOf), the quarantine list and `securityCandidateDetails`, `expectAnswer` (status and code), forged, unsigned and wrongly signed API-key tokens, `superAdminCredentials` (reads `SUPER_ADMIN_ENV`); security/enterprise.ts: `enterpriseAdmin` (the admin of the one workspace of the ENTERPRISE stack)
-    reporters/d3-threshold-reporter.ts   fails the run when more than half of S1 or M3 tests carry `D-3 retry`
   tests/                            specs by area (catalogue below)
   evidence/                         git-ignored, local only
   playwright-report/, test-results/ git-ignored output of the last run
@@ -331,7 +329,7 @@ Evidence of the bug-fix branch (2026-11-29, one machine, no result files committ
 |---|---|---|---|
 | smoke/signup.spec.ts | sign-up through the UI lands on the empty app list | @smoke | 1 |
 | smoke/published-view.spec.ts | an API-seeded app renders in the published view | @smoke | 1 |
-| smoke/editor-drag.spec.ts | a component dragged from the insert panel is on the canvas and saved (D-3 prone) | @smoke | 1 |
+| smoke/editor-drag.spec.ts | a component dragged from the insert panel is on the canvas and saved | @smoke | 1 |
 | smoke/network-guard.spec.ts | requests to lowcoder.cloud are blocked, the app is let through | @smoke | 1 |
 | smoke/api-docs.spec.ts | the springdoc OpenAPI document is served anonymously, and the Swagger UI page renders one operation block per operation of it | @smoke | 2 |
 
@@ -364,13 +362,15 @@ Evidence of the bug-fix branch (2026-11-29, one machine, no result files committ
 | apps/app-list-names.spec.ts | what the app list shows, sorts by and searches for an app with a title, the rename dialog's title warning, and the trash search by name (D-101, D-102s) | none | 7 |
 | apps/marketplace-titles.spec.ts | titles in the marketplace: shown, sorted and searched (D-109) | none | 6 |
 
-### editor (10 default, none quarantined)
+### editor (13 default, none quarantined)
 
 | File | Proves | Tags | Tests |
 |---|---|---|---|
 | editor/edit-property.spec.ts | a property edit is shown, saved, survives a reload | @core | 1 |
 | editor/rename-component.spec.ts | rename on canvas, in the saved app, after reload | @core | 1 |
 | editor/move-resize.spec.ts | drag and resize handle are saved | @core | 2 |
+| editor/save-retry.spec.ts | opening the editor sends no save; a save that fails (503 from the app's own origin) is shown with a notice, sent again, saved once it can pass, and the notice goes (D-3) | none | 2 |
+| editor/save-order.spec.ts | a save that the editor gave up on and that reaches the server after a newer save of the same page load is refused (409, code 5310) and the newer app stays stored | none | 1 |
 | editor/js-query.spec.ts | a JS query written in the editor runs | @core | 1 |
 | editor/drop-size.spec.ts | a component dropped right after ready has width above 0 (D-5, regression test) | none | 1 |
 | editor/change-set-field.spec.ts | the change-set field of a query follows the query selected in the editor (D-95) | none | 2 |
@@ -422,7 +422,7 @@ Evidence of the bug-fix branch (2026-11-29, one machine, no result files committ
 |---|---|---|---|
 | modules/module-io-events.spec.ts | M1: two instances of one module: inputs, output, method, event | none | 1 |
 | modules/module-versions.spec.ts | M2: which module version a host shows | none | 2 |
-| modules/module-editor-host.spec.ts | M3: host built in the editor, D-3 retry and handler retry | @slow | 1 |
+| modules/module-editor-host.spec.ts | M3: host built in the editor, handler retry | @slow | 1 |
 | modules/module-helpers.spec.ts | unit tests of `src/modules/moduleScenario.ts` | none | 6 |
 | modules/module-overlays.spec.ts | a drawer or a modal that is open while the editor is, in the editor of a module and, as the control, of an app: the insert panel opens when the Insert tab is clicked, and a pointer on the component list reaches it (D-115: in a module's editor the overlay used to be drawn into the page and covered the whole editor, so both failed); a module's overlay opens from the module's button in the published app and shows its content (control). Each check runs for the drawer and the modal | none (the tests of a module's editor carry the `defect` annotation D-115) | 10 |
 | modules/module-page-load.spec.ts | a module whose preload library is held back (`holdBackLibrary`): a page-load query that calls the module's method runs once the module is ready (D-113, fixed on this branch; before the fix it failed with `module1.method1 is not a function`), a page-load query that does not use the module runs while it loads (control), the same script from a button after the module is ready calls the method (control) | | 3 |
@@ -571,7 +571,6 @@ SEC-R09d (D-38) left the quarantine: the check took the workspace of the first i
 | foundation/logic-builders.spec.ts | logic builders seed an app the view runs | none | 1 |
 | foundation/products-table.spec.ts | products fixture and `TableView` | none | 2 |
 | foundation/table-view-header.spec.ts | header lookup is exact | none | 1 |
-| foundation/d3-threshold-reporter.spec.ts | D-3 gate verdicts of the reporter | none | 9 |
 | foundation/security-helpers.spec.ts | the security helpers of `src/api/client.ts`, `src/security/actors.ts` and `src/security/scene.ts` against the stack (`apiRaw`, `actor`, `joinWorkspace`, `makeDeveloper`, grants, folders, datasources, API keys, bundles, `publishBundle`, `setBundlePublicToAll`, `signIn`, `getApp`, `listGroupMembers`, `sceneOf`, `memberOf`, `roleOf`, `permissionIdOf`, `adminOfApiUser`, the `superAdmin` fixture, ...); 1 test is `@quarantine` (D-45 API-key delete; the bundle recycle test, D-46, is in the default run since 2026-11-26) | none, @superadmin for 1, @quarantine for 1 | 38 default + 1 `@superadmin` + 1 quarantined |
 | foundation/security-pages.spec.ts | the page objects `SettingPage` (settings sidebar, members rows and role selects, provider page) and `DatasourcePage` (the form's save answer) as admin, developer and plain member, and `AppViewPage.openAndAwaitQuery` (the status of the query a seeded app runs on load) | none | 4 |
 | foundation/security-echo.spec.ts | the echo sidecar (`scripts/echo-server.js` started on a loopback port: record and read back, per-target prefixes, control paths, body cut, canned answers, barriers) and `src/security/echo.ts` (incl. `echoUrlByIp` and that `run-in-docker.sh` passes `E2E_ECHO_IP`), `n8nDatasourceBody`, `npmRegistryPath` (no stack) | none | 21 |
@@ -604,7 +603,7 @@ SEC-R09d (D-38) left the quarantine: the check took the workspace of the first i
 
 | Id | What | Suite handling |
 |---|---|---|
-| D-3 | an edit made right after the editor opens can be lost; `EditorPage.open()` waits for `data-editor-ready` and `GRID_SETTLE_MS`, which narrows but does not close the race | tests that save through the editor poll the saved DSL; S1 and M3 retry once (below) |
+| D-3 | an edit made right after the editor opens, or a save that failed, was lost: the first throttled change was taken as the baseline and a failed save was never sent again | **Fixed on this branch** (client: the editor takes its baseline from the first comp it sees and sends the change it still holds when it is left; one saga sends the newest unsent version, one request at a time, and again after 2, 4, 8, 16 s and then every 30 s while the save fails for a reason that can pass, and shows a notice until it succeeds; server: the last-edited write is one partial update). Run 2026-12-03, image `openbugs-p8-e2e`: `editor/save-retry.spec.ts` 20 of 20 (10 repeats), M3 ten times with the old retry still in place: `0 of 10 tests carry "D-3 retry"`; after the retry and its threshold reporter were removed: S1 112 passed, M3 10 passed. A save lost after the editor marker was never reproduced here, so the claim rests on those runs and on the unit tests |
 | D-5 | a component dropped right after ready is saved with width 0 | **Fixed on this branch** (client: a component dropped while the root canvas is still unmeasured keeps its default width; run 2026-11-26, image `qfix-full-e2e` built from this branch; the unit test is `client/packages/lowcoder/src/layout/calculateUtils.test.ts`); `editor/drop-size.spec.ts` asserts the width (default run, no annotation); `GRID_SETTLE_MS` in `src/constants.ts` stays for the other editor specs and D-3 |
 | CD-3 | while a timer runs, no binding of the app updates (seen first as the timer's `start`/`resume` events and state not reaching bindings): the root view waited for 50 ms without an action. **Fixed:** it now waits at most 100 ms | `components/timer.spec.ts`, default run |
 | CD-5 | confirmed by code (2026-11-22 reading): the exposed `data` of `barChart` is hard-coded `func: (input) => []` (the same in 19 other charts); `barChart1.data` reads empty while the chart draws the bound data | `components/npm-components.spec.ts` (bound barChart test) asserts today's `chart=0` and carries `{type:"defect", description:"CD-5"}`; `datasource/query-feeds-components.spec.ts` asserts the binding through a text |
@@ -745,23 +744,19 @@ and passes.
 | D-90 | an invitation of a member who has left the workspace still admits a visitor through the sign-up or sign-in page: the page names the workspace, the login joins it first, and the invitation's validity rule (its creator is a member, `InvitationApiServiceImpl.tryJoinOrg`) runs after the join and is bypassed (the same join as D-30, which is by design) | **Fixed on this branch** (image `qfix-full-e2e`): the invitation is redeemed before the login joins; the visitor of a refused invitation gets an account and no workspace | LC-AU18c |
 
 Quarantine decision rule: a test that asserts the DESIRED behaviour and fails today is `@quarantine`. A
-characterisation or workaround test that passes while documenting a defect (CD-5, CD-7, D-3 handling) is not.
+characterisation or workaround test that passes while documenting a defect (CD-5, CD-7) is not.
 
 Annotation types used: `defect` (description = defect id) for a test that asserts or works around a defect;
-`D-3 retry` and `handler retry` for the retries of S1/M3 and the editor-module tests; `observation` for a recorded
+`handler retry` for the retry of M3 and the editor-module tests; `observation` for a recorded
 observation (`modules/module-versions.spec.ts`, O-12). Observations O-11 to O-15 are listed in the table above.
 
-D-3 retry and threshold rules (code: `src/components/insert-all.ts`, `src/modules/moduleScenario.ts`,
-`src/reporters/d3-threshold-reporter.ts`):
+Editor-save rules (code: `src/components/insert-all.ts`, `src/modules/moduleScenario.ts`):
 
-- S1 and M3 wait up to `SAVE_POLL_TIMEOUT_MS` (20 s) for the saved DSL to hold the edit. On a timeout the test adds the
-  annotation `D-3 retry` and redoes its editor steps on a fresh app once; a second lost save fails the test.
-- M3 has a second retry, `handler retry`, for its event-handler step. At most one of each per test.
+- S1 and M3 wait up to `SAVE_POLL_TIMEOUT_MS` (20 s) for the saved DSL to hold the edit. A timeout fails the test: the
+  editor keeps a change it could not send and sends it again, so a lost save is a defect (the D-3 retry and its
+  threshold reporter were removed after M3 ran ten times with no retry and S1 passed 112 of 112, 2026-12-03).
+- M3 keeps `handler retry` for its event-handler step: at most one per test.
 - Both files set `test.describe.configure({ retries: 0, timeout: 180_000 })`, switching off the one CI retry.
-- The reporter counts, per gated file, the tests that RAN and fails the run when more than `floor(ran / 2)` carry
-  `D-3 retry`. The limits 56 of 112 (S1) and 5 of 10 (M3) apply to the complete gates above. A targeted run of fewer
-  tests gets a proportionally smaller limit; a one-test run allows zero D-3 retries. A file that did not run is not judged.
-- Limit: a regression that loses fewer than half of the first saves passes.
 
 ## Troubleshooting
 

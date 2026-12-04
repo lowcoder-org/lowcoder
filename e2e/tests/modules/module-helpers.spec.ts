@@ -97,7 +97,7 @@ test.describe("helpers of the module scenarios", () => {
     }
 
     expect(HANDLER_RETRY_LIMIT, "at most one handler retry per test").toBe(1);
-    expect(budget.available, "spent by attempt 1, so attempt 2 of a D-3 retry has none").toBe(false);
+    expect(budget.available, "spent by the one retry, so none is left").toBe(false);
     expect(budget.spent).toBe(HANDLER_RETRY_LIMIT);
     expect(() => budget.spend(), "a second retry").toThrow(/already spent/);
     expect(new HandlerRetryBudget().available, "another test starts with a fresh budget").toBe(true);

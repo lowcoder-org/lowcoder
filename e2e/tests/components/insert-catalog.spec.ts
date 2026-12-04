@@ -108,12 +108,12 @@ test.describe("S1 saved-DSL helpers", () => {
     expect(() => prepareForPublish({ ui: { layout: {}, items: {} } }, "button")).toThrow(/no button to give a test id/);
   });
 
-  test("SavedDslTimeoutError names the app, the type and the defect", () => {
+  test("SavedDslTimeoutError names the app, the type and the missing save", () => {
     const error = new SavedDslTimeoutError("app-1", "button", 20_000);
 
     expect(error.name).toBe("SavedDslTimeoutError");
     expect(error.message).toContain("app app-1");
     expect(error.message).toContain("button");
-    expect(error.message).toContain("D-3");
+    expect(error.message).toContain("autosave did not send it");
   });
 });

@@ -426,6 +426,8 @@ export const zh = {
   "publishSuccess": "已发布",
   "recoverFailed": "恢复失败",
   "needUpdate": "您当前的版本过旧,请升级至最新版本.",
+  "editingDslNotSaved": "你的最新更改尚未保存，正在重试…",
+  "editingDslRefused": "你的最新更改未能保存：{message}。下次更改时将重新发送。",
   },
   "codeEditor": {
     ...en.codeEditor,

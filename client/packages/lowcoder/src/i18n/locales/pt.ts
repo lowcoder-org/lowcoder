@@ -425,6 +425,8 @@ export const pt = {
 "publishSuccess": "Publicado com Sucesso",
 "recoverFailed": "Falha ao Recuperar",
 "needUpdate": "Sua versão está desatualizada. Por favor, atualize para a nova versão.",
+"editingDslNotSaved": "Suas últimas alterações ainda não foram salvas. Tentando novamente...",
+"editingDslRefused": "Suas últimas alterações não foram salvas: {message}. Elas serão enviadas novamente com a próxima alteração.",
 },
 "codeEditor": {
   ...en.codeEditor,

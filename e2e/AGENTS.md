@@ -1,7 +1,7 @@
 # AGENTS.md: how to write and change tests in e2e/
 
 Source of truth for AI coding agents. What the suite is, how to run it, the catalogue, the defect table and the
-D-3 rules: [README.md](README.md).
+editor-save rules: [README.md](README.md).
 Mark anything you did not check as NOT VERIFIED. Never guess a locator, a timing or a product behaviour: measure it.
 Rules say when they apply. "Existing exception" means reviewed code that deviates; do not copy it into new tests.
 
@@ -144,26 +144,18 @@ MUST:
   `annotation: { type: "defect", description: "<id>" }` (examples: `tests/logic/temporary-state.spec.ts` CD-7, `components/npm-components.spec.ts` CD-5; conditional form
   `testInfo.annotations.push({ type: "defect", description })` in `components/choices.spec.ts`, CD-8 candidate). CD-3's
   `timer.spec.ts` carries no annotation today; adding one is allowed.
-- Other annotation types: `D-3 retry`, `handler retry` (retries of S1, M3, `foundation/editor-modules.spec.ts`), `observation`
+- Other annotation types: `handler retry` (the retry of M3 and `foundation/editor-modules.spec.ts`), `observation`
   (`modules/module-versions.spec.ts`).
 - Cite the defect id in a comment where a test works around it (D-3, D-5, CD-3, CD-5, CD-7). The README table defines them.
   CD-5 is an observation, not a confirmed defect.
 - Add a new finding to the README ("Security findings" for the security tests, "Known defects" otherwise); until it is there, name it "<id> candidate" in the annotation.
-- Use the D-3 retry only in the editor-save specs S1 (`tests/components/insert-all.spec.ts`) and M3
-  (`tests/modules/module-editor-host.spec.ts`): one retry on a fresh app, annotation `D3_RETRY_ANNOTATION`
-  (`src/constants.ts`), `test.describe.configure({ retries: 0, timeout: 180_000 })`. Reporter:
-  `src/reporters/d3-threshold-reporter.ts` (`D3_GATED_SPEC_FILES`); add a spec there only after agreeing it with the user.
+- S1 (`tests/components/insert-all.spec.ts`) and M3 (`tests/modules/module-editor-host.spec.ts`) save through the editor and
+  carry `test.describe.configure({ retries: 0, timeout: 180_000 })`: a lost save fails the test, there is no retry for it.
+  M3 keeps its handler retry (`HandlerRetryBudget`).
 
 MUST NOT:
 - Weaken, loosen or delete an assertion to hide a product defect.
 - Enable Playwright retries on S1 or M3. `playwright.config.ts` has one global retry under `CI` only; S1 and M3 switch it off.
-- Apply the D-3 retry to a test whose save is not the subject (S16 and S19 change organisation settings, not the DSL).
-- Pass `--reporter=...` in a real S1 or M3 gate run: it replaces the config's reporters and bypasses the D-3 gate.
-  `--reporter=list` is for `--list` commands only. Expect `D-3 gate within the limit: ...` on stderr.
-
-D-3 threshold: the reporter counts tests that ran per gated file and fails above `floor(ran / 2)`. The limits 56 of 112
-and 5 of 10 apply to the complete gates only. A targeted run of fewer S1 or M3 tests gets a smaller limit; a one-test
-run allows zero D-3 retries and fails if that test uses its retry.
 
 ## 8. Prohibited, and helpers to reuse
 
@@ -258,7 +250,7 @@ and are NOT VERIFIED in tracked evidence.
 - **Handler retry (M3):** `setTempStateAction(state, value, { eventName, retryAllowed, onRetry })` retries once through the
   existing handler; pass `retryAllowed: false` when the caller's `HandlerRetryBudget` is spent.
   `TableView.headerCell(title)` matches the exact title; `ExtensionsPanel.tile(kind, pkg)` and `tileVersion(kind, pkg)` take the list kind first.
-- **Drop right after the editor opens:** width 0 (D-5, fixed on this branch; `editor/drop-size.spec.ts` is its regression test and opens the page with `settleGrid: false`) or a lost save (D-3, still open). Open with `EditorPage.open()`, which waits `GRID_SETTLE_MS` for the second.
+- **Drop right after the editor opens:** width 0 (D-5, fixed on this branch; `editor/drop-size.spec.ts` is its regression test and opens the page with `settleGrid: false`) or a lost save (D-3, fixed on this branch: the editor keeps an unsent change and sends it again). Open with `EditorPage.open()`, which waits `GRID_SETTLE_MS` for the second.
 - **Parallel writes to `notes` without the `owner` scope:** tests see each other's rows (4 of 4 parallel copies
   failed when measured; NOT VERIFIED here).
 
