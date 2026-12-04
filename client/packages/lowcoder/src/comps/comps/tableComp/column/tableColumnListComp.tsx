@@ -17,7 +17,7 @@ import {
 import { shallowEqual } from "react-redux";
 import { JSONObject, JSONValue } from "util/jsonTypes";
 import { lastValueIfEqual } from "util/objectUtils";
-import { EMPTY_ROW_KEY } from "../tableCompView";
+import { EMPTY_ROW_KEY } from "../tableConstants";
 
 /**
  * column list

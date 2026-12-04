@@ -32,6 +32,7 @@ import { ColumnValueTooltip } from "./simpleColumnTypeComps";
 import { SummaryColumnComp } from "./tableSummaryColumnComp";
 import { list } from "@lowcoder-ee/comps/generators/list";
 import React, { useCallback, useMemo } from "react";
+import { EMPTY_ROW } from "../../tableComp/tableConstants";
 
 export type Render = ReturnType<ConstructorToComp<typeof RenderComp>["getOriginalComp"]>;
 export const RenderComp = withSelectedMultiContext(ColumnTypeComp);
@@ -374,7 +375,7 @@ export class ColumnComp extends ColumnInitComp {
         comp.children.cellColor.reduce(
           CellColorComp.changeContextDataAction({
             currentCell: undefined,
-            currentRow: {},
+            currentRow: EMPTY_ROW,
           })
         )
       );
@@ -383,7 +384,7 @@ export class ColumnComp extends ColumnInitComp {
         comp.children.cellTooltip.reduce(
           CellTooltipComp.changeContextDataAction({
             currentCell: undefined,
-            currentRow: {},
+            currentRow: EMPTY_ROW,
             currentIndex: 0,
           })
         )

@@ -31,7 +31,7 @@ import { default as Divider } from "antd/es/divider";
 import { ColumnValueTooltip } from "./simpleColumnTypeComps";
 import { SummaryColumnComp } from "./tableSummaryColumnComp";
 import { list } from "@lowcoder-ee/comps/generators/list";
-import { EMPTY_ROW_KEY } from "../tableCompView";
+import { EMPTY_ROW, EMPTY_ROW_KEY } from "../tableConstants";
 import React, { useCallback, useMemo } from "react";
 
 export type Render = ReturnType<ConstructorToComp<typeof RenderComp>["getOriginalComp"]>;
@@ -376,7 +376,7 @@ export class ColumnComp extends ColumnInitComp {
         comp.children.cellColor.reduce(
           CellColorComp.changeContextDataAction({
             currentCell: undefined,
-            currentRow: {},
+            currentRow: EMPTY_ROW,
           })
         )
       );
@@ -385,7 +385,7 @@ export class ColumnComp extends ColumnInitComp {
         comp.children.cellTooltip.reduce(
           CellTooltipComp.changeContextDataAction({
             currentCell: undefined,
-            currentRow: {},
+            currentRow: EMPTY_ROW,
             currentIndex: 0,
           })
         )

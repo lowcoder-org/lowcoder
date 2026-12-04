@@ -59,10 +59,10 @@ test("apiSuccessResponseInterceptor", () => {
   ).toHaveProperty("data.success", true);
 });
 
-test("apiFailureResponseInterceptor", () => {
-  expect(apiFailureResponseInterceptor(undefined)).rejects.toEqual(undefined);
-  expect(apiFailureResponseInterceptor({})).resolves.toEqual({});
-  expect(
+test("apiFailureResponseInterceptor", async () => {
+  await expect(apiFailureResponseInterceptor(undefined)).rejects.toEqual(undefined);
+  await expect(apiFailureResponseInterceptor({})).resolves.toEqual({});
+  await expect(
     apiFailureResponseInterceptor({
       code: axiosConnectionAbortedCode,
       message: "timeout of 1ms exceeded",
@@ -71,7 +71,7 @@ test("apiFailureResponseInterceptor", () => {
     message: createMessage(SERVER_API_TIMEOUT_ERROR),
     code: ERROR_CODES.REQUEST_TIMEOUT,
   });
-  expect(
+  await expect(
     apiFailureResponseInterceptor({
       isAxiosError: true,
       response: {
@@ -86,7 +86,7 @@ test("apiFailureResponseInterceptor", () => {
       timer: 1,
     },
   });
-  expect(
+  await expect(
     apiFailureResponseInterceptor({
       isAxiosError: true,
       config: { timer: 1 },
@@ -99,12 +99,12 @@ test("apiFailureResponseInterceptor", () => {
     code: ERROR_CODES.SERVER_ERROR,
     message: createMessage(ERROR_500),
   });
-  expect(
+  await expect(
     apiFailureResponseInterceptor({
       isAxiosError: true,
       config: { timer: 1, url: "/query/execute" },
     })
-  ).toMatchObject({});
+  ).resolves.toMatchObject({ isAxiosError: true });
   expect(
     apiFailureResponseInterceptor({
       isAxiosError: true,
@@ -112,6 +112,18 @@ test("apiFailureResponseInterceptor", () => {
       response: { config: { timer: 1, url: "/query/execute" } },
     })
   ).toHaveProperty("data.runTime");
+});
+
+test("apiFailureResponseInterceptor rejects with the offline message when the browser is offline", async () => {
+  const online = window.navigator.onLine;
+  Object.defineProperty(window.navigator, "onLine", { configurable: true, value: false });
+  try {
+    await expect(apiFailureResponseInterceptor({ isAxiosError: true })).rejects.toMatchObject({
+      message: createMessage(ERROR_0),
+    });
+  } finally {
+    Object.defineProperty(window.navigator, "onLine", { configurable: true, value: online });
+  }
 });
 
 test("validateResponse", () => {

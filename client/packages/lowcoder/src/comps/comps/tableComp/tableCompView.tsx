@@ -28,6 +28,7 @@ import { TableSummary } from "./tableSummaryComp";
 import { ThemeContext } from "@lowcoder-ee/comps/utils/themeContext";
 import { useUpdateEffect } from "react-use";
 import { ResizeableTable } from "./ResizeableTable";
+import { EMPTY_ROW_KEY } from "./tableConstants";
 import { BackgroundWrapper, TableWrapper } from "./tableStyles";
 import {
   useTableMode,
@@ -35,8 +36,6 @@ import {
   useVirtualization,
   useScrollConfiguration
 } from './hooks/useTableConfiguration';
-
-export const EMPTY_ROW_KEY = 'empty_row';
 
 const createNewEmptyRow = (
   rowIndex: number,
