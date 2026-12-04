@@ -193,7 +193,7 @@ SelectEdit.displayName = 'SelectEdit';
 
 type SelectCellViewProps = {
   options: { value: string; label: string; prefixIcon?: React.ReactNode }[];
-  value: string;
+  value: string | undefined;
 };
 
 /**
