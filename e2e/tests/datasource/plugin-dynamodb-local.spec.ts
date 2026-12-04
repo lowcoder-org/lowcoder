@@ -39,9 +39,6 @@ import { expect, test } from "../../src/fixtures";
  */
 /** Candidate defect: the answer of `ReturnValues` (`Attributes`) and `LastEvaluatedKey` stay in the typed form while `Item` and `Items` are unwrapped. */
 const TYPED_ANSWER_DEFECT = { type: "defect", description: "D-82 candidate" } as const;
-/** Candidate defect: an `ExclusiveStartKey` in the plain form (as `Key` is written) fails with a JavaScript `TypeError` of the SDK instead of a validation message. */
-const PLAIN_START_KEY_DEFECT = { type: "defect", description: "D-85 candidate" } as const;
-
 const HTTP_OK = 200;
 const HTTP_BAD_REQUEST = 400;
 const QUERY_CODE_OK = "OK";
@@ -78,8 +75,6 @@ const SERVER_ERRORS = {
   },
 } as const;
 const DUPLICATE_SET_MESSAGE = "One or more parameter values were invalid: Input collection [a, a] contains duplicates";
-/** The SDK's own text for an `ExclusiveStartKey` it cannot serialise (measured). */
-const PLAIN_START_KEY_MESSAGE = "Cannot read properties of undefined (reading '0')";
 
 /** The shapes of what the server generates for a table. */
 const TABLE_ARN = /^arn:aws:dynamodb:[a-z0-9-]+:\d{12}:table\/e2e_ddb_[0-9a-f]+/;
@@ -638,7 +633,7 @@ test.describe("DynamoDB data source against a real DynamoDB Local server", { tag
     }
   });
 
-  test("D15i: an ExclusiveStartKey in the plain form fails with a TypeError of the SDK, and the typed form of the same key continues the read", { annotation: PLAIN_START_KEY_DEFECT }, async ({ page, apiUser }) => {
+  test("D15i: an ExclusiveStartKey in the plain form continues the read like the typed form of the same key", async ({ page, apiUser }) => {
     const table = uniqueTable();
     try {
       await createDirect(HASH_ONLY_SCHEMA(table));
@@ -651,9 +646,10 @@ test.describe("DynamoDB data source against a real DynamoDB Local server", { tag
         typed: onTable(VARIANT.SCAN, table, { Limit: 1, ExclusiveStartKey: { id: { N: "1" } } }),
       });
 
-      expectFailed(await runDraft(page, appId, "plain"), PLAIN_START_KEY_MESSAGE);
       const typed = (await runForData(page, appId, "typed")) as { Count: number; Items: { id: number }[]; ScannedCount: number };
       expect({ count: typed.Count, scanned: typed.ScannedCount, items: typed.Items.length }, "positive control: the typed key continues the read").toEqual({ count: 1, scanned: 1, items: 1 });
+      const plain = (await runForData(page, appId, "plain")) as typeof typed;
+      expect(plain, "the plain key answers the same page as the typed one").toEqual(typed);
     } finally {
       await removeDirect(table);
     }

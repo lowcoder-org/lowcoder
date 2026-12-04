@@ -33,6 +33,8 @@ What plain JSON cannot express is written as a typed value, an object with exact
 | `{"B": "<base64 or data URL>"}` | binary |
 | `{"N": "12345678901234567890"}` | number, exactly as written |
 
+`ExclusiveStartKey` can be written plainly like `Key` (`{"id": 1}`), or typed as `LastEvaluatedKey` answers it (`{"id": {"N": "1"}}`); both can be mixed in one key.
+
 In what you write, an object with one member of one of these names and a value of that shape is always taken as a typed value, not as a map.
 
 In query results, a binary is base64 text, and a number that JavaScript cannot hold exactly is a string of its digits. Sets are returned as arrays, so writing a read item back unchanged turns its sets into lists; write them as typed values to keep them. `ADD` and `DELETE` in an update expression work only on attributes stored as sets. Key attributes are strings, numbers or binaries.

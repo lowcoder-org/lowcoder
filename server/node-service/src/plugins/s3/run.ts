@@ -9,7 +9,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { withOutboundHeaders } from "../../common/awsOutbound";
-import { ServiceError } from "../../common/error";
+import { badRequest } from "../../common/error";
 import { DataSourceDataType } from "./dataSourceConfig";
 import { S3I18nTranslator } from "./i18n";
 import { ActionDataType } from "./queryConfig";
@@ -33,14 +33,32 @@ function getBucket(actionConfig: ActionDataType, dataSourceConfig: DataSourceDat
   return "";
 }
 
+/** What `encodeURIComponent` leaves as it is and the SDK still escapes in the path of a request. */
+const AWS_EXTRA_ESCAPES = /[!'()*]/g;
+
+/** The name as the SDK writes it in the path of a request: every `/`-separated segment percent-encoded, the `/` kept. */
+function encodeKeyPath(name: string): string {
+  return name
+    .split("/")
+    .map((segment) => encodeURIComponent(segment).replace(AWS_EXTRA_ESCAPES, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`))
+    .join("/");
+}
+
 function getFileUrl(dataSourceConfig: DataSourceDataType, bucket: string, fileKey?: string) {
   if (!fileKey) {
     return "";
   }
+  const path = `${encodeKeyPath(bucket)}/${encodeKeyPath(fileKey)}`;
   if (dataSourceConfig.endpointUrl) {
-    return `${dataSourceConfig.endpointUrl}/${bucket}/${fileKey}`;
+    return `${dataSourceConfig.endpointUrl}/${path}`;
   }
-  return `https://s3.${dataSourceConfig.region}.amazonaws.com/${bucket}/${fileKey}`;
+  return `https://s3.${dataSourceConfig.region}.amazonaws.com/${path}`;
+}
+
+function requireBucket(bucket: string, i18n: S3I18nTranslator): void {
+  if (!bucket) {
+    throw badRequest(i18n.trans("messages.bucketRequired"));
+  }
 }
 
 /** `client` must not add the user's headers: the browser fetches the URL and cannot send them. */
@@ -89,9 +107,7 @@ export default async function run(
 
   // list
   if (action.actionName === "listObjects") {
-    if (!bucket) {
-      throw new ServiceError(i18n.trans("messages.bucketRequired"), 400);
-    }
+    requireBucket(bucket, i18n);
     const res = await client.send(
       new ListObjectsCommand({
         Prefix: action.prefix,
@@ -114,11 +130,17 @@ export default async function run(
         url: getFileUrl(dataSourceConfig, bucket, i.Key),
       });
     }
+    for (const { Prefix } of res.CommonPrefixes || []) {
+      if (Prefix) {
+        files.push({ name: Prefix, isFolder: true });
+      }
+    }
     return files;
   }
 
   // read
   if (action.actionName === "readFile") {
+    requireBucket(bucket, i18n);
     const res = await client.send(
       new GetObjectCommand({
         Bucket: bucket,
@@ -136,6 +158,7 @@ export default async function run(
 
   // upload
   if (action.actionName === "uploadData") {
+    requireBucket(bucket, i18n);
     await client.send(
       new PutObjectCommand({
         Body: uploadBytes(action.data, action.encoding),
@@ -157,6 +180,7 @@ export default async function run(
   }
 
   if (action.actionName === "deleteFile") {
+    requireBucket(bucket, i18n);
     await client.send(
       new DeleteObjectCommand({
         Bucket: bucket,

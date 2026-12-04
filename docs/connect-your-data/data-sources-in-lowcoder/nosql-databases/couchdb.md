@@ -18,3 +18,7 @@ Follow the steps below:
 3. Set its name and configure the server URL. You can also set the user name and a password.
 4. (Optional) Click **Test connection** to check whether the new data source is successfully connected.
 5. Click **Save**, and it will be saved to your data source library.
+
+## Reading documents
+
+**Get document** and **Get design document** run without the `If-None-Match` header. Set it to a document's revision in double quotes to read the document only when it changed: when the revision is still the current one, the query fails with status 304.

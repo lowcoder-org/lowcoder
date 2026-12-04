@@ -10,8 +10,9 @@ import { securityTestDetails } from "../../src/security/quarantine";
 /**
  * The n8n plugin's outbound request, proven at the HTTP echo sidecar (scripts/echo-server.js, `echo` fixture): SEC-X02a is the
  * positive control (a query parameter reaches the echo through the plugin), SEC-X02b asserts that the caller's session cookie
- * reaches no request of the plugin (defect D-27, fixed on this branch's server). A (the `apiUser`) owns the n8n data source and
- * runs the queries with its own session.
+ * reaches no request of the plugin (defect D-27, fixed on this branch's server), SEC-X02c asserts the path the plugin requests for a
+ * server URL that ends in a slash or in the API path (defect D-117, fixed on this branch's node-service). A (the `apiUser`) owns the
+ * n8n data source and runs the queries with its own session.
  *
  * SEC-X02b's echo records hold the session cookie when the defect is present, and the echo's answer to a read would carry it into a
  * trace: this file keeps the trace off (assertion messages never carry the cookie either; no test here opens a page, so a
@@ -27,6 +28,17 @@ const BENIGN_QUERY_ID = "q-benign";
 /** A cookie of no importance that the test sets in A's own browser context next to the session cookie. */
 const BENIGN_COOKIE_NAME = "E2E_BENIGN_COOKIE";
 const N8N_WORKFLOWS_PATH = "/api/v1/workflows";
+/**
+ * The server URLs of SEC-X02c, each the echo target plus the suffix, and the API path the plugin must request: the plugin puts
+ * `api/v1` after a server URL that does not end in `/api/v1` or `/api/v2` (slashes at its end ignored) and keeps one that does.
+ */
+const SERVER_URL_CASES: ReadonlyArray<{ suffix: string; apiPath: string }> = [
+  { suffix: "", apiPath: "/api/v1" },
+  { suffix: "/", apiPath: "/api/v1" },
+  { suffix: "/api/v1", apiPath: "/api/v1" },
+  { suffix: "/api/v1/", apiPath: "/api/v1" },
+  { suffix: "/api/v2/", apiPath: "/api/v2" },
+];
 const N8N_KEY_HEADER = "x-n8n-api-key";
 const BUTTON_ID = "b1";
 
@@ -42,14 +54,15 @@ interface N8nApp {
  * A (the `apiUser`) creates an n8n data source whose `serverURL` is the test's echo target and a saved app with two queries on it
  * (no publish: the editor's draft runs with `viewMode: false`): `q-control` sends the literal marker as the `name` parameter,
  * `q-probe` sends `probeNameParam`, `q-benign` sends the value of the benign cookie. `forwardAllCookies` sets the data source's
- * "Forward All Cookies" option (the branch that SEC-X02b is about). Needs no PostgreSQL.
+ * "Forward All Cookies" option (the branch that SEC-X02b is about). `serverUrlSuffix` is appended to the echo target to make the
+ * data source's server URL (SEC-X02c: how the plugin reads a server URL that ends in a slash or in the API path). Needs no PostgreSQL.
  */
 async function n8nApp(
   page: Page,
   apiUser: RegisteredUser,
   echo: EchoTarget,
   probeNameParam: string,
-  options: { forwardAllCookies?: boolean } = {},
+  options: { forwardAllCookies?: boolean; serverUrlSuffix?: string } = {},
 ): Promise<N8nApp & { a: Awaited<ReturnType<typeof adminOfApiUser>> }> {
   const a = await adminOfApiUser(page.request, apiUser);
   const id = echo.path.split("/").pop();
@@ -58,7 +71,7 @@ async function n8nApp(
   const benignValue = `e2e-benign-${id}`;
   const datasourceId = await createN8nDatasource(a.request, {
     orgId: a.orgId,
-    serverURL: echo.url,
+    serverURL: `${echo.url}${options.serverUrlSuffix ?? ""}`,
     apiKey,
     forwardAllCookies: options.forwardAllCookies,
   });
@@ -115,5 +128,21 @@ test.describe("security: the n8n plugin and the echo sidecar", () => {
     // the answer of the run is not asserted: a fixed server may answer an error. The assertion is on the value only, as a boolean,
     // so a failure message never prints the session cookie.
     expect(recordsContain(records, cookie), "the session cookie value appears in a record of the echo").toBe(false);
+  });
+
+  test("SEC-X02c a server URL that ends in a slash or in the API path reaches the workflows route once, under that API path", securityTestDetails("SEC-X02c"), async ({ page, apiUser, echo }) => {
+    // each case is its own data source and app on the one echo target; the records of the target grow by one request per case, in order
+    expect(await echo.received(), "before the first run the echo holds nothing of this test").toEqual([]);
+    for (const [index, { suffix, apiPath }] of SERVER_URL_CASES.entries()) {
+      const scene = await n8nApp(page, apiUser, echo, "unused", { serverUrlSuffix: suffix });
+      const answer = await runQuery(scene, CONTROL_QUERY_ID);
+      expect({ status: answer.status, code: answer.code }, `server URL suffix "${suffix}": the n8n query ran`).toEqual({ status: 200, code: API_OK });
+      const records = await echo.received();
+      expect(records, `server URL suffix "${suffix}": one more request reached the echo`).toHaveLength(index + 1);
+      expect(
+        records[index]?.path.startsWith(`${echo.path}${apiPath}/workflows?`),
+        `server URL suffix "${suffix}": the request goes to ${apiPath}/workflows of the target, not to ${apiPath}${apiPath}/workflows`,
+      ).toBe(true);
+    }
   });
 });

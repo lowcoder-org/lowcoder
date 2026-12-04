@@ -7,6 +7,7 @@ import {
   fromAttributeMap,
   MUST_BE_A_NUMBER,
   toAttributeMap,
+  toKeyAttributeMap,
   typedBinariesToBytes,
 } from "./attributeValues";
 
@@ -115,5 +116,19 @@ describe("typed request parameters and answers", () => {
       list: [HELLO_BASE64],
       created,
     });
+  });
+});
+
+describe("toKeyAttributeMap: a start key written plainly, typed, or both", () => {
+  test.each<[string, Record<string, unknown>, unknown]>([
+    ["a plain number", { id: 1 }, { id: { N: "1" } }],
+    ["plain text", { id: "a" }, { id: { S: "a" } }],
+    ["a typed number as given", { id: { N: "1" } }, { id: { N: "1" } }],
+    ["typed text as given", { id: { S: "a" } }, { id: { S: "a" } }],
+    ["a typed binary as given, its text unchanged", { id: { B: HELLO_BASE64 } }, { id: { B: HELLO_BASE64 } }],
+    ["a typed and a plain member", { pk: { S: "a" }, sk: 2 }, { pk: { S: "a" }, sk: { N: "2" } }],
+    ["a member typed S whose content is not text: a map", { id: { S: 5 } }, { id: { M: { S: { N: "5" } } } }],
+  ])("%s", (_case, key, expected) => {
+    expect(toKeyAttributeMap(key)).toStrictEqual(expected);
   });
 });

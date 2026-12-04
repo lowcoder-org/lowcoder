@@ -87,6 +87,25 @@ function toAttributeValue(value: unknown, path: string): Attribute | undefined {
   return attr.wrap1(value);
 }
 
+/** The attribute types a key member can be written in: a member holding one of them as text is already an attribute value. */
+const KEY_ATTRIBUTE_TYPES = ["S", "N", "B"];
+
+function isTypedKeyMember(value: unknown): boolean {
+  if (!_.isPlainObject(value)) {
+    return false;
+  }
+  const entries = Object.entries(value as object);
+  return entries.length === 1 && KEY_ATTRIBUTE_TYPES.includes(entries[0][0]) && _.isString(entries[0][1]);
+}
+
+/**
+ * A start key written plainly (`{ "id": 1 }`), typed (`{ "id": { "N": "1" } }`, the form `LastEvaluatedKey` answers) or both:
+ * a member that is already a typed `S`, `N` or `B` value is kept as given, every other member is converted like an item's.
+ */
+export function toKeyAttributeMap(key: Record<string, unknown>, path = "ExclusiveStartKey"): Record<string, any> {
+  return _.mapValues(key, (member, name) => (isTypedKeyMember(member) ? member : toAttributeMap({ [name]: member }, path)[name]));
+}
+
 export function toAttributeMap(item: Record<string, unknown>, path = ""): Record<string, any> {
   const result: Record<string, any> = {};
   for (const [name, value] of Object.entries(item)) {

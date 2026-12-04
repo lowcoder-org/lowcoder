@@ -169,6 +169,40 @@ describe("listObjects", () => {
   });
 });
 
+describe("every action on a bucket needs a bucket", () => {
+  const actions: Record<string, unknown>[] = [
+    { actionName: "readFile", fileName: "x" },
+    { actionName: "uploadData", fileName: "x", data: "QUJD" },
+    { actionName: "uploadData", fileName: "x", data: "abc", encoding: "utf8" },
+    { actionName: "deleteFile", fileName: "x" },
+  ];
+
+  test.each(actions)("%j with an empty bucket is refused with the translated message and sends nothing", async (action) => {
+    const request = act({ ...action, bucket: "" });
+    const en = await run(request, baseDataSource, i18nEn).catch((e) => e);
+    expect(en).toBeInstanceOf(ServiceError);
+    expect(en.code).toBe(STATUS_BAD_REQUEST);
+    expect(en.message).toBe(BUCKET_REQUIRED_EN);
+    const zh = await run(request, baseDataSource, i18nZh).catch((e) => e);
+    expect(zh).toBeInstanceOf(ServiceError);
+    expect(zh.message).toBe(i18nZh.trans("messages.bucketRequired"));
+    expect(sent).toHaveLength(0);
+  });
+
+  test.each(actions)("%j without a bucket key is refused the same way", async (action) => {
+    const error = await run(act(action), baseDataSource, i18nEn).catch((e) => e);
+    expect(error).toBeInstanceOf(ServiceError);
+    expect(error.message).toBe(BUCKET_REQUIRED_EN);
+    expect(sent).toHaveLength(0);
+  });
+
+  test("listBuckets needs no bucket", async () => {
+    respondTo(ListBucketsCommand, () => ({ Buckets: [] }));
+    await run(act({ actionName: "listBuckets" }), baseDataSource, i18nEn);
+    expect(sent).toHaveLength(1);
+  });
+});
+
 describe("getFileUrl through listObjects", () => {
   test("with endpointUrl the url is <endpoint>/<bucket>/<key>", async () => {
     respondTo(ListObjectsCommand, () => ({ Contents: [{ Key: "k.bin" }] }));
@@ -184,6 +218,64 @@ describe("getFileUrl through listObjects", () => {
     respondTo(ListObjectsCommand, () => ({ Contents: [{ Key: "k.bin" }] }));
     const res: any = await run(act({ actionName: "listObjects", bucket: BUCKET }), baseDataSource, i18nEn);
     expect(res[0].url).toBe(`https://s3.${REGION}.amazonaws.com/${BUCKET}/k.bin`);
+  });
+});
+
+describe("listObjects with common prefixes", () => {
+  test("the folders follow the files, as {name, isFolder: true}; an entry without a Prefix is skipped", async () => {
+    respondTo(ListObjectsCommand, () => ({
+      Contents: [{ Key: "a.txt", Size: 5, LastModified: FIXED_DATE }],
+      CommonPrefixes: [{ Prefix: "dir1/" }, { Prefix: "dir2/" }, {}],
+    }));
+    const res = await run(act({ actionName: "listObjects", bucket: BUCKET, delimiter: "/" }), baseDataSource, i18nEn);
+    expect(res).toEqual([
+      { name: "a.txt", size: 5, lastModified: FIXED_DATE, signedUrl: "", url: `https://s3.${REGION}.amazonaws.com/${BUCKET}/a.txt` },
+      { name: "dir1/", isFolder: true },
+      { name: "dir2/", isFolder: true },
+    ]);
+  });
+
+  test("a listing without common prefixes answers the files only", async () => {
+    respondTo(ListObjectsCommand, () => ({ Contents: [{ Key: "a.txt" }] }));
+    const res: any = await run(act({ actionName: "listObjects", bucket: BUCKET }), baseDataSource, i18nEn);
+    expect(res.map((entry: any) => entry.name)).toEqual(["a.txt"]);
+    expect(res[0]).not.toHaveProperty("isFolder");
+  });
+
+  test("with returnSignedUrl no folder is signed", async () => {
+    respondTo(ListObjectsCommand, () => ({ Contents: [], CommonPrefixes: [{ Prefix: "dir/" }] }));
+    const res = await run(act({ actionName: "listObjects", bucket: BUCKET, returnSignedUrl: true }), baseDataSource, i18nEn);
+    expect(res).toEqual([{ name: "dir/", isFolder: true }]);
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe("the url of a file is percent-encoded like the SDK's own request path", () => {
+  const SPECIAL_KEY = "dir/a b?c#d%e'(*)!.txt";
+  const SPECIAL_PATH = "dir/a%20b%3Fc%23d%25e%27%28%2A%29%21.txt";
+  const UNICODE_KEY = "ünï/日本語.txt";
+  const UNICODE_PATH = "%C3%BCn%C3%AF/%E6%97%A5%E6%9C%AC%E8%AA%9E.txt";
+
+  test.each([
+    ["special characters", SPECIAL_KEY, SPECIAL_PATH],
+    ["non-ASCII characters", UNICODE_KEY, UNICODE_PATH],
+    ["a plain key", "k.bin", "k.bin"],
+  ])("listObjects: %s, with an endpoint and with a region", async (_case, key, encoded) => {
+    respondTo(ListObjectsCommand, () => ({ Contents: [{ Key: key }] }));
+    const withEndpoint: any = await run(act({ actionName: "listObjects", bucket: BUCKET }), { ...baseDataSource, endpointUrl: ENDPOINT_URL }, i18nEn);
+    expect(withEndpoint[0].url).toBe(`${ENDPOINT_URL}/${BUCKET}/${encoded}`);
+    const withRegion: any = await run(act({ actionName: "listObjects", bucket: BUCKET }), baseDataSource, i18nEn);
+    expect(withRegion[0].url).toBe(`https://s3.${REGION}.amazonaws.com/${BUCKET}/${encoded}`);
+  });
+
+  test("uploadData answers the same url", async () => {
+    respondTo(PutObjectCommand, () => ({}));
+    const res: any = await run(
+      act({ actionName: "uploadData", bucket: BUCKET, fileName: SPECIAL_KEY, data: "QQ==" }),
+      { ...baseDataSource, endpointUrl: ENDPOINT_URL },
+      i18nEn
+    );
+    expect(res.url).toBe(`${ENDPOINT_URL}/${BUCKET}/${SPECIAL_PATH}`);
   });
 });
 
