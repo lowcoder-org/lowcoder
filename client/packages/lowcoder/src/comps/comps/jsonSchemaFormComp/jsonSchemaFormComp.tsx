@@ -22,7 +22,19 @@ import ErrorBoundary from "./errorBoundary";
 import { Theme } from "@rjsf/antd";
 import { hiddenPropertyView, showDataLoadingIndicatorsPropertyView } from "comps/utils/propertyUtils";
 import { AutoHeightControl } from "../../controls/autoHeightControl";
-import { useContext, useEffect, useRef, useState, createContext } from "react";
+import {
+  forwardRef,
+  useContext,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  createContext,
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { isEqual } from "lodash";
 import { useEditorStore } from "comps/editorStore";
 import ObjectFieldTemplate from './ObjectFieldTemplate';
 import ArrayFieldTemplate from './ArrayFieldTemplate';
@@ -131,6 +143,81 @@ function convertData(schema?: JSONSchema7, data?: any) {
     default:
       return data;
   }
+}
+
+/** What the view of the comp can ask of the form. */
+type BoundFormHandle = {
+  /** Shows the data the comp last rendered again, instead of the typed data the form keeps: the app reset its data. */
+  followBoundData: () => void;
+};
+
+/**
+ * The form of the RJSF theme, given the data the form itself last reported until the app's data differs from it.
+ *
+ * The app's data reaches the comp's view one debounced render after the typing. Handed to RJSF then as `formData`, a copy
+ * of the typed data counts as changed fields for RJSF, which drops the validation errors of those fields: a submit made
+ * inside that window showed no error. The form keeps the typed data it reported, so the late copy changes nothing; data
+ * that is not equal to it (set by the app, a reset) is taken at once.
+ *
+ * A reset to the data the comp rendered last is not different from it by identity when `convertData` returns the data
+ * itself (a schema without `properties`), so the view calls `followBoundData` after a reset: the form then shows the
+ * data of the last render, and the next render that brings other data replaces it.
+ *
+ * Limits: a render of the comp that brings new data not equal to the typed data replaces what the form shows, also when
+ * it is older than the typing; the view keeps the container width out of its own state so that a render of the view
+ * without new data does not happen (see ContainerWidthProvider). The JSONForms renderer is not covered.
+ */
+const BoundForm = forwardRef<BoundFormHandle, ComponentProps<typeof Form>>(function BoundForm(props, ref) {
+  const { formData: boundData, onChange, schema } = props;
+  const [state, setState] = useState({ boundData, edited: boundData });
+  useImperativeHandle(ref, () => ({
+    followBoundData: () => setState((previous) => ({ ...previous, edited: previous.boundData })),
+  }));
+  let edited = state.edited;
+  if (boundData !== state.boundData) {
+    edited = isEqual(boundData, state.edited) ? state.edited : boundData;
+    setState({ boundData, edited });
+  }
+  return (
+    <Form
+      {...props}
+      formData={edited}
+      onChange={(e, id) => {
+        setState((previous) => ({ ...previous, edited: convertData(schema as JSONSchema7, e.formData) }));
+        onChange?.(e, id);
+      }}
+    />
+  );
+});
+
+/**
+ * Keeps the width of the container and hands it to the form through the context. The width is state of this component,
+ * not of the view of the comp, so a change of it renders the consumers of the context but not the form: the view would
+ * hand the form the data of its last render again, a copy of the typed data that has not reached it yet (see BoundForm).
+ */
+function ContainerWidthProvider(props: { containerRef: RefObject<HTMLDivElement>; children: ReactNode }) {
+  const { containerRef, children } = props;
+  const [containerWidth, setContainerWidth] = useState(0);
+
+  useEffect(() => {
+    const updateWidth = () => {
+      if (containerRef.current) {
+        setContainerWidth(containerRef.current.offsetWidth);
+      }
+    };
+    const resizeObserver = new ResizeObserver(() => {
+      updateWidth();
+    });
+    if (containerRef.current) {
+      resizeObserver.observe(containerRef.current);
+    }
+    updateWidth();
+    return () => {
+      resizeObserver.disconnect();
+    };
+  }, [containerRef]);
+
+  return <ContainerWidthContext.Provider value={containerWidth}>{children}</ContainerWidthContext.Provider>;
 }
 
 // TODO: translate more other errors
@@ -243,32 +330,7 @@ let FormBasicComp = (function () {
     const schema = props.schema;
 
     const containerRef = useRef<HTMLDivElement>(null);
-    const [containerWidth, setContainerWidth] = useState(0);
-
-    // Monitor the container's width
-    useEffect(() => {
-      const updateWidth = () => {
-        if (containerRef.current) {
-          setContainerWidth(containerRef.current.offsetWidth);
-        }
-      };
-
-      const resizeObserver = new ResizeObserver(() => {
-        updateWidth();
-      });
-
-      if (containerRef.current) {
-        resizeObserver.observe(containerRef.current);
-      }
-
-      // Initial update
-      updateWidth();
-
-      // Cleanup observer on unmount
-      return () => {
-        resizeObserver.disconnect();
-      };
-    }, []);
+    const formRef = useRef<BoundFormHandle>(null);
 
     // Convert the error schema to the format RJSF expects
     const getExtraErrors = () => {
@@ -298,7 +360,7 @@ let FormBasicComp = (function () {
     };   
     
     return (
-      <ContainerWidthContext.Provider value={containerWidth}>
+      <ContainerWidthProvider containerRef={containerRef}>
         <Container $style={props.style} $animationStyle={props.animationStyle} ref={containerRef}>
           <ScrollBar
             style={{
@@ -315,12 +377,19 @@ let FormBasicComp = (function () {
                   <Title level={2} style={{ marginBottom: "24px", display: "flex", justifyContent: "center" }}>
                     {schema.title as string | number}
                   </Title>
-                  <Form
+                  <BoundForm
+                    ref={formRef}
                     validator={validator}
                     schema={props.schema}
                     uiSchema={props.uiSchema}
                     formData={convertData(props.schema, props.data.value)}
-                    onSubmit={() => onSubmit(props)}
+                    onSubmit={() =>
+                      onSubmit(props).then(() => {
+                        if (props.resetAfterSubmit) {
+                          formRef.current?.followBoundData();
+                        }
+                      })
+                    }
                     onChange={(e) => props.data.onChange(e.formData)}
                     transformErrors={(errors) => transformErrors(errors)}
                     extraErrors={getExtraErrors()}
@@ -369,7 +438,7 @@ let FormBasicComp = (function () {
             </ErrorBoundary>
           </ScrollBar>
         </Container>
-      </ContainerWidthContext.Provider>
+      </ContainerWidthProvider>
     );
   })
     .setPropertyViewFn((children) => {
