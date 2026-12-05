@@ -3,6 +3,7 @@ import ApplicationApi from "api/applicationApi";
 import { API_STATUS_CODES } from "constants/apiConstants";
 import { RootComp } from "comps/comps/rootComp";
 import { loadComps } from "comps/index-test";
+import log from "loglevel";
 import {
   CALL_MODULE_SCRIPT,
   MODULE_APP_ID,
@@ -24,6 +25,8 @@ const OTHER_MODULE_APP_ID = "456";
 const FIRST_APP_MARKER = "first-app-marker";
 const OTHER_APP_MARKER = "other-app-marker";
 const SETTLE_MS = 50;
+const PRELOAD_FAILURE_MESSAGE = "preload failed";
+const MODULE_PRELOAD_LOG_MESSAGE = "the module could not be loaded, module app:";
 
 /** The module definition with an extra output whose name tells the apps apart. */
 const markedModuleDsl = (marker: string) => ({
@@ -228,5 +231,33 @@ describe("queries that use a module", () => {
     expect(holdsMarker(FIRST_APP_MARKER)).toBe(false);
     expect(Object.keys(host.moduleComp().moduleDsl ?? {})).toEqual([OTHER_APP_MARKER]);
     expect(readiness(host, "late first response ignored").jsCallsModule).toBe(true);
+  });
+
+  test("log a module whose preload fails, and do not mark the module ready", async () => {
+    const preloadFailure = new Error(PRELOAD_FAILURE_MESSAGE);
+    const preloads: Promise<unknown>[] = [];
+    jest.spyOn(RootComp.prototype, "preload").mockImplementation(() => {
+      const failing = Promise.reject(preloadFailure);
+      preloads.push(failing.catch(() => undefined));
+      return failing;
+    });
+    const logError = jest.spyOn(log, "error").mockImplementation(() => undefined);
+    const host = await openHost(hostQueries());
+
+    host.startModule();
+    expect(preloads).toHaveLength(1);
+    await act(async () => {
+      await preloads[0];
+      await sleep(SETTLE_MS);
+    });
+
+    console.log(
+      `[moduleReadiness] preload failed: isReady ${host.moduleComp().isReady}, ` +
+        `log.error calls ${JSON.stringify(logError.mock.calls.map((call) => call.slice(0, 2)))}`
+    );
+    expect(logError).toHaveBeenCalledWith(MODULE_PRELOAD_LOG_MESSAGE, MODULE_APP_ID, preloadFailure);
+    expect(host.moduleComp().isReady).toBe(false);
+    expect(host.moduleComp().moduleRootComp).toBeNull();
+    expect(readiness(host, "preload failed").jsCallsModule).toBe(false);
   });
 });

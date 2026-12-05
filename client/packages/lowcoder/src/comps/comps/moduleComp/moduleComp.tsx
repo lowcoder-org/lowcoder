@@ -25,6 +25,7 @@ import { API_STATUS_CODES } from "constants/apiConstants";
 import { AppTypeEnum } from "constants/applicationConstants";
 import { GreyTextColor } from "constants/style";
 import { ScrollBar, Section, sectionNames } from "lowcoder-design";
+import log from "loglevel";
 import { ReactNode, useContext, useEffect, useMemo } from "react";
 import styled from "styled-components";
 import {
@@ -41,6 +42,8 @@ import { ModuleLoading } from "components/ModuleLoading";
 import { trans } from "i18n";
 import { ParamsConfig, ParamType } from "comps/controls/actionSelector/executeCompTypes";
 import { BoolControl } from "comps/controls/boolControl";
+
+const MODULE_PRELOAD_FAILED_MESSAGE = "the module could not be loaded, module app:";
 
 const Wrapper = styled.div`
   height: 100%;
@@ -332,9 +335,14 @@ class ModuleTmpComp extends ModuleCompBase {
         value: dsl,
       });
       moduleRootComp.setModuleRoot(true);
-      moduleRootComp.preload(`module-${definitionAppId}`).then((comp) => {
-        this.dispatch(customAction<ModuleReadyAction>({ type: "moduleReady", comp, appId: definitionAppId }, false));
-      });
+      moduleRootComp
+        .preload(`module-${definitionAppId}`)
+        .then((comp) => {
+          this.dispatch(customAction<ModuleReadyAction>({ type: "moduleReady", comp, appId: definitionAppId }, false));
+        })
+        .catch((error) => {
+          log.error(MODULE_PRELOAD_FAILED_MESSAGE, definitionAppId, error);
+        });
 
       return setFieldsNoTypeCheck(this, { moduleDsl });
     }
