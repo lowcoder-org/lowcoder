@@ -39,7 +39,11 @@ final class MysqlContainerSupport {
     private static final String HELPER_SSL_MODE = "?sslMode=REQUIRED";
     /** The final server logs its TCP port; the temporary one of the image's init phase logs "port: 0". */
     private static final String READY_PATTERN = ".*ready for connections.*port: 3306.*";
-    private static final Duration START_TIMEOUT = Duration.ofMinutes(2);
+    /**
+     * How long the container may take to become ready. The first start on a machine initialises the data directory, which
+     * took 5 min 15 s on a slow disk (measured); a shorter wait failed all the tests of the module there.
+     */
+    private static final Duration START_TIMEOUT = Duration.ofMinutes(15);
 
     /**
      * A generic container, not the module's {@code MySQLContainer}: that one copies files into the container, which needs
