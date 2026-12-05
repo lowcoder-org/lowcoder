@@ -50,6 +50,7 @@ import org.springframework.data.mongodb.core.query.Update;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -79,10 +80,7 @@ public class DatabaseChangelog {
                 makeIndex("editingApplicationDSL.queries.datasourceId"),
                 makeIndex("orgId")
         );
-        ensureIndexes(mongoTemplate, BiRelation.class,
-                makeIndex("bizType", "sourceId", "targetId").unique().named("biztype_sourceid_targetid_uniq"),
-                makeIndex("bizType", "targetId")
-        );
+        ensureRelationIndexes(mongoTemplate);
 
         ensureIndexes(mongoTemplate, Datasource.class,
                 updatedAtIndex,
@@ -520,6 +518,69 @@ public class DatabaseChangelog {
     private boolean isGidPresent(MongoTemplate mongoTemplate, String collectionName, String gid) {
         Query query = new Query(Criteria.where("gid").is(gid));
         return mongoTemplate.exists(query, collectionName);
+    }
+
+    /**
+     * The indexes of the relations, the unique one over (kind, source, target) first: identical membership rows are removed
+     * before it is built (see {@link #removeDuplicateMemberships}), so that a database that already wrote a pair twice can
+     * start.
+     */
+    static void ensureRelationIndexes(MongoTemplate mongoTemplate) {
+        removeDuplicateMemberships(mongoTemplate);
+        ensureIndexes(mongoTemplate, BiRelation.class,
+                makeIndex("bizType", "sourceId", "targetId").unique().named("biztype_sourceid_targetid_uniq"),
+                makeIndex("bizType", "targetId")
+        );
+    }
+
+    /** Logged for each membership row that {@link #removeDuplicateMemberships} removes: kind, source, target, removed id and role, kept id and role. */
+    static final String DUPLICATE_MEMBERSHIP_REMOVED_LOG = "Removed a duplicate {} row of source {} and target {}: id {} (role {}), kept id {} (role {})";
+    /** Logged once when {@link #removeDuplicateMemberships} removed rows: the number of rows and of pairs. */
+    static final String DUPLICATE_MEMBERSHIPS_TOTAL_LOG = "Removed {} duplicate membership rows of {} pairs before building the unique index of the relations";
+
+    /** The kinds of relation whose rows the start-up of a new database can write twice: a workspace member and a member of its all-users group. */
+    private static final List<String> MEMBERSHIP_KINDS = List.of("ORG_MEMBER", "GROUP_MEMBER");
+
+    /**
+     * Removes identical membership rows (same kind, source and target) before the unique index of the relations is built,
+     * for a database whose first start stopped on them: a start that wrote the same pair twice while no unique index
+     * existed. Per pair the row with the highest {@link org.lowcoder.domain.organization.model.MemberRole} stays, the
+     * oldest id on a tie; each removal is logged. The state of a removed row (the current-workspace mark) is not carried
+     * over. It runs again without effect once no pair is repeated. Duplicates of other kinds are left alone and still fail the
+     * index build.
+     */
+    static void removeDuplicateMemberships(MongoTemplate mongoTemplate) {
+        MongoCollection<Document> relations = mongoTemplate.getCollection(mongoTemplate.getCollectionName(BiRelation.class));
+        List<Document> pipeline = List.of(
+                new Document("$match", new Document("bizType", new Document("$in", MEMBERSHIP_KINDS))),
+                new Document("$group", new Document("_id", new Document("bizType", "$bizType")
+                        .append("sourceId", "$sourceId").append("targetId", "$targetId"))
+                        .append("count", new Document("$sum", 1))
+                        .append("rows", new Document("$push", new Document("id", "$_id").append("relation", "$relation")))),
+                new Document("$match", new Document("count", new Document("$gt", 1))));
+        int removed = 0;
+        int pairs = 0;
+        for (Document group : relations.aggregate(pipeline).allowDiskUse(true)) {
+            Document key = group.get("_id", Document.class);
+            List<Document> rows = group.getList("rows", Document.class).stream()
+                    .sorted(Comparator
+                            .comparing((Document row) -> org.lowcoder.domain.organization.model.MemberRole.fromValue(row.getString("relation")))
+                            .reversed()
+                            .thenComparing(row -> String.valueOf(row.get("id"))))
+                    .toList();
+            Document kept = rows.get(0);
+            List<Object> extraIds = rows.subList(1, rows.size()).stream().map(row -> row.get("id")).toList();
+            relations.deleteMany(new Document("_id", new Document("$in", extraIds)));
+            for (Document extra : rows.subList(1, rows.size())) {
+                log.warn(DUPLICATE_MEMBERSHIP_REMOVED_LOG, key.getString("bizType"), key.getString("sourceId"),
+                        key.getString("targetId"), extra.get("id"), extra.getString("relation"), kept.get("id"), kept.getString("relation"));
+            }
+            removed += extraIds.size();
+            pairs++;
+        }
+        if (removed > 0) {
+            log.info(DUPLICATE_MEMBERSHIPS_TOTAL_LOG, removed, pairs);
+        }
     }
 
     public static Index makeIndex(String... fields) {

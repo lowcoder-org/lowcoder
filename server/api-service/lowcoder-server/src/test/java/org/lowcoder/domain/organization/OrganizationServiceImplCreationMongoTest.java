@@ -52,8 +52,8 @@ class OrganizationServiceImplCreationMongoTest extends OrganizationMongoTestBase
     private static final String GERMAN_REQUEST_USER_NAME = "Gerda";
 
     /**
-     * Replaced by a mock: its start-up job writes the super-admin user and organisation in the background (a
-     * fire-and-forget subscription) and would otherwise race with the collection wipe in {@link #emptyTheCollectionsAndRememberTheConfiguration()}.
+     * Replaced by a mock: its start-up job writes the super-admin user and organisation when the context starts, and
+     * these tests count users and organisations and wipe the collections in {@link #emptyTheCollectionsAndRememberTheConfiguration()}.
      */
     @MockitoBean
     private AddSuperAdminRunner addSuperAdminRunner;

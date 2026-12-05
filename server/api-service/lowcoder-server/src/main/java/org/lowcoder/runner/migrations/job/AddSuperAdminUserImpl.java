@@ -54,9 +54,10 @@ public class AddSuperAdminUserImpl implements AddSuperAdminUser {
      * <p>
      * Limits: the steps that ran before a failing one are not undone. When the pipeline runs again, the super-admin mark and
      * the organization memberships (and a configured password) are written again, but a user created by the failed run is found
-     * as existing, so its default organization ({@code onUserRegister}) is not created if that was the step that failed. Two
-     * starts that both create the account at once (the startup runner and changeset 020 on a new database) can each log their
-     * own password; whether that race can create two accounts is not verified (no unique index was checked).
+     * as existing, so its default organization ({@code onUserRegister}) is not created if that was the step that failed. Within
+     * one instance the job never runs twice at once (changeset 020 and the startup runner run one after the other, the runner
+     * after the change sets); two instances that start together on an existing account can overlap, and the write that
+     * loses fails that instance's run.
      */
     @Override
     public Mono<Void> addOrUpdateSuperAdmin() {
