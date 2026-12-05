@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.bson.Document;
 import org.junit.jupiter.api.Test;
 import org.lowcoder.api.ServerApplication;
 import org.lowcoder.domain.group.model.GroupMember;
@@ -19,6 +20,9 @@ import org.lowcoder.domain.organization.model.OrganizationState;
 import org.lowcoder.domain.organization.service.OrgMemberService.UserOrgMemberInfo;
 import org.lowcoder.infra.birelation.BiRelation;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.mongodb.core.index.CompoundIndexDefinition;
+import reactor.core.publisher.Mono;
 import org.springframework.test.context.ActiveProfiles;
 
 /**
@@ -308,5 +312,52 @@ class OrgMemberServiceImplMongoTest extends OrganizationMongoTestBase {
         System.out.println("[OrgMemberServiceImplMongoTest] updateMemberRole to the current role answers " + answer);
         assertThat(answer).isTrue();
         assertThat(singleRow(ORG_MEMBER, org, user).getRelation()).isEqualTo(MemberRole.MEMBER.getValue());
+    }
+
+    private static final String PAIR_INDEX = "biztype_sourceid_targetid_uniq";
+
+    /** The unique index the first change set builds; the shared test context does not run the change sets. */
+    private void withPairIndex(Runnable body) {
+        mongo.indexOps(BiRelation.class).createIndex(new CompoundIndexDefinition(new Document("bizType", 1).append("sourceId", 1).append("targetId", 1))
+                .unique().named(PAIR_INDEX)).block(TIMEOUT);
+        try {
+            body.run();
+        } finally {
+            mongo.indexOps(BiRelation.class).dropIndex(PAIR_INDEX).onErrorResume(error -> Mono.empty()).block(TIMEOUT);
+        }
+    }
+
+    /** The pair is already there with a lower role: it is raised, and the row stays one (with the index it would otherwise be refused). */
+    @Test
+    void addMemberOrRaiseRoleRaisesAnExistingLowerRoleInsteadOfFailing() {
+        String[] org = createActiveOrgWithAllUsersGroup();
+        String user = newId();
+        orgMemberService.addMember(org[0], user, MemberRole.MEMBER).block(TIMEOUT);
+
+        withPairIndex(() -> assertThat(orgMemberService.addMemberOrRaiseRole(org[0], user, MemberRole.SUPER_ADMIN).block(TIMEOUT)).isTrue());
+
+        List<BiRelation> stored = rows(ORG_MEMBER, org[0], user);
+        System.out.println("[OrgMemberServiceImplMongoTest] after addMemberOrRaiseRole: " + stored.size() + " row, role " + stored.get(0).getRelation());
+        assertThat(stored).hasSize(1);
+        assertThat(stored.get(0).getRelation()).isEqualTo(MemberRole.SUPER_ADMIN.getValue());
+        assertThat(rows(GROUP_MEMBER, org[1], user)).as("the group row of the first add stays one").hasSize(1);
+    }
+
+    /**
+     * A collision of the all-users group insert is not taken for a collision of the membership: the user is already in
+     * the group, the organization row is new, and the duplicate key of the group row reaches the caller.
+     */
+    @Test
+    void aGroupDuplicateIsNotTakenForAMembershipCollision() {
+        String[] org = createActiveOrgWithAllUsersGroup();
+        String user = newId();
+        groupMemberService.addMember(org[0], org[1], user, MemberRole.MEMBER).block(TIMEOUT);
+
+        withPairIndex(() -> assertThrows(DuplicateKeyException.class,
+                () -> orgMemberService.addMemberOrRaiseRole(org[0], user, MemberRole.ADMIN).block(TIMEOUT)));
+
+        BiRelation row = singleRow(ORG_MEMBER, org[0], user);
+        System.out.println("[OrgMemberServiceImplMongoTest] group duplicate reached the caller; the membership row has role " + row.getRelation());
+        assertThat(row.getRelation()).isEqualTo(MemberRole.ADMIN.getValue());
     }
 }

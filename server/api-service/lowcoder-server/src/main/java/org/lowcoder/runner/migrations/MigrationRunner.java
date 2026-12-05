@@ -9,6 +9,7 @@ import java.util.Set;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import lombok.extern.slf4j.Slf4j;
@@ -28,11 +29,18 @@ import lombok.extern.slf4j.Slf4j;
  * <p>Limits. A change set is not atomic: one that fails or loses the lock halfway leaves its partial writes, and its
  * body has to tolerate being run again. An {@link Error} from a body ends the run without a {@code FAILED}
  * entry (it is not a change set failure). See {@link MigrationLock} for what the lock does not cover.
+ *
+ * <p>Other runners that write to the database at start-up are ordered after this one ({@link #ORDER}), so that they do
+ * not write while the change sets build indexes.
  */
 @Slf4j
 @Component
 @Profile("!test")
+@Order(MigrationRunner.ORDER)
 public class MigrationRunner implements ApplicationRunner {
+
+    /** The order of this runner among the application runners; a runner that must follow the change sets takes a higher one. */
+    public static final int ORDER = 0;
 
     /** What one run did: the ids of the change sets it ran, in order, and how many were already recorded. */
     public record Outcome(List<String> executedIds, int skipped) {

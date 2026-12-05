@@ -408,6 +408,134 @@ public class DatabaseChangelogMigrationsTest {
         assertThat(indexNames(folders)).as("unknown index: the exception is swallowed").doesNotContain(field);
     }
 
+    // ---------------------------------------------------------------- 001 init-indexes: identical memberships before the unique index of the relations
+
+    private static final String BI_RELATION = "biRelation";
+    private static final String PAIR_INDEX = "biztype_sourceid_targetid_uniq";
+    private static final String ORG_MEMBER = "ORG_MEMBER";
+    private static final String GROUP_MEMBER = "GROUP_MEMBER";
+    private static final String RESOURCE = "RESOURCE";
+    private static final String MEMBER_ROLE = "member";
+    private static final String SUPER_ADMIN_ROLE = "super_admin";
+
+    private Document relationRow(ObjectId id, String bizType, String sourceId, String targetId, String relation) {
+        return new Document("_id", id).append("bizType", bizType).append("sourceId", sourceId).append("targetId", targetId)
+                .append("relation", relation).append("state", "NORMAL").append("createdAt", new Date());
+    }
+
+    private static String freshKey() {
+        return new ObjectId().toHexString();
+    }
+
+    private List<Document> pairRows(String bizType, String sourceId, String targetId) {
+        return db.getCollection(BI_RELATION).find(new Document("bizType", bizType).append("sourceId", sourceId).append("targetId", targetId))
+                .sort(new Document("_id", 1)).into(new ArrayList<>());
+    }
+
+    private void dropPairIndex() {
+        DatabaseChangelog.dropIndexIfExists(mongoTemplate, org.lowcoder.infra.birelation.BiRelation.class, PAIR_INDEX);
+    }
+
+    /**
+     * A database whose first start stopped on identical membership rows: before the unique index is built the rows are
+     * reduced to one per pair, the highest role kept (the oldest id on a tie), rows of other pairs left alone, and the
+     * index ends up built and unique. Without the repair the index build fails with a duplicate key.
+     */
+    @Test
+    public void initIndexesRemovesIdenticalMembershipsKeepingTheHighestRole() {
+        String org = freshKey();
+        String user = freshKey();
+        String group = freshKey();
+        String otherUser = freshKey();
+        ObjectId memberFirst = new ObjectId();
+        ObjectId superAdminSecond = new ObjectId();
+        ObjectId groupFirst = new ObjectId();
+        ObjectId groupSecond = new ObjectId();
+        ObjectId unrelated = new ObjectId();
+        dropPairIndex();
+        db.getCollection(BI_RELATION).insertMany(List.of(
+                relationRow(memberFirst, ORG_MEMBER, org, user, MEMBER_ROLE),
+                relationRow(superAdminSecond, ORG_MEMBER, org, user, SUPER_ADMIN_ROLE),
+                relationRow(groupFirst, GROUP_MEMBER, group, user, MEMBER_ROLE),
+                relationRow(groupSecond, GROUP_MEMBER, group, user, MEMBER_ROLE),
+                relationRow(unrelated, ORG_MEMBER, org, otherUser, MEMBER_ROLE)));
+
+        DatabaseChangelog.ensureRelationIndexes(mongoTemplate);
+
+        List<Document> orgRows = pairRows(ORG_MEMBER, org, user);
+        List<Document> groupRows = pairRows(GROUP_MEMBER, group, user);
+        log.info("{}after the relation indexes: org rows {}, group rows {}", TAG, orgRows.size(), groupRows.size());
+        assertThat(orgRows).hasSize(1);
+        assertThat(orgRows.get(0).getObjectId("_id")).as("the row with the highest role stays").isEqualTo(superAdminSecond);
+        assertThat(orgRows.get(0).getString("relation")).isEqualTo(SUPER_ADMIN_ROLE);
+        assertThat(groupRows).hasSize(1);
+        assertThat(groupRows.get(0).getObjectId("_id")).as("on a tie the oldest id stays").isEqualTo(groupFirst);
+        assertThat(pairRows(ORG_MEMBER, org, otherUser)).as("another pair is untouched").hasSize(1);
+        Document pairIndex = db.getCollection(BI_RELATION).listIndexes().into(new ArrayList<>()).stream()
+                .filter(index -> PAIR_INDEX.equals(index.getString("name"))).findFirst().orElse(null);
+        assertThat(pairIndex).as("the pair index is built").isNotNull();
+        assertThat(pairIndex.getBoolean("unique")).isTrue();
+    }
+
+    /** Rows whose ids are plain strings, or a string and an object id, are repaired like object ids: one row per pair stays. */
+    @Test
+    public void initIndexesRepairsRowsWithStringAndMixedIds() {
+        String org = freshKey();
+        String user = freshKey();
+        String otherUser = freshKey();
+        dropPairIndex();
+        db.getCollection(BI_RELATION).insertMany(List.of(
+                new Document(relationRow(new ObjectId(), ORG_MEMBER, org, user, MEMBER_ROLE)).append("_id", "plain-id-" + freshKey()),
+                new Document(relationRow(new ObjectId(), ORG_MEMBER, org, user, MEMBER_ROLE)).append("_id", "plain-id-" + freshKey()),
+                relationRow(new ObjectId(), ORG_MEMBER, org, otherUser, MEMBER_ROLE),
+                new Document(relationRow(new ObjectId(), ORG_MEMBER, org, otherUser, MEMBER_ROLE)).append("_id", "plain-id-" + freshKey())));
+
+        DatabaseChangelog.ensureRelationIndexes(mongoTemplate);
+
+        log.info("{}rows after the repair: string ids {}, mixed ids {}", TAG, pairRows(ORG_MEMBER, org, user).size(), pairRows(ORG_MEMBER, org, otherUser).size());
+        assertThat(pairRows(ORG_MEMBER, org, user)).as("two string ids").hasSize(1);
+        assertThat(pairRows(ORG_MEMBER, org, otherUser)).as("an object id and a string id").hasSize(1);
+    }
+
+    /** The repair finds nothing the second time: a run that follows another changes no row. */
+    @Test
+    public void initIndexesRunTwiceRemovesNothingMore() {
+        String org = freshKey();
+        String user = freshKey();
+        dropPairIndex();
+        db.getCollection(BI_RELATION).insertMany(List.of(
+                relationRow(new ObjectId(), ORG_MEMBER, org, user, MEMBER_ROLE),
+                relationRow(new ObjectId(), ORG_MEMBER, org, user, MEMBER_ROLE)));
+        DatabaseChangelog.ensureRelationIndexes(mongoTemplate);
+        long afterFirst = db.getCollection(BI_RELATION).countDocuments();
+        List<Document> keptRows = pairRows(ORG_MEMBER, org, user);
+
+        DatabaseChangelog.ensureRelationIndexes(mongoTemplate);
+
+        log.info("{}rows after the first run {}, after the second {}", TAG, afterFirst, db.getCollection(BI_RELATION).countDocuments());
+        assertThat(keptRows).hasSize(1);
+        assertThat(db.getCollection(BI_RELATION).countDocuments()).isEqualTo(afterFirst);
+        assertThat(pairRows(ORG_MEMBER, org, user)).isEqualTo(keptRows);
+    }
+
+    /** Only the two membership kinds are repaired: identical rows of another kind still fail the index build and are kept. */
+    @Test
+    public void initIndexesLeavesDuplicatesOfOtherKindsAndStillFails() {
+        String source = freshKey();
+        String target = freshKey();
+        dropPairIndex();
+        db.getCollection(BI_RELATION).insertMany(List.of(
+                relationRow(new ObjectId(), RESOURCE, source, target, MEMBER_ROLE),
+                relationRow(new ObjectId(), RESOURCE, source, target, MEMBER_ROLE)));
+        try {
+            assertThatThrownBy(() -> DatabaseChangelog.ensureRelationIndexes(mongoTemplate)).isInstanceOf(DuplicateKeyException.class);
+            assertThat(pairRows(RESOURCE, source, target)).as("both rows are kept").hasSize(2);
+        } finally {
+            db.getCollection(BI_RELATION).deleteMany(new Document("bizType", RESOURCE).append("sourceId", source));
+            DatabaseChangelog.ensureRelationIndexes(mongoTemplate);
+        }
+    }
+
     // ---------------------------------------------------------------- utilities
 
     private static String uniqueGid() {

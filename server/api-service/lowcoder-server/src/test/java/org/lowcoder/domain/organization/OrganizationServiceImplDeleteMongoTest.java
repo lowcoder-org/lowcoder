@@ -123,10 +123,9 @@ class OrganizationServiceImplDeleteMongoTest extends OrganizationMongoTestBase {
      * the real listener removes the org's member and group and soft-deletes its application and datasource, the last step of
      * its chain. Before NEW-41 the event carried the gid, by which the listener's cleanups match nothing.
      *
-     * <p>The asserts name the member the case added, not a count (NEW-111): the startup super admin job
-     * ({@code AddSuperAdminRunner}, not waited for) may make the super admin a SUPER_ADMIN member of this org at any point
-     * of the case, if its query for the active orgs runs after the org is saved. Besides the case's member the case accepts
-     * that one row, and no other. Limit: a defect that added or kept a super admin row wrongly is not caught here.
+     * <p>The asserts name the member the case added, not a count (NEW-111): the super admin the startup
+     * job ({@code AddSuperAdminRunner}, which has ended before the case starts) wrote may be a SUPER_ADMIN member of this
+     * org. Besides the case's member the case accepts that one row, and no other. Limit: a defect that added or kept a super admin row wrongly is not caught here.
      */
     @Test
     void deletingAnOrgByItsGidRunsItsCleanupsNEW41() throws Exception {
