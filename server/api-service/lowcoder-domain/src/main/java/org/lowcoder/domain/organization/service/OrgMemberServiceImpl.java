@@ -16,6 +16,7 @@ import org.lowcoder.sdk.config.CommonConfig.Workspace;
 import org.lowcoder.sdk.constants.WorkspaceMode;
 import org.lowcoder.sdk.models.HasIdAndAuditing;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
@@ -36,6 +37,9 @@ public class OrgMemberServiceImpl implements OrgMemberService {
 
     /** The org roles whose holders count as administrators in {@link #doesAtleastOneAdminExist()}. */
     private static final List<MemberRole> ADMIN_ROLES = List.of(MemberRole.ADMIN, MemberRole.SUPER_ADMIN);
+
+    /** The failure of {@link #addMemberOrRaiseRole} when a membership found in the way could not be given the role: user, organization, role. */
+    static final String MEMBERSHIP_ROLE_NOT_RAISED = "the membership of user %s in organization %s could not be set to %s";
 
     private final BiRelationService biRelationService;
     private final GroupMemberService groupMemberService;
@@ -132,6 +136,38 @@ public class OrgMemberServiceImpl implements OrgMemberService {
                         userId, memberRole.getValue(), OrgMemberState.NORMAL.getValue())
                 .delayUntil(biRelation -> onOrgMemberAdded(orgId, userId))
                 .hasElement();
+    }
+
+    @Override
+    public Mono<Boolean> addMemberOrRaiseRole(String orgId, String userId, MemberRole memberRole) {
+        return biRelationService.addBiRelation(ORG_MEMBER, orgId,
+                        userId, memberRole.getValue(), OrgMemberState.NORMAL.getValue())
+                // only the insert of the pair is taken here: the later group step is outside this recovery
+                .map(biRelation -> true)
+                // an insert that answers nothing is not a membership: it fails like a role that cannot be set
+                .switchIfEmpty(Mono.error(() -> notRaised(orgId, userId, memberRole)))
+                .onErrorResume(DuplicateKeyException.class, collision -> raiseExistingRole(orgId, userId, memberRole)
+                        .thenReturn(false))
+                .flatMap(inserted -> inserted ? onOrgMemberAdded(orgId, userId).thenReturn(true) : Mono.just(true));
+    }
+
+    /** The pair exists: keeps a role that is at least the given one, raises a lower one, and fails when it cannot. */
+    private Mono<Void> raiseExistingRole(String orgId, String userId, MemberRole memberRole) {
+        return getOrgMember(orgId, userId)
+                .switchIfEmpty(Mono.error(() -> notRaised(orgId, userId, memberRole)))
+                .flatMap(existing -> {
+                    if (existing.getRole().isAtLeast(memberRole)) {
+                        return Mono.empty();
+                    }
+                    return updateMemberRole(orgId, userId, memberRole)
+                            .filter(Boolean::booleanValue)
+                            .switchIfEmpty(Mono.error(() -> notRaised(orgId, userId, memberRole)))
+                            .then();
+                });
+    }
+
+    private static IllegalStateException notRaised(String orgId, String userId, MemberRole memberRole) {
+        return new IllegalStateException(String.format(MEMBERSHIP_ROLE_NOT_RAISED, userId, orgId, memberRole));
     }
 
     private Mono<Void> onOrgMemberAdded(String orgId, String userId) {

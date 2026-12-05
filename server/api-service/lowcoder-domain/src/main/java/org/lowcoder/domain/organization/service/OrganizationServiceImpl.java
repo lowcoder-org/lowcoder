@@ -172,7 +172,8 @@ public class OrganizationServiceImpl implements OrganizationService {
     }
 
     private Mono<Boolean> setOrgAdmin(String userId, Organization newOrg, boolean isSuperAdmin) {
-        return orgMemberService.addMember(newOrg.getId(), userId, isSuperAdmin ? MemberRole.SUPER_ADMIN : MemberRole.ADMIN);
+        // a sign-in of the creator may have added the membership since the organization was saved: its role is raised, not refused
+        return orgMemberService.addMemberOrRaiseRole(newOrg.getId(), userId, isSuperAdmin ? MemberRole.SUPER_ADMIN : MemberRole.ADMIN);
     }
 
     private Mono<Boolean> setOrgSuperAdmin(String userId, Organization newOrg) {

@@ -41,6 +41,16 @@ public interface OrgMemberService {
 
     Mono<Boolean> addMember(String orgId, String userId, MemberRole memberRole);
 
+    /**
+     * Adds the membership like {@link #addMember}, for a creator that another request may have added a moment earlier:
+     * when the insert of the organization membership finds the pair already there, the existing role is kept if it is the
+     * given role or above it, and raised to it otherwise. Never lowers a role. Only a collision of that one insert is
+     * taken this way; a failure of the later step that adds the member to the all-users group propagates.
+     *
+     * @return {@code true}; a membership that could not be written or a role that could not be raised fails the Mono instead of answering {@code false} or nothing
+     */
+    Mono<Boolean> addMemberOrRaiseRole(String orgId, String userId, MemberRole memberRole);
+
     Mono<Boolean> updateMemberRole(String orgId, String user, MemberRole memberRole);
 
     Mono<Boolean> removeMember(String orgId, String userId);

@@ -16,6 +16,7 @@ import org.lowcoder.domain.user.model.User;
 import org.lowcoder.domain.user.service.UserService;
 import org.lowcoder.runner.init.AddSuperAdminRunner;
 import org.lowcoder.runner.migrations.DatabaseChangelog;
+import org.lowcoder.runner.migrations.MigrationRunner;
 import org.lowcoder.sdk.config.CommonConfig;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
@@ -26,7 +27,11 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.OrderUtils;
 import org.springframework.test.util.ReflectionTestUtils;
+import jakarta.annotation.PostConstruct;
+import java.util.Arrays;
 import reactor.core.publisher.Hooks;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
@@ -423,21 +428,62 @@ public class MigrationJobAddSuperAdminTest {
         verify(orgMemberService, never()).addToAllOrgAsAdminIfNot(anyString());
     }
 
-    /**
-     * {@code AddSuperAdminRunner} keeps its behaviour (BF-037 concerns changeset 020): it starts the job at every start and
-     * returns without waiting for it; the job's steps go on and complete after it has returned.
-     */
+    /** The startup runner returns only after the last step of the job, so that nothing of the job runs while a change set does. */
     @Test
-    public void theStartupRunnerStartsTheJobWithoutWaitingForIt() throws Exception {
+    public void theStartupRunnerReturnsOnlyAfterTheLastStep() throws Exception {
         Sinks.One<Boolean> marking = Sinks.one();
         markingAnswersThrough(marking);
-
-        new AddSuperAdminRunner(job).addSuperAdmin();
-
+        CompletableFuture<Void> run = CompletableFuture.runAsync(() -> new AddSuperAdminRunner(job).addSuperAdmin());
         awaitSubscribed(marking);
-        System.out.println(TAG + "runner returned while the marking step is pending");
+
+        System.out.println(TAG + "marking pending: runner returned " + run.isDone());
+        assertFalse(run.isDone(), "the runner waits for the pending step");
         verify(orgMemberService, never()).addToAllOrgAsAdminIfNot(anyString());
+
         marking.tryEmitValue(true);
-        verify(orgMemberService, Mockito.timeout(WAIT.toMillis())).addToAllOrgAsAdminIfNot(USER_ID);
+        run.get(WAIT.toMillis(), TimeUnit.MILLISECONDS);
+        verify(orgMemberService).addToAllOrgAsAdminIfNot(USER_ID);
+    }
+
+    /** A step that fails is logged with its cause and the start goes on: the job runs again at the next start. */
+    @Test
+    public void aFailingStepIsLoggedAndTheStartGoesOn() {
+        ListAppender<ILoggingEvent> runnerLogs = new ListAppender<>();
+        runnerLogs.start();
+        Logger runnerLogger = (Logger) LoggerFactory.getLogger(AddSuperAdminRunner.class);
+        runnerLogger.addAppender(runnerLogs);
+        try {
+            superAdmin(CONFIGURED_NAME, CONFIGURED_PASSWORD);
+            when(authenticationApiService.updateOrCreateUser(any(AuthUser.class), anyBoolean(), anyBoolean())).thenReturn(Mono.just(user(false)));
+            when(userService.setPassword(anyString(), anyString())).thenReturn(Mono.error(new IllegalStateException(PASSWORD_FAILED)));
+
+            new AddSuperAdminRunner(job).addSuperAdmin();
+
+            List<ILoggingEvent> failures = runnerLogs.list.stream().filter(event -> event.getLevel() == ch.qos.logback.classic.Level.ERROR).toList();
+            System.out.println(TAG + "error events of the runner: " + failures.size());
+            assertEquals(1, failures.size());
+            assertEquals(AddSuperAdminRunner.SETUP_FAILED_LOG, failures.get(0).getMessage());
+            assertEquals(PASSWORD_FAILED, failures.get(0).getThrowableProxy().getMessage());
+            verify(userService, never()).markAsSuperAdmin(anyString());
+        } finally {
+            runnerLogger.detachAppender(runnerLogs);
+            runnerLogs.stop();
+        }
+    }
+
+    /** The runner is an application runner that runs after the migration runner, and no longer starts at context creation. */
+    @Test
+    public void theStartupRunnerIsAnApplicationRunnerOrderedAfterTheMigrationRunner() {
+        Integer runnerOrder = OrderUtils.getOrder(AddSuperAdminRunner.class);
+        Integer migrationOrder = OrderUtils.getOrder(MigrationRunner.class);
+
+        System.out.println(TAG + "orders: migrations " + migrationOrder + ", super admin " + runnerOrder);
+        assertTrue(ApplicationRunner.class.isAssignableFrom(AddSuperAdminRunner.class));
+        assertNotNull(runnerOrder);
+        assertNotNull(migrationOrder);
+        assertTrue(runnerOrder > migrationOrder, "the super admin runner follows the migration runner");
+        boolean startsAtContextCreation = Arrays.stream(AddSuperAdminRunner.class.getDeclaredMethods())
+                .anyMatch(method -> method.isAnnotationPresent(PostConstruct.class));
+        assertFalse(startsAtContextCreation, "no method runs at context creation");
     }
 }

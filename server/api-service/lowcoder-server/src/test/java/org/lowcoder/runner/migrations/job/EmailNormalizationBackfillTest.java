@@ -415,9 +415,8 @@ public class EmailNormalizationBackfillTest {
 
     /**
      * The survey is not atomic with the backfill, and on this codebase that window is not theoretical:
-     * {@code AddSuperAdminRunner} writes the super-admin from a {@code @PostConstruct} ending in a bare
-     * {@code subscribe()}, so it is unordered against the migration runner on every boot, and other replicas keep
-     * serving registrations throughout.
+     * {@code AddSuperAdminRunner} runs after the migration runner, but other replicas keep serving registrations
+     * throughout, and a second instance's super-admin job may overlap.
      *
      * <p>Simulated by surveying, then letting someone take the target key, then backfilling. The run must
      * absorb the duplicate key and report it — if it threw, the runner would record the changeset FAILED and
