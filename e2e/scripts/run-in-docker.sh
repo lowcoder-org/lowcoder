@@ -252,6 +252,10 @@ readonly READY_PATH="/api/configs"
 readonly STARTUP_TIMEOUT=300
 readonly POLL_INTERVAL=2
 readonly LOG_TAIL_LINES=60
+# The status of a sign-in that succeeded
+readonly HTTP_OK=200
+# Seconds one sign-in probe of the super admin may take
+readonly SIGNIN_PROBE_TIMEOUT=10
 
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly E2E_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -726,6 +730,44 @@ wait_for_app() {
     log "Application ready after ${waited}s"
 }
 
+# The API answers READY_PATH before the instance super admin exists: the account is made by a database migration that runs
+# after the API started, and on a first start that takes 13 to 25 s more (measured on three images; longer on a cold disk).
+# A sign-in before then is refused as "Invalid email or password", and for a few seconds after it the account signs in but its
+# next request is answered with an empty body (measured: its memberships are written after the account), which the tests' first
+# sign-in meets as a 502 now and then. Waits until the account signs in AND the current-user request of that session succeeds,
+# from inside the app container, through the port the tests use (the proxy in front of the API). The password comes from the
+# container's own environment and reaches curl on its standard input (`printf` is a shell builtin), so it is on no command
+# line, host or container; the session cookie goes to a file of the throw-away container. Each request is bounded by curl's
+# --max-time (no host `timeout`: it is not on macOS), so the wait ends within STARTUP_TIMEOUT plus one probe and one poll
+# interval. A `docker exec` that itself hangs is not bounded.
+wait_for_super_admin() {
+    local started=$SECONDS status
+    log "Waiting for the super admin to sign in (about ${STARTUP_TIMEOUT}s at most)"
+    while true; do
+        status="$(docker exec "$APP_CONTAINER" sh -c 'jar=/tmp/e2e-wait-jar; : > "$jar"
+            base="http://localhost:'"${APP_PORT}"'/api"
+            code="$(printf "{\"loginId\":\"%s\",\"password\":\"%s\",\"register\":false,\"source\":\"EMAIL\",\"authId\":\"EMAIL\"}" "$LOWCODER_SUPERUSER_USERNAME" "$LOWCODER_SUPERUSER_PASSWORD" \
+                | curl -s --max-time '"${SIGNIN_PROBE_TIMEOUT}"' -c "$jar" -o /dev/null -w "%{http_code}" -H "Content-Type: application/json" -X POST "$base/auth/form/login" -d @-)"
+            if [ "$code" = 200 ]; then
+                curl -s --max-time '"${SIGNIN_PROBE_TIMEOUT}"' -b "$jar" "$base/users/currentUser" | grep -q "\"success\":true" && code=200 || code=no-session
+            fi
+            echo "$code"' 2>/dev/null || true)"
+        if [ "$status" = "$HTTP_OK" ]; then
+            break
+        fi
+        if [ "$(docker inspect -f '{{.State.Running}}' "$APP_CONTAINER" 2>/dev/null)" != "true" ]; then
+            docker logs --tail "$LOG_TAIL_LINES" "$APP_CONTAINER" >&2 || true
+            fail "the application container stopped"
+        fi
+        if [ $((SECONDS - started)) -ge "$STARTUP_TIMEOUT" ]; then
+            docker logs --tail "$LOG_TAIL_LINES" "$APP_CONTAINER" >&2 || true
+            fail "the super admin could not sign in after about ${STARTUP_TIMEOUT}s (last answer: ${status:-none})"
+        fi
+        sleep "$POLL_INTERVAL"
+    done
+    log "Super admin signs in after $((SECONDS - started))s"
+}
+
 run_tests() {
     log "Running Playwright from $PLAYWRIGHT_IMAGE"
     local status=0
@@ -808,4 +850,5 @@ if sql_sidecars_enabled; then
     wait_for_mysql
 fi
 wait_for_app
+wait_for_super_admin
 run_tests "$@"
