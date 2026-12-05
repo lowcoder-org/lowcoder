@@ -733,8 +733,8 @@ wait_for_app() {
 # The API answers READY_PATH before the instance super admin exists: the account is made by a database migration that runs
 # after the API started, and on a first start that takes 13 to 25 s more (measured on three images; longer on a cold disk).
 # A sign-in before then is refused as "Invalid email or password", and for a few seconds after it the account signs in but its
-# next request is answered with an empty body (measured: its memberships are written after the account), which the tests' first
-# sign-in meets as a 502 now and then. Waits until the account signs in AND the current-user request of that session succeeds,
+# next request is answered with an empty body (measured: its memberships are written after the account). Waits until the
+# account signs in AND the current-user request of that session succeeds,
 # from inside the app container, through the port the tests use (the proxy in front of the API). The password comes from the
 # container's own environment and reaches curl on its standard input (`printf` is a shell builtin), so it is on no command
 # line, host or container; the session cookie goes to a file of the throw-away container. Each request is bounded by curl's
