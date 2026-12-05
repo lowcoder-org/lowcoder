@@ -55,8 +55,11 @@ class CachedFluxReuseGuardTest {
             "collectSortedList", "collect", "count", "next", "last", "hasElements", "then", "thenReturn", "reduce",
             "elementAt", "single", "any", "all", "blockFirst", "blockLast", "sort");
     private static final Pattern ASSIGNMENT = Pattern.compile(
-            "^(?:final\\s+)?(?:(Flux<[\\s\\S]*?>|var|[\\w.]+(?:<[\\s\\S]*?>)?)\\s+)?(\\w+)\\s*=(?!=)\\s*([\\s\\S]*)$");
-    private static final Pattern ENDS_WITH_CACHE = Pattern.compile("\\.\\s*cache\\s*\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\)\\s*$");
+            "^(?:final\\s+)?(?:(Flux<[\\s\\S]*?>|[\\w.]+(?:<[\\s\\S]*?>)?)\\s+)?(\\w+)\\s*=(?!=)\\s*([\\s\\S]*)$");
+    private static final Pattern CACHE_CALL_START = Pattern.compile("\\.\\s*cache\\s*\\(");
+    private static final Pattern ONLY_TRAILING_WHITESPACE = Pattern.compile("\\s*$");
+    /** How deep parentheses may nest inside the arguments of the {@code .cache(...)} call that ends an expression. */
+    private static final int MAX_CACHE_ARGUMENT_NESTING = 2;
     private static final Pattern FLUX_DECLARATION = Pattern.compile("\\bFlux<[^=;]*?>\\s+(\\w+)\\s*[=;]");
     private static final Pattern CHAIN_CALL = Pattern.compile("^\\s*\\.\\s*(?:<[^>]*>)?(\\w+)\\s*\\(");
     private static final Pattern RETURN_PREFIX = Pattern.compile("^return\\s+");
@@ -195,6 +198,28 @@ class CachedFluxReuseGuardTest {
         return calls;
     }
 
+    /** True when the expression ends in a {@code .cache(...)} call whose arguments nest parentheses at most {@link #MAX_CACHE_ARGUMENT_NESTING} deep. */
+    private static boolean endsWithCache(String expression) {
+        Matcher start = CACHE_CALL_START.matcher(expression);
+        while (start.find()) {
+            int depth = 0;
+            for (int i = start.end(); i < expression.length() && depth <= MAX_CACHE_ARGUMENT_NESTING; i++) {
+                char c = expression.charAt(i);
+                if (c == '(') {
+                    depth++;
+                } else if (c == ')' && depth > 0) {
+                    depth--;
+                } else if (c == ')') {
+                    if (ONLY_TRAILING_WHITESPACE.matcher(expression).region(i + 1, expression.length()).lookingAt()) {
+                        return true;
+                    }
+                    break;
+                }
+            }
+        }
+        return false;
+    }
+
     private static boolean namesAny(String expression, Set<String> names) {
         return names.stream().anyMatch(name -> Pattern.compile("\\b" + Pattern.quote(name) + "\\b").matcher(expression).find());
     }
@@ -216,7 +241,7 @@ class CachedFluxReuseGuardTest {
             List<Statement> own = perBlock.get(b);
             for (Statement statement : own) {
                 Matcher assignment = ASSIGNMENT.matcher(statement.text());
-                if (!assignment.matches() || !ENDS_WITH_CACHE.matcher(assignment.group(3)).find()) {
+                if (!assignment.matches() || !endsWithCache(assignment.group(3))) {
                     continue;
                 }
                 String declared = assignment.group(1);

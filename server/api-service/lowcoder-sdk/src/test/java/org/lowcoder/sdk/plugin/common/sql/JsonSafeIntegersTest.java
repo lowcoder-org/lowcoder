@@ -13,6 +13,7 @@ import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 
 import org.junit.jupiter.api.Test;
 
@@ -26,11 +27,16 @@ public class JsonSafeIntegersTest {
     private static final String FIRST_ABOVE_TEXT = "9007199254740992";
     private static final BigInteger TWO_TO_64 = BigInteger.ONE.shiftLeft(64);
     private static final String TWO_TO_64_TEXT = "18446744073709551616";
+    private static final String CONVERTED_NULL = "the conversion returned null";
 
     private static Object convert(Object value) {
         Object converted = JsonSafeIntegers.toJsonSafe(value);
         System.out.println("[JsonSafeIntegersTest] " + describe(value) + " -> " + describe(converted));
         return converted;
+    }
+
+    private static Object convertNonNull(Object value) {
+        return Objects.requireNonNull(convert(value), CONVERTED_NULL);
     }
 
     private static String describe(Object value) {
@@ -105,13 +111,13 @@ public class JsonSafeIntegersTest {
     public void anArrayWithAnUnsafeElementIsCopied() {
         Long[] longs = {FIRST_ABOVE, 42L, null};
 
-        Object converted = convert(longs);
+        Object[] converted = (Object[]) convertNonNull(longs);
 
-        assertArrayEquals(new Object[] {FIRST_ABOVE_TEXT, 42L, null}, (Object[]) converted);
+        assertArrayEquals(new Object[] {FIRST_ABOVE_TEXT, 42L, null}, converted);
         assertEquals(Object[].class, converted.getClass());
-        assertEquals(FIRST_ABOVE, longs[0], "the given array is not changed");
-        assertArrayEquals(new Object[] {FIRST_ABOVE_TEXT, 42L}, (Object[]) convert(new long[] {FIRST_ABOVE, 42L}));
-        assertArrayEquals(new Object[] {1L, "-" + FIRST_ABOVE_TEXT}, (Object[]) convert(new long[] {1L, FIRST_BELOW}));
+        assertEquals(Long.valueOf(FIRST_ABOVE), longs[0], "the given array is not changed");
+        assertArrayEquals(new Object[] {FIRST_ABOVE_TEXT, 42L}, (Object[]) convertNonNull(new long[] {FIRST_ABOVE, 42L}));
+        assertArrayEquals(new Object[] {1L, "-" + FIRST_ABOVE_TEXT}, (Object[]) convertNonNull(new long[] {1L, FIRST_BELOW}));
     }
 
     @Test
@@ -122,7 +128,7 @@ public class JsonSafeIntegersTest {
         List<Object> unsafe = List.of(TWO_TO_64);
         List<Object> outer = new ArrayList<>(List.of(safe, unsafe));
 
-        List<?> converted = (List<?>) convert(outer);
+        List<?> converted = (List<?>) convertNonNull(outer);
 
         assertNotSame(outer, converted);
         assertSame(safe, converted.get(0), "the level without an unsafe element is not copied");

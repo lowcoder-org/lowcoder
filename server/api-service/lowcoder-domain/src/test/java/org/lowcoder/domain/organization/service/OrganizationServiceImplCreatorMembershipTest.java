@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Duration;
+import java.util.Objects;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,6 +43,7 @@ class OrganizationServiceImplCreatorMembershipTest {
     private static final String ORG_ID = "org-1";
     private static final String CREATOR_ID = "creator-1";
     private static final String MEMBERSHIP_FAILED = "membership failed";
+    private static final String NO_ORGANIZATION_CREATED = "the creation completed without an organization";
 
     private final OrgMemberService orgMemberService = mock(OrgMemberService.class);
     private final OrganizationRepository repository = mock(OrganizationRepository.class);
@@ -69,10 +71,10 @@ class OrganizationServiceImplCreatorMembershipTest {
     void theCreatorMembershipIsAddedOrRaisedToTheCreatorsRole(boolean isSuperAdmin, MemberRole role) {
         when(orgMemberService.addMemberOrRaiseRole(ORG_ID, CREATOR_ID, role)).thenReturn(Mono.just(true));
 
-        Organization created = service.create(new Organization(), CREATOR_ID, isSuperAdmin).block(WAIT);
+        Organization created = Objects.requireNonNull(service.create(new Organization(), CREATOR_ID, isSuperAdmin).block(WAIT),
+                NO_ORGANIZATION_CREATED);
 
-        System.out.println(LOG_PREFIX + "created " + (created == null ? null : created.getId()) + " with the creator as " + role);
-        assertThat(created).isNotNull();
+        System.out.println(LOG_PREFIX + "created " + created.getId() + " with the creator as " + role);
         assertThat(created.getId()).isEqualTo(ORG_ID);
         verify(orgMemberService).addMemberOrRaiseRole(ORG_ID, CREATOR_ID, role);
         verify(orgMemberService, never()).addMember(anyString(), anyString(), any(MemberRole.class));
