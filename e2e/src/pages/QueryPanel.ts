@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { FILTER_RULE_LABELS } from "../constants";
 
 /** The data query panel at the bottom of the editor. */
 export class QueryPanel {
@@ -40,6 +41,53 @@ export class QueryPanel {
    */
   changeSetField(index: number): Locator {
     return this.page.getByPlaceholder("field", { exact: true }).nth(index);
+  }
+
+  /**
+   * The "Filter Rule" block of the open GUI query: the element whose label column holds that label. The block has no test id
+   * or role (accepted CSS exception).
+   */
+  private get filterRule(): Locator {
+    return this.page
+      .locator("div")
+      .filter({ has: this.page.locator(":scope > div > .tooltipLabel").getByText(FILTER_RULE_LABELS.LABEL, { exact: true }) });
+  }
+
+  /**
+   * The rows of the open query's filter rule: the siblings of the list's add button that hold a delete icon
+   * (`lowcoder-design/src/components/keyValueList.tsx`; no test id or role).
+   */
+  filterRows(): Locator {
+    return this.filterRule.locator("div:has(> button[data-button-type]) > div:has(> svg)");
+  }
+
+  async addFilterRow(): Promise<void> {
+    await this.filterRule.getByRole("button", { name: FILTER_RULE_LABELS.ADD, exact: true }).click();
+  }
+
+  /** Chooses the column of a filter row (zero-based): the row's first select. The columns are those of the query's table. */
+  async setFilterRowColumn(index: number, column: string): Promise<void> {
+    await this.filterRows().nth(index).locator(".ant-select").first().click();
+    // the last open dropdown, because one that is leaving is not yet `-hidden`; the option, not antd's hidden a11y copy of its value
+    await this.page
+      .locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden)")
+      .last()
+      .locator(".ant-select-item-option")
+      .filter({ has: this.page.getByText(column, { exact: true }) })
+      .click();
+  }
+
+  /** Replaces the value of a filter row. Inserted as is, because typing `{{` would make the editor add the closing braces itself. */
+  async setFilterRowValue(index: number, expression: string): Promise<void> {
+    const editor = this.filterRows().nth(index).locator(".cm-content");
+    await editor.click();
+    await editor.press("ControlOrMeta+A");
+    await this.page.keyboard.insertText(expression);
+  }
+
+  /** Deletes a filter row (zero-based) with its bin icon, the row's own `svg`. */
+  async deleteFilterRow(index: number): Promise<void> {
+    await this.filterRows().nth(index).locator(":scope > svg").click();
   }
 
   /** Replaces the SQL or script of the open query. Its editor is the last code editor on the page. */

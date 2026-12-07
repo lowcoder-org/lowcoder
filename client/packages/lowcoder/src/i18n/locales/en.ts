@@ -1387,7 +1387,8 @@ export const en = {
     "bulkInsert": "Bulk Insert",
     "bulkUpdate": "Bulk Update",
     "table": "Table",
-    "primaryKeyColumn": "Primary Key Column"
+    "primaryKeyColumn": "Primary Key Column",
+    "bulkUpdateFilterRuleTooltip": "Optional. Only the rows whose key column value is in the records AND that match every condition here are updated; a record whose row does not match is skipped. The key column need not be the table's primary key."
   },
   "EsQuery": {
     "rawCommand": "Raw Command",

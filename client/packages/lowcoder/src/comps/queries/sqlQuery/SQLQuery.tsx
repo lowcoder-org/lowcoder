@@ -17,7 +17,7 @@ import { BoolPureControl } from "../../controls/boolControl";
 import { dropdownControl } from "../../controls/dropdownControl";
 import { TableNameComp } from "./tableNameComp";
 import { ChangeSetComp } from "./changeSetComp";
-import { FilterComp } from "./FilterComp";
+import { FilterComp, OptionalFilterComp } from "./FilterComp";
 import { trans } from "i18n";
 import { ColumnNameDropdown } from "./columnNameDropdown";
 import React, { useContext } from "react";
@@ -129,8 +129,13 @@ const CommandMap = {
     .setPropertyViewFn((children) => <>{children.records.getPropertyView()}</>)
     .build(),
   BULK_UPDATE: new MultiCompBuilder(
-    { table: TableNameComp, primaryKey: valueComp<string>(""), records: RecordsComp },
-    (props) => props.records
+    {
+      table: TableNameComp,
+      primaryKey: valueComp<string>(""),
+      records: RecordsComp,
+      filterBy: OptionalFilterComp,
+    },
+    (props) => ({ ...props.records, ...props.filterBy })
   )
     .setPropertyViewFn((children) => (
       <>
@@ -141,8 +146,17 @@ const CommandMap = {
           placement={"bottom"}
           label={trans("sqlQuery.primaryKeyColumn")}
         />
-        {children.records.getPropertyView()}
 
+        <QueryConfigWrapper>
+          <QueryConfigLabel tooltip={trans("sqlQuery.bulkUpdateFilterRuleTooltip")}>
+            {trans("sqlQuery.filterRule")}
+          </QueryConfigLabel>
+          <QueryConfigItemWrapper>
+            {children.filterBy.propertyView({ table: children.table.value, placement: "bottom" })}
+          </QueryConfigItemWrapper>
+        </QueryConfigWrapper>
+
+        {children.records.getPropertyView()}
       </>
     ))
     .build(),
