@@ -71,4 +71,6 @@ jobs:
             linux/amd64
             linux/arm64
           push: true
+          pull: true
+          no-cache: true
           tags: ${{ env.IMAGE_NAMES }}
