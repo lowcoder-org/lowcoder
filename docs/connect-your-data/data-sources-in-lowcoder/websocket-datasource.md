@@ -43,8 +43,6 @@ Now the connection is made and depending on the channel you may already receive 
 
 Here is an example as JavaScript, which is called as soon as the Stream Query is connected successfully to the WebSocket Server and listens in the channel.
 
-Messages arrive and are broadcasted as JSON.
-
 <figure><img src="../../.gitbook/assets/Screenshot 2023-10-24 at 13.41.50.png" alt=""><figcaption></figcaption></figure>
 
 ```javascript
@@ -59,6 +57,28 @@ krakenStockTicker.broadcast({
     "name": "ohlc"
   }
 });
+```
+
+#### Message formats
+
+`broadcast()` sends its argument as JSON text. Each message received replaces the query's `data`:
+
+* A text or binary message holding a JSON object, array or `null` (binary: as UTF-8) becomes `data`. Another JSON value (a number, a string, a boolean) is ignored.
+* A text message that is not JSON fails the query (event "fail") with "The stream message is not valid JSON".
+* Any other binary message, for example an image, becomes `{ binary: true, type, size, base64 }`: `size` is the number of bytes and `base64` holds them. `type` is `image/png`, `image/jpeg`, `image/gif` or `image/webp` when the message starts with the signature of that format, else `application/octet-stream`; it is read from the bytes, the server does not send it. Such a message of more than 10 MiB (10485760 bytes) fails the query.
+
+If your server sends both kinds, check `data.binary` before you use the other fields.
+
+An Image component can show a binary image message of the Stream Query `query1`:
+
+```
+{{"data:" + query1.data.type + ";base64," + query1.data.base64}}
+```
+
+Some servers put their own header before the image, so its `type` is `application/octet-stream`. ComfyUI's image messages start with 8 bytes (event type and image format). For a Stream Query named `comfy`, this removes them (use `image/jpeg` instead of `image/png` when the format number is 1):
+
+```
+{{"data:image/png;base64," + btoa(atob(comfy.data.base64).slice(8))}}
 ```
 
 #### Processing incoming Messages

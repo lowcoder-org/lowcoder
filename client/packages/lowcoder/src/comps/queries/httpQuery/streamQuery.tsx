@@ -11,7 +11,7 @@ import { withMethodExposing } from "comps/generators/withMethodExposing";
 import { stateComp } from "comps/generators";
 import { multiChangeAction } from "lowcoder-core";
 import { trans } from "i18n";
-import { createStreamMessageQueue } from "./streamQueryMessage";
+import { createStreamMessageQueue, STREAM_BINARY_FRAME_MAX_BYTES, StreamMessageResult } from "./streamQueryMessage";
 
 const socketConnection = async (socket: WebSocket, timeout = 10000) => {
   const isOpened = () => (socket.readyState === WebSocket.OPEN)
@@ -53,6 +53,27 @@ const createErrorResponse = (
     code: QUERY_EXECUTION_ERROR,
   }
 }
+
+/** What the query reports for one frame of its socket; nothing for an ignored one. */
+const messageResponse = (message: StreamMessageResult): QueryResult | undefined => {
+  switch (message.kind) {
+    case "json":
+    case "binary":
+      return createSuccessResponse(message.value);
+    case "tooLarge":
+      return createErrorResponse(
+        trans("query.streamBinaryTooLarge", { size: message.size, limit: STREAM_BINARY_FRAME_MAX_BYTES })
+      );
+    case "invalid":
+      return createErrorResponse(trans("query.streamInvalidMessage", { error: message.error }));
+    case "ignored":
+      return undefined;
+    default: {
+      const unhandled: never = message;
+      return unhandled;
+    }
+  }
+};
 
 const childrenMap = {
   path: ParamsStringControl,
@@ -103,10 +124,9 @@ export class StreamQuery extends StreamTmpQuery {
         }
 
         const queue = createStreamMessageQueue((message) => {
-          if (message.kind === "json") {
-            p?.callback?.(createSuccessResponse(message.value));
-          } else if (message.kind === "invalid") {
-            p?.callback?.(createErrorResponse(trans("query.streamInvalidMessage", { error: message.error })));
+          const response = messageResponse(message);
+          if (response) {
+            p?.callback?.(response);
           }
         });
         this.socket.onmessage = (event) => {

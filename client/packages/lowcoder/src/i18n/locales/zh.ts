@@ -1107,6 +1107,7 @@ export const zh = {
     "smtpTlsModeStartTlsRequired": "STARTTLS（必须）",
     "smtpTlsModeSslTls": "SSL/TLS（隐式）",
     "streamInvalidMessage": "流消息不是有效的 JSON：{error}",
+    "streamBinaryTooLarge": "二进制流消息有 {size} 字节，超过了 {limit} 字节的上限",
 
   "noQueries": "没有可用的查询.",
   "queryTutorialButton": "查看{value}文档",
