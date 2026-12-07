@@ -1,3 +1,3 @@
-FROM lowcoderorg/lowcoder-ce:heroku
+FROM lowcoderorg/lowcoder-ce:dev@sha256:c593bfa9dd5e0a83f9d28df7297169125fa67369453ab941bd661a8eb01e4415
 
 LABEL maintainer="lowcoder"
