@@ -49,6 +49,9 @@ const SingleFilter = class extends buildQueryCommand({
   }
 };
 class FilterList extends list(SingleFilter) {
+  /** Whether the only remaining row can be deleted; a command that requires a filter keeps one row. */
+  protected readonly allowDeletingAllRows: boolean = false;
+
   override getView(): any {
     return super.getView().reduce((result: Record<string, Function>, cur) => {
       return {
@@ -65,9 +68,23 @@ class FilterList extends list(SingleFilter) {
           list={super.getView().map((child) => child.propertyView(params.table))}
           onAdd={() => this.dispatch(this.pushAction({}))}
           onDelete={(item, index) => this.dispatch(this.deleteAction(index))}
+          allowDeletingAll={this.allowDeletingAllRows}
         />
       </ControlPropertyViewWrapper>
     );
   }
 }
 export const FilterComp = withDefault(FilterList, [{ column: "", value: "" }]);
+
+/** A filter list whose last row can be deleted, for a command whose filter is optional (#1641). */
+class OptionalFilterList extends FilterList {
+  protected override readonly allowDeletingAllRows = true;
+}
+
+/**
+ * The filter of a command whose filter is optional (the GUI bulk update, #1641; ported from PR #1805, which used
+ * `FilterComp`): starts with no row, so a saved query without a filter keeps an empty `filterBy` (`[]`), which the server
+ * reads as no filter (`FilterSet.parseOptionalFilterSet`). Every row can be deleted. A row added and left without a column
+ * is refused by the server as GUI_INVALID_FILTER_CONDITION, as in the update; this comp does not remove such rows itself.
+ */
+export const OptionalFilterComp = withDefault(OptionalFilterList, []);

@@ -13,6 +13,64 @@ const PANEL_HTML = `${entry("orders2")}${entry("orders")}
   }));
 </script>`;
 
+/** A filter row as `FilterComp` renders it: column select, condition select, value editor, then the bin icon of `KeyValueList`. */
+const filterRow = (name: string): string =>
+  `<div data-row="${name}"><div><div class="ant-select" data-select="column">column</div><div class="ant-select">=</div>` +
+  `<div class="cm-content" contenteditable="true">old</div></div><svg width="16" height="16"></svg></div>`;
+/**
+ * The configuration of a GUI query reduced to what the filter methods read (the structure of the client's rendered
+ * property view): another labelled block with its own add button and rows, then the "Filter Rule" block.
+ */
+const FILTER_HTML = `<div>
+<div><div><div class="tooltipLabel"><span>Update List</span></div></div><div><div>
+  ${filterRow("other")}<button data-button-type="normal" data-add="other">Add</button></div></div></div>
+<div><div><div class="tooltipLabel"><span>Filter Rule</span></div></div><div><div><div>
+  ${filterRow("first")}${filterRow("second")}<button data-button-type="normal" data-add="filter"><svg width="8" height="8"></svg><span>Add</span></button></div></div></div></div>
+</div>
+<div class="ant-select-dropdown ant-select-dropdown-hidden"><div class="ant-select-item-option"><div>owner</div></div></div>
+<div id="open"></div><div id="log"></div>
+<script>
+  const log = (text) => { document.getElementById("log").textContent += "[" + text + "]"; };
+  document.querySelectorAll("[data-add]").forEach((button) => button.addEventListener("click", () => log("add " + button.dataset.add)));
+  document.querySelectorAll("[data-row]").forEach((row) => {
+    row.querySelector(":scope > svg").addEventListener("click", () => log("delete " + row.dataset.row));
+    row.querySelector("[data-select]").addEventListener("click", () => {
+      const dropdown = document.createElement("div");
+      dropdown.className = "ant-select-dropdown";
+      dropdown.innerHTML = '<div role="option">owner</div><div class="ant-select-item-option"><div>owner</div></div><div class="ant-select-item-option"><div>owner_id</div></div>';
+      dropdown.querySelectorAll(".ant-select-item-option").forEach((option) =>
+        option.addEventListener("click", () => log("column " + row.dataset.row + "=" + option.textContent)));
+      document.getElementById("open").replaceChildren(dropdown);
+    });
+  });
+</script>`;
+
+test.describe("QueryPanel filter rule", () => {
+  test("filterRows are the rows of the filter rule only", async ({ page }) => {
+    await page.setContent(FILTER_HTML);
+    const panel = new QueryPanel(page);
+
+    await expect(panel.filterRows(), "two filter rows; the other block's row does not count").toHaveCount(2);
+    await expect(panel.filterRows().nth(1), "in document order").toHaveAttribute("data-row", "second");
+  });
+
+  test("addFilterRow, setFilterRowColumn, setFilterRowValue and deleteFilterRow act on the filter rule's own controls", async ({ page }) => {
+    await page.setContent(FILTER_HTML);
+    const panel = new QueryPanel(page);
+
+    await panel.addFilterRow();
+    await panel.setFilterRowColumn(1, "owner");
+    await panel.setFilterRowValue(1, '{{"e2e"}}');
+    await panel.deleteFilterRow(0);
+
+    await expect(page.locator("#log"), "the filter's add button, the second row's exact option, the first row's bin").toHaveText(
+      "[add filter][column second=owner][delete first]",
+    );
+    await expect(panel.filterRows().nth(1).locator(".cm-content"), "the value is replaced, braces as given").toHaveText('{{"e2e"}}');
+    await expect(panel.filterRows().nth(0).locator(".cm-content"), "the other row keeps its value").toHaveText("old");
+  });
+});
+
 test.describe("QueryPanel list and configuration", () => {
   test("selectQuery clicks the list entry of the exact name, also when the title already shows another query", async ({ page }) => {
     await page.setContent(PANEL_HTML);

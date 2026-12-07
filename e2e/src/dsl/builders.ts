@@ -451,6 +451,43 @@ export function postgresQuery(
   };
 }
 
+/** A row of a GUI query's filter rule, as the editor saves it. */
+export interface GuiFilterRow {
+  column: string;
+  condition: string;
+  value: string;
+}
+
+/**
+ * A GUI-mode Bulk Update on a PostgreSQL data source, run on request (the shape `SQLQuery` saves). Without `filterBy` the
+ * command has no such key, like a query saved before the filter rule existed (#1641). `records` is the JSON array text.
+ */
+export function postgresGuiBulkUpdateQuery(
+  params: {
+    id: string;
+    name: string;
+    datasourceId: string;
+    table: string;
+    primaryKey: string;
+    records: string;
+    filterBy?: GuiFilterRow[];
+  } & QueryOptions,
+): object {
+  const { table, primaryKey, records, filterBy } = params;
+  return {
+    compType: "postgres",
+    comp: {
+      commandType: "BULK_UPDATE",
+      command: { table, primaryKey, records, ...(filterBy === undefined ? {} : { filterBy }) },
+      mode: "GUI",
+      sql: "",
+      disablePreparedStatement: false,
+    },
+    datasourceId: params.datasourceId,
+    ...queryDefaults({ ...params, trigger: "manual" }),
+  };
+}
+
 /** A mail query on an SMTP data source, run on request: the text fields the editor's form saves, without attachments. */
 export function smtpQuery(
   params: { id: string; name: string; datasourceId: string; from: string; to: string; subject: string; content: string } & QueryOptions,

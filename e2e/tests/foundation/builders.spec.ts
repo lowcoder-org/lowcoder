@@ -19,6 +19,7 @@ import {
   N8N_NAME_PARAM_KEY,
   n8nWorkflowsQuery,
   mysqlQuery, smtpQuery, showMessage,
+  postgresGuiBulkUpdateQuery,
   postgresQuery,
   recordedHookOf,
   runScript,
@@ -203,6 +204,24 @@ test.describe("existing builders keep their output", () => {
     expect(query.triggerType, "trigger").toBe("manual");
     expect((query.comp as Record<string, unknown>).sql, "sql").toBe("SELECT 1");
     expect({ ...query, compType: "postgres" }, "nothing else differs").toEqual(postgresQuery(params));
+  });
+
+  test("a GUI bulk update runs on request and has a filter only when one is given", () => {
+    const params = { id: "q1", name: "bulk", datasourceId: "ds1", table: "public.notes", primaryKey: "id", records: '[{"id":1}]' };
+    const without = postgresGuiBulkUpdateQuery(params) as { compType: string; triggerType: string; comp: Record<string, unknown> };
+
+    expect({ compType: without.compType, triggerType: without.triggerType }).toEqual({ compType: "postgres", triggerType: "manual" });
+    expect(without.comp, "as a query saved before the filter rule: no filterBy key").toStrictEqual({
+      commandType: "BULK_UPDATE",
+      command: { table: "public.notes", primaryKey: "id", records: '[{"id":1}]' },
+      mode: "GUI",
+      sql: "",
+      disablePreparedStatement: false,
+    });
+
+    const filterBy = [{ column: "owner", condition: "=", value: "o" }];
+    const filtered = postgresGuiBulkUpdateQuery({ ...params, filterBy }) as { comp: { command: Record<string, unknown> } };
+    expect(filtered.comp.command.filterBy, "the given rows").toEqual(filterBy);
   });
 
   test("an SMTP query keeps the mail's fields as text, has no attachments and runs on request", () => {

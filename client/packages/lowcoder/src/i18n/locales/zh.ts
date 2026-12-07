@@ -1298,6 +1298,7 @@ export const zh = {
   "bulkUpdate": "批量更新",
   "table": "表",
   "primaryKeyColumn": "主键列",
+  "bulkUpdateFilterRuleTooltip": "可选。仅更新键列值出现在记录中且满足此处所有条件的行；行不满足条件的记录将被跳过。键列不必是表的主键。",
   },
   "EsQuery": {
     ...en.EsQuery,

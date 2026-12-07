@@ -933,3 +933,9 @@ export const SETTING_PATHS = {
   WORKSPACES: "/setting/organization",
 } as const;
 export const DATASOURCE_PAGE_PATH = "/datasource";
+
+/** The filter rule of a GUI query in the editor's query panel (`comps/queries/sqlQuery/SQLQuery.tsx`; the add button is `KeyValueList`'s). */
+export const FILTER_RULE_LABELS = {
+  LABEL: "Filter Rule",
+  ADD: "Add",
+} as const;
