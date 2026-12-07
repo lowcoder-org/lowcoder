@@ -1194,6 +1194,7 @@ export const en = {
     "smtpTlsModeStartTlsRequired": "STARTTLS (required)",
     "smtpTlsModeSslTls": "SSL/TLS (implicit)",
     "streamInvalidMessage": "The stream message is not valid JSON: {error}",
+    "streamBinaryTooLarge": "The binary stream message has {size} bytes, more than the limit of {limit} bytes",
     "noQueries": "No Data Queries available.",
     "queryTutorialButton": "View {value} documents",
     "datasource": "Your Data Sources",

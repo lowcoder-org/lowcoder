@@ -1,8 +1,45 @@
+import { Buffer } from "buffer";
 import type { JSONArray, JSONObject } from "util/jsonTypes";
+
+/**
+ * The largest binary frame handed over as data: base64 grows it by a third and the whole string lands in the app's state
+ * and in the editor's data view.
+ */
+export const STREAM_BINARY_FRAME_MAX_BYTES = 10 * 1024 * 1024;
+
+/** The type of a binary frame that starts with none of the known signatures. */
+const STREAM_BINARY_DEFAULT_MIME_TYPE = "application/octet-stream";
+
+/** The first bytes of the image formats the Image component shows; every part of a signature has to match. */
+const BINARY_SIGNATURES: ReadonlyArray<{
+  mimeType: string;
+  parts: ReadonlyArray<{ offset: number; bytes: readonly number[] }>;
+}> = [
+  { mimeType: "image/png", parts: [{ offset: 0, bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] }] },
+  { mimeType: "image/jpeg", parts: [{ offset: 0, bytes: [0xff, 0xd8, 0xff] }] },
+  { mimeType: "image/gif", parts: [{ offset: 0, bytes: [0x47, 0x49, 0x46, 0x38] }] },
+  {
+    mimeType: "image/webp",
+    parts: [
+      { offset: 0, bytes: [0x52, 0x49, 0x46, 0x46] },
+      { offset: 8, bytes: [0x57, 0x45, 0x42, 0x50] },
+    ],
+  },
+];
+
+/** A binary frame that is not JSON, as the data of the query. `type` is a MIME type read from the first bytes. */
+export interface StreamBinaryFrame extends JSONObject {
+  binary: true;
+  type: string;
+  size: number;
+  base64: string;
+}
 
 /** What a frame of a stream query's WebSocket amounts to. */
 export type StreamMessageResult =
   | { kind: "json"; value: JSONObject | JSONArray | null }
+  | { kind: "binary"; value: StreamBinaryFrame }
+  | { kind: "tooLarge"; size: number }
   | { kind: "ignored" }
   | { kind: "invalid"; error: string };
 
@@ -11,38 +48,67 @@ function isJsonContainer(parsed: unknown): parsed is JSONObject | JSONArray | nu
   return typeof parsed === "object";
 }
 
-/** The text of a frame: a text frame as it is, a binary one decoded as UTF-8; nothing for any other type. */
-async function frameText(data: unknown): Promise<string | undefined> {
-  if (typeof data === "string") {
-    return data;
-  }
+/** The bytes of a binary frame; a view gives only its own window of its buffer. */
+async function frameBytes(data: Blob | ArrayBuffer | ArrayBufferView): Promise<Uint8Array> {
   if (data instanceof Blob) {
-    return data.text();
+    return new Uint8Array(await data.arrayBuffer());
   }
-  if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
-    return new TextDecoder("utf-8").decode(data);
+  if (data instanceof ArrayBuffer) {
+    return new Uint8Array(data);
   }
-  return undefined;
+  return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
 }
 
-/**
- * Reads one frame. A JSON object, array or `null` is data; other JSON values (a number, a string, a boolean) are ignored;
- * text that is no JSON is invalid. Not covered: binary frames in another encoding than UTF-8.
- */
-export async function decodeStreamMessage(data: unknown): Promise<StreamMessageResult> {
-  const text = await frameText(data);
-  if (text === undefined) {
-    return { kind: "invalid", error: `unsupported frame type ${typeof data}` };
-  }
+/** The MIME type of the first signature the bytes start with, else `application/octet-stream`. */
+export function sniffMimeType(bytes: Uint8Array): string {
+  const signature = BINARY_SIGNATURES.find(({ parts }) =>
+    parts.every((part) => part.bytes.every((byte, index) => bytes[part.offset + index] === byte)),
+  );
+  return signature?.mimeType ?? STREAM_BINARY_DEFAULT_MIME_TYPE;
+}
+
+/** What the JSON text of a frame amounts to, or the parser's error when it is no JSON: the caller decides what that means. */
+function parseJsonText(text: string): StreamMessageResult | SyntaxError {
   try {
     const parsed: unknown = JSON.parse(text);
     return isJsonContainer(parsed) ? { kind: "json", value: parsed } : { kind: "ignored" };
   } catch (e) {
     if (e instanceof SyntaxError) {
-      return { kind: "invalid", error: e.message };
+      return e;
     }
     throw e;
   }
+}
+
+/** A binary frame that is not JSON: its bytes as data, unless there are more than the limit. */
+function binaryResult(bytes: Uint8Array): StreamMessageResult {
+  const size = bytes.byteLength;
+  if (size > STREAM_BINARY_FRAME_MAX_BYTES) {
+    return { kind: "tooLarge", size };
+  }
+  return {
+    kind: "binary",
+    value: { binary: true, type: sniffMimeType(bytes), size, base64: Buffer.from(bytes).toString("base64") },
+  };
+}
+
+/**
+ * Reads one frame. A JSON object, array or `null`, in a text frame or as UTF-8 in a binary one, is data; other JSON values
+ * (a number, a string, a boolean) are ignored; any other binary frame is data too, as a `StreamBinaryFrame`. Not covered:
+ * text frames that are not JSON (invalid); binary frames that are not JSON and exceed `STREAM_BINARY_FRAME_MAX_BYTES`
+ * (too large). The limit does not apply to JSON.
+ */
+export async function decodeStreamMessage(data: unknown): Promise<StreamMessageResult> {
+  if (typeof data === "string") {
+    const result = parseJsonText(data);
+    return result instanceof SyntaxError ? { kind: "invalid", error: result.message } : result;
+  }
+  if (data instanceof Blob || data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+    const bytes = await frameBytes(data);
+    const result = parseJsonText(new TextDecoder("utf-8").decode(bytes));
+    return result instanceof SyntaxError ? binaryResult(bytes) : result;
+  }
+  return { kind: "invalid", error: `unsupported frame type ${typeof data}` };
 }
 
 /**
