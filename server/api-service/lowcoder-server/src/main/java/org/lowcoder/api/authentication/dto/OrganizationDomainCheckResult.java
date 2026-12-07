@@ -2,7 +2,7 @@ package org.lowcoder.api.authentication.dto;
 
 import static org.lowcoder.sdk.util.ExceptionUtils.ofError;
 
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.lowcoder.api.framework.view.ResponseView;
 import org.lowcoder.sdk.exception.BizError;
 
