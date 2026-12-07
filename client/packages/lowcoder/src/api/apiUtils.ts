@@ -10,6 +10,7 @@ import {
 import { AUTH_BIND_URL, OAUTH_REDIRECT } from "constants/routesURL";
 import log from "loglevel";
 import history from "util/history";
+import { getLastWorkspaceId } from "util/localStorageUtil";
 import axios, { AxiosError, AxiosRequestConfig, AxiosResponse, InternalAxiosRequestConfig } from "axios";
 import { trans } from "i18n";
 import StoreRegistry from "redux/store/storeRegistry";
@@ -141,10 +142,10 @@ export const apiFailureResponseInterceptor = (error: any) => {
       // Need authorization
       if (!notAuthRequiredPath(error.config?.url)) {
         if (error.response.status === API_STATUS_CODES.REQUEST_NOT_AUTHORISED) {
-          // The workspace to sign in to comes from the x-org-id header of the failed request, the key stored by a
-          // workspace sign-in (it wins over the header), the signed-in user of the open page, or the workspace that the
-          // first 401 of this page named (the sign-out it starts resets the user while other requests are still failing).
-          // An anonymous page, and a page reloaded after the session ended, have none: the general sign-in page is used.
+          // The workspace to sign in to is the first of: the key stored by a workspace sign-in, the x-org-id header of the
+          // failed request, the signed-in user of the open page, the workspace that the first 401 of this page named (the
+          // sign-out it starts resets the user while other requests are still failing), and the last workspace this
+          // browser remembers (a page loaded after the session ended). With none the general sign-in page is used.
           let organizationId;
           if (error.response.headers['x-org-id']) {
             organizationId = error.response.headers['x-org-id'];
@@ -162,6 +163,9 @@ export const apiFailureResponseInterceptor = (error: any) => {
           }
           if (!organizationId) {
             organizationId = endedSessionOrganizationId;
+          }
+          if (!organizationId) {
+            organizationId = getLastWorkspaceId();
           }
           rememberEndedSessionOrganization(organizationId);
           // Redirect to login and set a redirect url.

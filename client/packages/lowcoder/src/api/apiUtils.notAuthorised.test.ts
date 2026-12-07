@@ -1,13 +1,16 @@
 import { runSaga } from "redux-saga";
 import { URL as NodeURL } from "url";
+import UserApi from "api/userApi";
 import { apiFailureResponseInterceptor, ENDED_SESSION_MEMORY_MS } from "api/apiUtils";
 import { ERROR_CODES } from "constants/apiConstants";
 import { defaultUser } from "constants/userConstants";
 import { ORG_AUTH_LOGIN_URL, AUTH_LOGIN_URL } from "constants/routesURL";
 import { ReduxActionTypes } from "constants/reduxActionConstants";
 import { loadAuthSearchParams } from "pages/userAuth/authUtils";
+import { logoutAction } from "redux/reduxActions/userActions";
 import { logoutSaga } from "redux/sagas/userSagas";
 import StoreRegistry from "redux/store/storeRegistry";
+import { getLastWorkspaceId, LAST_WORKSPACE_STORAGE_KEY } from "util/localStorageUtil";
 
 jest.mock("lowcoder-design/src/components/GlobalInstances", () => ({
   messageInstance: { error: jest.fn(), destroy: jest.fn() },
@@ -19,6 +22,8 @@ const FOLDER_URL = `${ORIGIN}${FOLDER_PATH}`;
 const HEADER_ORG = "orgH";
 const STORED_KEY_ORG = "orgLS";
 const SIGNED_IN_ORG = "orgS";
+const LAST_ORG = "orgLast";
+const STATUS_OK = 200;
 const ORG_HEADER_NAME = "x-org-id";
 const STORED_ORG_KEY = "lowcoder_login_orgId";
 const UNAUTHORISED = 401;
@@ -150,6 +155,7 @@ describe("a 401 answer", () => {
     jest.advanceTimersByTime(ENDED_SESSION_MEMORY_MS);
     await apiFailureResponseInterceptor(notAuthorised({})).catch(() => undefined);
 
+    console.log("[apiUtils] a 401, the memory time, a second 401 dispatched", JSON.stringify(dispatched.map((action) => action.payload)));
     expect(dispatched.map((action) => action.payload.organizationId)).toEqual([SIGNED_IN_ORG, undefined]);
   });
 
@@ -163,5 +169,77 @@ describe("a 401 answer", () => {
     expect(opened).toEqual([ORG_AUTH_LOGIN_URL.replace(":orgId", SIGNED_IN_ORG)]);
     expect(opened).not.toContain(AUTH_LOGIN_URL);
     expect(loadAuthSearchParams()?.redirectUrl).toBe(encodeURIComponent(FOLDER_URL));
+  });
+
+  /** The workspace the interceptor names on a freshly loaded page of this browser, which remembers `LAST_ORG` (#1189). */
+  const workspaceWithRemembered = async (
+    user: Parameters<typeof serveStore>[0],
+    headers: Record<string, string> = {}
+  ) => {
+    serveStore(user);
+    localStorage.setItem(LAST_WORKSPACE_STORAGE_KEY, LAST_ORG);
+    const organizationId = await workspaceDispatched(headers);
+    console.log(
+      "[lastWorkspace] remembered", LAST_ORG, "user", JSON.stringify(user.currentOrgId), "headers", JSON.stringify(headers),
+      "names", JSON.stringify(organizationId ?? null)
+    );
+    return organizationId;
+  };
+
+  test("a page loaded after the session ended names the last workspace", async () => {
+    expect(await workspaceWithRemembered(defaultUser)).toBe(LAST_ORG);
+  });
+
+  test("the signed-in page's workspace wins over the last workspace", async () => {
+    expect(await workspaceWithRemembered(signedInUser(SIGNED_IN_ORG))).toBe(SIGNED_IN_ORG);
+  });
+
+  test("the header wins over the last workspace", async () => {
+    expect(await workspaceWithRemembered(defaultUser, { [ORG_HEADER_NAME]: HEADER_ORG })).toBe(HEADER_ORG);
+  });
+
+  const runLogout = async (action: any) => {
+    await runSaga({ dispatch: () => {}, getState: () => ({}) }, logoutSaga, action).toPromise();
+    console.log(
+      "[lastWorkspace] sign-out", JSON.stringify(action.payload), "opened", JSON.stringify(opened),
+      "remembers", JSON.stringify(getLastWorkspaceId() ?? null)
+    );
+  };
+
+  test("after the 401 sign-out the workspace of the opened sign-in page is remembered", async () => {
+    serveStore(signedInUser(SIGNED_IN_ORG));
+    localStorage.setItem(LAST_WORKSPACE_STORAGE_KEY, LAST_ORG);
+    await workspaceDispatched({});
+
+    await runLogout(dispatched[0]);
+
+    expect(opened).toEqual([ORG_AUTH_LOGIN_URL.replace(":orgId", SIGNED_IN_ORG)]);
+    expect(getLastWorkspaceId()).toBe(SIGNED_IN_ORG);
+  });
+
+  test("a 401 sign-out that names no workspace remembers none", async () => {
+    serveStore(defaultUser);
+    await workspaceDispatched({});
+
+    await runLogout(dispatched[0]);
+
+    expect(opened).toEqual([AUTH_LOGIN_URL]);
+    expect(getLastWorkspaceId()).toBeUndefined();
+  });
+
+  test.each([
+    ["without a workspace", undefined, AUTH_LOGIN_URL],
+    ["that opens a workspace's sign-in page", SIGNED_IN_ORG, ORG_AUTH_LOGIN_URL.replace(":orgId", SIGNED_IN_ORG)],
+  ])("an explicit sign-out %s forgets the last workspace", async (_description, organizationId, page) => {
+    const userLogout = jest
+      .spyOn(UserApi, "userLogout")
+      .mockResolvedValue({ status: STATUS_OK, data: { success: true } } as any);
+    localStorage.setItem(LAST_WORKSPACE_STORAGE_KEY, LAST_ORG);
+
+    await runLogout(logoutAction({ organizationId }));
+
+    expect(userLogout).toHaveBeenCalledTimes(1);
+    expect(opened).toEqual([page]);
+    expect(getLastWorkspaceId()).toBeUndefined();
   });
 });

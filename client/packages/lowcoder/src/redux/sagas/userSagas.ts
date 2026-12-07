@@ -26,7 +26,7 @@ import { AuthSearchParams } from "constants/authConstants";
 import { saveAuthSearchParams } from "pages/userAuth/authUtils";
 import { initTranslator, startUiLanguage } from "i18n";
 import { getStoredUiLanguage, isSupportedUiLanguage, reloadPage, storeUiLanguage } from "util/uiLanguageStorage";
-import { clearLocalStorageKeeping, PRESERVED_PREFERENCE_KEYS } from "util/localStorageUtil";
+import { clearLocalStorageKeeping, PRESERVED_PREFERENCE_KEYS, saveLastWorkspaceId } from "util/localStorageUtil";
 
 function validResponseData(response: AxiosResponse<ApiResponse>) {
   return response && response.data && response.data.data;
@@ -78,7 +78,8 @@ export function* getUserSaga() {
         type: ReduxActionTypes.FETCH_USER_DETAILS_SUCCESS,
         payload: user,
       });
-       
+      // a workspace switch reloads the page, so this sees every change
+      saveLastWorkspaceId(user.currentOrgId);
     }
   } catch (error: any) {
     yield put({
@@ -179,6 +180,10 @@ export function* logoutSaga(action: LogoutActionType) {
     if (isValidResponse) {
       yield put(logoutSuccess());
       clearLocalStorageKeeping(PRESERVED_PREFERENCE_KEYS);
+      // an ended session keeps the workspace of the sign-in page it opens, for a later visit; a sign-out forgets it
+      if (action.payload.notAuthorised && action.payload.organizationId) {
+        saveLastWorkspaceId(action.payload.organizationId);
+      }
       window.location.replace(redirectURL);
     }
   } catch (error) {

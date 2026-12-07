@@ -226,3 +226,38 @@ export function saveSelectedAIQueryName(queryName: string) {
     localStorage.removeItem(AIQueryStorageKey);
   }
 }
+
+/**
+ * The workspace of the last page a signed-in user had open, or the one whose sign-in page a 401 last led to. A 401 that
+ * names no other workspace leads to its sign-in page (#1189). An explicit sign-out clears it with the rest of the
+ * storage (it is not one of `PRESERVED_PREFERENCE_KEYS`). Not covered: another tab that is still open writes it again
+ * when its next request is answered 401.
+ */
+export const LAST_WORKSPACE_STORAGE_KEY = "lowcoder_last_workspace_id";
+
+/** Remembers the workspace; an empty id (a user without a workspace) changes nothing. */
+export function saveLastWorkspaceId(orgId: string): void {
+  if (orgId) {
+    ignoringStorageRefusal(`saving ${LAST_WORKSPACE_STORAGE_KEY}`, () =>
+      localStorage.setItem(LAST_WORKSPACE_STORAGE_KEY, orgId)
+    );
+  }
+}
+
+/** The remembered workspace; `undefined` when there is none or the browser refuses to read it. */
+export function getLastWorkspaceId(): string | undefined {
+  let orgId: string | undefined;
+  ignoringStorageRefusal(`reading ${LAST_WORKSPACE_STORAGE_KEY}`, () => {
+    orgId = localStorage.getItem(LAST_WORKSPACE_STORAGE_KEY) || undefined;
+  });
+  return orgId;
+}
+
+/** Forgets the remembered workspace; given an id, only when that one is remembered. */
+export function forgetLastWorkspaceId(orgId?: string): void {
+  if (orgId === undefined || orgId === getLastWorkspaceId()) {
+    ignoringStorageRefusal(`removing ${LAST_WORKSPACE_STORAGE_KEY}`, () =>
+      localStorage.removeItem(LAST_WORKSPACE_STORAGE_KEY)
+    );
+  }
+}
