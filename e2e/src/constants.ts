@@ -76,6 +76,9 @@ export function npmRegistryPath(appId: string, packageName: string): string {
 
 /** Key of the organisation common setting that holds the npm registry entries (`PUT /api/organizations/{orgId}/common-settings`). */
 export const NPM_REGISTRIES_SETTING_KEY = "npmRegistries";
+/** Common-setting keys of a workspace's "Default Homepage" (an app id) and "Keep Non-Developers on the Homepage" (a boolean). */
+export const DEFAULT_HOME_PAGE_SETTING_KEY = "defaultHomePage";
+export const RESTRICT_TO_HOME_PAGE_SETTING_KEY = "restrictNonDevelopersToHomePage";
 
 /**
  * The HTTP echo sidecar that scripts/run-in-docker.sh starts on the run's network (scripts/echo-server.js): the target of
@@ -162,6 +165,7 @@ export const UI_PATHS = {
   APP_LIST_PATH: "/apps",
   APP_LIST: /\/apps/,
   TRASH: "/trash",
+  FOLDERS: "/folders",
   MARKETPLACE: "/marketplace",
   LOGIN: /\/user\/auth\/login/,
   /** Where a visitor who may not see an app lands: the sign-in page of the app's workspace. */

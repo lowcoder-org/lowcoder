@@ -1068,6 +1068,22 @@ export async function setNpmRegistry(
   );
 }
 
+/**
+ * Stores one common setting of the workspace (`PUT /api/organizations/{orgId}/common-settings`). The caller must be an
+ * admin of the workspace; the other settings stay as they are.
+ */
+export async function setOrgCommonSetting(
+  request: APIRequestContext,
+  orgId: string,
+  key: string,
+  value: unknown,
+): Promise<void> {
+  await unwrap<unknown>(
+    `set the common setting ${key} of ${orgId}`,
+    await request.put(orgCommonSettingsPath(orgId), { data: { key, value } }),
+  );
+}
+
 /** The `POST /api/datasources` body of an n8n data source: the recorded form body with the workspace, the target and the key set. */
 export function n8nDatasourceBody(
   params: { orgId: string; name?: string; serverURL: string; apiKey: string; forwardAllCookies?: boolean },

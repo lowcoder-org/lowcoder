@@ -2,30 +2,19 @@ import { default as App } from "antd/es/app";
 import { default as ConfigProvider } from "antd/es/config-provider";
 import {
   USER_PROFILE_URL,
-  NEWS_URL,
   ORG_HOME_URL,
   ALL_APPLICATIONS_URL,
   APP_EDITOR_URL,
   APPLICATION_VIEW_URL,
   BASE_URL,
   COMPONENT_DOC_URL,
-  DATASOURCE_CREATE_URL,
-  DATASOURCE_EDIT_URL,
-  DATASOURCE_URL,
-  SUPPORT_URL,
-  FOLDER_URL,
-  FOLDERS_URL,
   IMPORT_APP_FROM_TEMPLATE_URL,
   INVITE_LANDING_URL,
   isAuthUnRequired,
-  MARKETPLACE_URL,
   ORG_AUTH_LOGIN_URL,
   ORG_AUTH_REGISTER_URL,
-  QUERY_LIBRARY_URL,
-  SETTING_URL,
-  TRASH_URL,
+  RESTRICTED_DASHBOARD_URLS,
   USER_AUTH_URL,
-  ADMIN_APP_URL,
   ORG_AUTH_FORGOT_PASSWORD_URL,
   ORG_AUTH_RESET_PASSWORD_URL,
   ADMIN_AUTH_URL,
@@ -70,6 +59,7 @@ import { currentOrgAdmin } from "util/permissionUtils";
 import { getSubscriptions } from "redux/selectors/subscriptionSelectors";
 import { SubscriptionProductsEnum } from "constants/subscriptionConstants";
 import { UI_LANGUAGE_KEY } from "util/uiLanguageStorage";
+import { dashboardRedirectOf, dashboardRedirectRoute } from "util/homePageRestriction";
 
 const LazyUserAuthComp = React.lazy(() => import("pages/userAuth"));
 const LazyInviteLanding = React.lazy(() => import("pages/common/inviteLanding"));
@@ -150,6 +140,7 @@ type AppIndexProps = {
   currentUserAnonymous: boolean;
   orgDev: boolean;
   defaultHomePage: string | null | undefined;
+  dashboardRedirect: string | null;
   fetchHomeDataFinished: boolean;
   fetchConfig: (orgId?: string) => void;
   fetchHomeData: (currentUserAnonymous?: boolean | undefined) => void;
@@ -394,20 +385,7 @@ class AppIndex extends React.Component<AppIndexProps, any> {
                   [
                     APP_EDITOR_URL,
                     USER_PROFILE_URL,
-                    NEWS_URL,
-                    ORG_HOME_URL,
-                    ALL_APPLICATIONS_URL,
-                    DATASOURCE_CREATE_URL,
-                    DATASOURCE_EDIT_URL,
-                    DATASOURCE_URL,
-                    SUPPORT_URL,
-                    QUERY_LIBRARY_URL,
-                    FOLDERS_URL,
-                    FOLDER_URL,
-                    TRASH_URL,
-                    SETTING_URL,
-                    MARKETPLACE_URL,
-                    ADMIN_APP_URL
+                    ...RESTRICTED_DASHBOARD_URLS
                   ]
                 }
               >
@@ -418,25 +396,10 @@ class AppIndex extends React.Component<AppIndexProps, any> {
                       path={APP_EDITOR_URL}
                       component={LazyAppEditor}
                     />
+                    {dashboardRedirectRoute(this.props.dashboardRedirect)}
                     <LazyRoute
                       fallback="layout"
-                      path={[
-                        USER_PROFILE_URL,
-                        NEWS_URL,
-                        ORG_HOME_URL,
-                        ALL_APPLICATIONS_URL,
-                        DATASOURCE_CREATE_URL,
-                        DATASOURCE_EDIT_URL,
-                        DATASOURCE_URL,
-                        SUPPORT_URL,
-                        QUERY_LIBRARY_URL,
-                        FOLDERS_URL,
-                        FOLDER_URL,
-                        TRASH_URL,
-                        SETTING_URL,
-                        MARKETPLACE_URL,
-                        ADMIN_APP_URL
-                      ]}
+                      path={[USER_PROFILE_URL, ...RESTRICTED_DASHBOARD_URLS]}
                       // component={ApplicationListPage}
                       component={LazyApplicationHome}
                     />
@@ -516,6 +479,7 @@ const mapStateToProps = (state: AppState) => ({
   currentUserAnonymous: state.ui.users.user.isAnonymous,
   currentOrgId: state.ui.users.user.currentOrgId,
   defaultHomePage: state.ui.application.homeOrg?.commonSettings.defaultHomePage,
+  dashboardRedirect: dashboardRedirectOf(state.ui.users.user, state.ui.application.homeOrg?.commonSettings),
   fetchHomeDataFinished: Boolean(state.ui.application.homeOrg?.commonSettings),
   favicon: getBrandingConfig(state)?.favicon
     ? buildMaterialPreviewURL(getBrandingConfig(state)?.favicon!)

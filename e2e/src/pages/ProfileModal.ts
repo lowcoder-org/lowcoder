@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 
-/** The wrong-old-password notice of the "Modify Password" card (measured on the 3.0.0 client). */
-const PASSWORD_MISMATCH_TEXT = "Sorry, passwords do not match.";
+/** The notice of the "Modify Password" card for a wrong old password: the server's `OLD_PASSWORD_INCORRECT` message. */
+const WRONG_OLD_PASSWORD_TEXT = "The current password is not correct.";
 
 /** The "My Profile" modal of the avatar menu (`profileComponets.tsx`, `passwordCard.tsx`): name, e-mail and password cards. */
 export class ProfileModal {
@@ -29,8 +29,8 @@ export class ProfileModal {
     return this.page.getByRole("button", { name: "Submit" });
   }
 
-  get passwordMismatchMessage(): Locator {
-    return this.page.getByText(PASSWORD_MISMATCH_TEXT);
+  get wrongOldPasswordMessage(): Locator {
+    return this.page.getByText(WRONG_OLD_PASSWORD_TEXT);
   }
 
   async fillPasswordChange(oldPassword: string, newPassword: string, confirmation: string = newPassword): Promise<void> {

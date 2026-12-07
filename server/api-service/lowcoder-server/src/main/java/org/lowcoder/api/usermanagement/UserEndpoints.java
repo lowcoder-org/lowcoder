@@ -165,7 +165,7 @@ public interface UserEndpoints
 			tags = TAG_USER_PASSWORD_MANAGEMENT,
 		    operationId = "updatePassword",
 		    summary = "Update User Password",
-		    description = "Allow the User to update their Password within Lowcoder, enhancing security and account management."
+		    description = "Changes the password of the calling user: the signed-in user, or the creator of the API key that authenticates the call. Requires the current password."
 	)
     @PutMapping("/password")
     public Mono<ResponseView<Boolean>> updatePassword(@RequestBody UpdatePasswordRequest request);
