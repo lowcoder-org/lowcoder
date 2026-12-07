@@ -15,10 +15,20 @@ import { S3I18nTranslator } from "./i18n";
 import { ActionDataType } from "./queryConfig";
 import { uploadBytes } from "../../common/base64";
 
+/**
+ * Since the AWS SDK 3.729 the default is to add a CRC32 checksum to every upload and to ask for one on every download
+ * (`x-amz-checksum-crc32`, `x-amz-checksum-mode`), and to send `Expect: 100-continue` no more. S3-compatible servers that predate
+ * those headers (older MinIO, Ceph, some gateways) reject such requests. The data source keeps the requests it sent before the
+ * SDK upgrade: a checksum only where the service requires one.
+ */
+const CHECKSUM_POLICY_WHEN_REQUIRED = "WHEN_REQUIRED";
+
 function getClient(params: DataSourceDataType) {
   return new S3Client({
     region: params.region,
     endpoint: params.endpointUrl || undefined,
+    requestChecksumCalculation: CHECKSUM_POLICY_WHEN_REQUIRED,
+    responseChecksumValidation: CHECKSUM_POLICY_WHEN_REQUIRED,
     credentials: {
       accessKeyId: params.accessKey,
       secretAccessKey: params.secretKey,

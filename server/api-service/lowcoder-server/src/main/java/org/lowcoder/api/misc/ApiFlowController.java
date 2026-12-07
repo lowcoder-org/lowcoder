@@ -3,7 +3,7 @@ package org.lowcoder.api.misc;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 import lombok.RequiredArgsConstructor;
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.lowcoder.api.authentication.request.AuthException;
 import org.lowcoder.api.subscription.WorkspaceSeatSyncService;
 import org.lowcoder.sdk.exception.BizError;
