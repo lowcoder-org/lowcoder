@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { appDsl, component, stackItems, text } from "../../src/dsl/builders";
 import { expect, test } from "../../src/fixtures";
 import { openSeededApp } from "../../src/simple-components/seed";
@@ -10,6 +12,18 @@ import { openSeededApp } from "../../src/simple-components/seed";
 const COMPONENT_ID = "e2e-component";
 const STATE_TEXT_ID = "e2e-state";
 const UPLOAD_FILE = { name: "a.txt", mimeType: "text/plain", buffer: Buffer.from("hi") } as const;
+/**
+ * SheetJS compatibility (CVE remediation p5c): the file component parses a CSV or an XLSX upload into `parsedValue` only when
+ * `parseFiles` is on (client/packages/lowcoder/src/comps/comps/fileComp/fileComp.tsx, `resolveParsedValue`). The workbook is a copy of the
+ * client unit test's fixture, whose first sheet holds two rows (a second sheet exists and must not be read).
+ */
+const PARSED_VALUE_EXPRESSION = "{{JSON.stringify(file1.parsedValue[0])}}";
+const CSV_UPLOAD = { name: "rows.csv", mimeType: "text/csv", buffer: Buffer.from("id,label\n1,alpha\n2,beta\n") } as const;
+const CSV_ROWS = [{ id: "1", label: "alpha" }, { id: "2", label: "beta" }];
+/** A copy of the client unit test's fixture (`client/packages/lowcoder/src/comps/comps/fileComp/xlsxCompat.fixtures/twosheets.xlsx`): the runner container mounts only e2e/. */
+const XLSX_FIXTURE = path.resolve(__dirname, "../../fixtures/files/twosheets.xlsx");
+const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const XLSX_ROWS = [{ id: "1", name: "first sheet row 1" }, { id: "2", name: "first sheet row 2" }];
 const STROKE_START = { x: 20, y: 20 } as const;
 const STROKE_END = { x: 120, y: 60 } as const;
 const STROKE_STEPS = 10;
@@ -55,6 +69,35 @@ test.describe("S11 file, signature, rich text and custom components", () => {
     await view.byTestId(COMPONENT_ID).locator('input[type="file"]').setInputFiles(UPLOAD_FILE);
 
     await expect(view.byTestId(STATE_TEXT_ID), "the file's count and name").toHaveText(`files=1:${UPLOAD_FILE.name}`);
+  });
+
+  test("file: an uploaded CSV is parsed into rows when parseFiles is on", async ({ page, apiUser }) => {
+    const { view } = await openSeededApp(page, page.request, {
+      orgId: apiUser.orgId,
+      name: "e2e-s11-file-csv",
+      dsl: appOf("file", PARSED_VALUE_EXPRESSION, { parseFiles: true }),
+    });
+    await expect(view.byTestId(STATE_TEXT_ID), "nothing parsed before the upload").not.toHaveText(JSON.stringify(CSV_ROWS));
+
+    await view.byTestId(COMPONENT_ID).locator('input[type="file"]').setInputFiles(CSV_UPLOAD);
+
+    await expect(view.byTestId(STATE_TEXT_ID), "the CSV rows").toHaveText(JSON.stringify(CSV_ROWS));
+  });
+
+  test("file: an uploaded XLSX workbook is parsed into the rows of its first sheet", async ({ page, apiUser }) => {
+    const { view } = await openSeededApp(page, page.request, {
+      orgId: apiUser.orgId,
+      name: "e2e-s11-file-xlsx",
+      dsl: appOf("file", PARSED_VALUE_EXPRESSION, { parseFiles: true }),
+    });
+    await expect(view.byTestId(STATE_TEXT_ID), "nothing parsed before the upload").not.toHaveText(JSON.stringify(XLSX_ROWS));
+
+    await view
+      .byTestId(COMPONENT_ID)
+      .locator('input[type="file"]')
+      .setInputFiles({ name: "twosheets.xlsx", mimeType: XLSX_MIME, buffer: readFileSync(XLSX_FIXTURE) });
+
+    await expect(view.byTestId(STATE_TEXT_ID), "the rows of the first sheet").toHaveText(JSON.stringify(XLSX_ROWS));
   });
 
   test("signature: a mouse stroke on its canvas sets its value", async ({ page, apiUser }) => {

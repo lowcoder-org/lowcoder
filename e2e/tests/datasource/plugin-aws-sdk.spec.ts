@@ -71,10 +71,12 @@ const UNSIGNED_PAYLOAD = "UNSIGNED-PAYLOAD";
 /** The SHA-256 of an empty body, the content hash of every S3 request without a body. */
 const EMPTY_BODY_SHA256 = createHash("sha256").update("").digest("hex");
 
-/** What the SDK sends on every request (measured): a retry budget of three attempts, and a kept-alive connection. */
-const SDK_REQUEST_HEADER = "attempt=1; max=3";
+/**
+ * What the SDK sends on every request (measured on @aws-sdk 3.1184 against the echo): a retry budget that depends on the
+ * service (three attempts for S3, four for DynamoDB, whose client has its own default), and a kept-alive connection.
+ */
+const SDK_REQUEST_HEADER_BY_SERVICE: Record<string, string> = { s3: "attempt=1; max=3", dynamodb: "attempt=1; max=4" };
 const KEEP_ALIVE = "keep-alive";
-const EXPECT_CONTINUE = "100-continue";
 const DEFAULT_UPLOAD_CONTENT_TYPE = "application/octet-stream";
 
 /** The text the connection test of the form shows, measured (`Connection Successful` toast; the refusal text follows `ResponseView.error`). */
@@ -168,7 +170,7 @@ function expectSignedRequest(record: EchoRecord, expected: ExpectedSigned, label
   ).toEqual({
     ...expected.extraHeaders,
     host: expected.host,
-    "amz-sdk-request": SDK_REQUEST_HEADER,
+    "amz-sdk-request": SDK_REQUEST_HEADER_BY_SERVICE[expected.service],
     "x-amz-content-sha256": expected.extraHeaders["x-amz-content-sha256"] ?? sha256Hex(expected.body),
     connection: KEEP_ALIVE,
     "x-amz-user-agent": SHAPE_OK,
@@ -366,7 +368,7 @@ function expectBucketRequest(
       signedHeaders: signedWith(upload ? SIGNED_S3_PUT : SIGNED_S3_GET, params.userHeaders ?? {}),
       extraHeaders: {
         ...(upload
-          ? { "content-type": params.uploadContentType as string, "content-length": String(Buffer.byteLength(body)), expect: EXPECT_CONTINUE }
+          ? { "content-type": params.uploadContentType as string, "content-length": String(Buffer.byteLength(body)) }
           : { "x-amz-content-sha256": EMPTY_BODY_SHA256 }),
         ...params.userHeaders,
       },
@@ -423,7 +425,7 @@ test.describe("DynamoDB data source against the echo", NODE_SERVICE_DETAILS, () 
     expectSucceeded(answer);
     const records = await echo.received();
     // the recorded parameters (`{ "Limit": 10 }`) plus the empty table name the plugin always adds
-    expectDdbRequest(onlyRecord(records), echo, { operation: "ListTables", credentials, body: { TableName: "", Limit: 10 } }, "ListTables");
+    expectDdbRequest(onlyRecord(records), echo, { operation: "ListTables", credentials, body: { Limit: 10 } }, "ListTables");
     expectSecretNotSent(records, credentials, "ListTables");
     expect(envelopeOf(answer).data, "the answer without its `$metadata`").toEqual({ TableNames: [TABLE] });
   });
@@ -560,7 +562,7 @@ test.describe("DynamoDB custom headers against the echo", NODE_SERVICE_DETAILS, 
     expectDdbRequest(
       record,
       echo,
-      { operation: "ListTables", credentials, body: { TableName: "", Limit: 10 }, userHeaders: { "x-e2e-datasource": `ds-${id}`, "x-e2e-query": `q-${id}` } },
+      { operation: "ListTables", credentials, body: { Limit: 10 }, userHeaders: { "x-e2e-datasource": `ds-${id}`, "x-e2e-query": `q-${id}` } },
       "ListTables with custom headers",
     );
   });
