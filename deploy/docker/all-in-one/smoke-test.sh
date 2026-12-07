@@ -39,6 +39,11 @@ readonly DISABLED_STARTUP_WAIT=20
 readonly POLL_INTERVAL=3
 
 readonly REQUIRED_NODE_MAJOR="v26"
+readonly REQUIRED_NODE_VERSION="v26.14.0"
+readonly REQUIRED_NGINX_VERSION="nginx version: nginx/1.31.10"
+readonly REQUIRED_REDIS_VERSION="v=8.12.1 "
+readonly REQUIRED_MONGOD_VERSION="db version v7.0.48"
+readonly MSG_TOOL_ABSENT="TOOL_ABSENT"
 
 readonly PROGRAMS_DEFAULT="redis mongodb hocuspocus agora-token-service api-service node-service proxy-service frontend"
 readonly PROGRAMS_NEW="hocuspocus agora-token-service proxy-service"
@@ -116,6 +121,19 @@ check() {
 }
 
 # check_absent <description> <unexpected substring> <container> <command...>
+# Like check, but the whole output (trimmed) must equal the expectation: "26.14.0" must not accept "26.14.01"
+check_exact() {
+    local description="$1" expected="$2" container="$3"
+    shift 3
+    local output
+    output=$(docker exec "$container" "$@" 2>&1 | head -n 1 | tr -d '\r')
+    if [[ "$output" == "$expected" ]]; then
+        report "$STATUS_PASS" "$description"
+    else
+        report "$STATUS_FAIL" "$description" "expected exactly: ${expected}"$'\n'"got: ${output}"
+    fi
+}
+
 check_absent() {
     local description="$1" unexpected="$2" container="$3"
     shift 3
@@ -230,6 +248,15 @@ scenario_default() {
     check_programs_running "$c" "$PROGRAMS_DEFAULT"
 
     check "system node is ${REQUIRED_NODE_MAJOR}" "$REQUIRED_NODE_MAJOR" "$c" node --version
+    check_exact "system node is ${REQUIRED_NODE_VERSION}" "$REQUIRED_NODE_VERSION" "$c" node --version
+    check_exact "nginx is ${REQUIRED_NGINX_VERSION}" "$REQUIRED_NGINX_VERSION" "$c" nginx -v
+    check "redis is ${REQUIRED_REDIS_VERSION}" "$REQUIRED_REDIS_VERSION" "$c" redis-server --version
+    check_exact "mongod is ${REQUIRED_MONGOD_VERSION}" "$REQUIRED_MONGOD_VERSION" "$c" mongod --version
+    check "yarn is available" "1." "$c" yarn --version
+    # tools removed on purpose (CVE remediation p3): npm and the MongoDB database tools
+    for tool in npm mongodump mongorestore; do
+        check "$tool is not installed" "$MSG_TOOL_ABSENT" "$c" sh -c "command -v $tool || echo $MSG_TOOL_ABSENT"
+    done
 
     # existing services keep working on the new node version
     check "api-service responds" "$MSG_API_UP" "$c" curl -sS "$URL_API_SERVICE"
