@@ -127,7 +127,7 @@
     "uuid": "^9.0.0",
     "web-vitals": "^2.1.0",
     "ws": "^8.18.3",
-    "xlsx": "^0.18.5",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "y-indexeddb": "^9.0.12",
     "y-protocols": "^1.0.6",
     "y-websocket": "^3.0.0",
