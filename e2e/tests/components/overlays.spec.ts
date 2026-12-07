@@ -1,7 +1,12 @@
 import type { Locator, Page } from "@playwright/test";
-import { appDsl, button, component, containerOf, eventHandler, executeComp, hook, recordedHookOf, runScript, stackItems, text } from "../../src/dsl/builders";
+import { createApp } from "../../src/api/client";
+import { boundText, boundTextTestId } from "../../src/components/scenario";
+import { appDsl, button, component, containerOf, eventHandler, executeComp, executeQuery, hook, jsQuery, recordedHookOf, runScript, setTempState, showMessage, stackItems, tempState, text, type AppParts, type DslItem, type EventAction } from "../../src/dsl/builders";
 import type { RecordedHook } from "../../src/dsl/recorded";
 import { expect, test } from "../../src/fixtures";
+import { expectCountStays } from "../../src/logic/helpers";
+import { EditorPage } from "../../src/pages/EditorPage";
+import { PropertyPanel } from "../../src/pages/PropertyPanel";
 import { openSeededApp } from "../../src/simple-components/seed";
 
 /**
@@ -20,6 +25,52 @@ const TOUR_STEPS = [
   { title: "Step 2", description: "This is a tutorial step" },
 ] as const;
 const TOAST_TEXT = "hello-toast";
+/** The toast hook of the id tests: its title (nothing is shown without a title or description) and notification id. */
+const NOTICE = { name: "notice", title: "Order 42", id: "n-42" } as const;
+const NOTICE_DEFECT = { annotation: { type: "defect", description: "D-125" } };
+const MARKDOWN_DEFECT = { annotation: { type: "defect", description: "D-126" } };
+/** Markdown, inline HTML, and what the sanitiser must remove: an event attribute, a script and a `javascript:` link. */
+const MARKDOWN_DESCRIPTION = `**bold** <img src=x onerror="document.title='x'"><script>document.title='y'</script> [x](javascript:void(0)) <b>b</b><br>end`;
+const TEXT_FORMAT_LABELS = ["Plain Text", "Markdown"];
+const PLACEMENT_LABELS = ["Top", "Top Left", "Top Right", "Bottom", "Bottom Left", "Bottom Right"];
+/** What a state holds before the toast writes to it, so the "before" text is not an empty one. */
+const UNSET = "none";
+
+/** The toast hook `notice`, open until it is closed, with `comp` merged over it. */
+function noticeHook(comp: Record<string, unknown> = {}): RecordedHook {
+  return hook("toast", NOTICE.name, { title: NOTICE.title, notificationId: NOTICE.id, duration: "0", ...comp });
+}
+
+/** A button of the toast tests; its test id is `e2e-<id>`. */
+function actionButton(id: string, label: string, action: EventAction): DslItem {
+  return button({ id, name: `b_${id}`, text: label, testId: `e2e-${id}`, onEvent: [eventHandler("click", action)] });
+}
+
+/** The app with the toast `notice` and a button that shows it. */
+async function openNoticeApp(page: Page, orgId: string, toast: RecordedHook, items: DslItem[] = [], parts: AppParts = {}) {
+  const show = actionButton("show", "Show", executeComp(NOTICE.name, "show"));
+  const { view } = await openSeededApp(page, page.request, { orgId, name: "e2e-s9-notice", dsl: appDsl(stackItems([show, ...items]), { ...parts, hooks: [toast] }) });
+  return { view, show: view.buttonByTestId("e2e-show") };
+}
+
+/** The open notification of the toast `notice` (antd gives it the role `alert`). */
+function openNotice(page: Page): Locator {
+  return page.getByRole("alert").filter({ hasText: NOTICE.title });
+}
+
+/** The notification's close button: antd renders it as an `a` with no role or name of its own. */
+function noticeCloseButton(page: Page): Locator {
+  return page.locator(".ant-notification-notice-close");
+}
+
+/** The editor of an app that holds the toast `notice`, with the toast selected, and its property panel. */
+async function selectNoticeInEditor(page: Page, orgId: string): Promise<PropertyPanel> {
+  const { appId } = await createApp(page.request, { orgId, name: "e2e-s9-notice-editor", dsl: appDsl([], { hooks: [noticeHook()] }) });
+  const editor = new EditorPage(page);
+  await editor.open(appId);
+  await editor.selectInComponentList(NOTICE.name);
+  return new PropertyPanel(page);
+}
 
 /** The text a modal or a drawer holds in its own container. */
 function innerTextContainer(): ReturnType<typeof containerOf> {
@@ -122,6 +173,114 @@ test.describe("S9 overlays", () => {
     const tops = await lineTops(notice.locator(".ant-notification-notice-message"));
 
     expect(tops.second, "the second line is below the first").toBeGreaterThan(tops.first);
+  });
+
+  test("a toast's close event lets a query read the closed notification's id", NOTICE_DEFECT, async ({ page, apiUser }) => {
+    const toast = noticeHook({ onEvent: [eventHandler("close", executeQuery("readId"))] });
+    const { view, show } = await openNoticeApp(page, apiUser.orgId, toast, [boundText({ id: "r", name: "read", expression: "id={{state1.value}}" })], {
+      queries: [jsQuery({ id: "q1", name: "readId", script: `return state1.setValue(${NOTICE.name}.eventNotificationId);` })],
+      tempStates: [tempState({ id: "s1", name: "state1", value: JSON.stringify(UNSET) })],
+    });
+    const read = view.byTestId(boundTextTestId("read"));
+    await show.click();
+    await expect(openNotice(page), "the toast is open").toBeVisible();
+    await expect(read, "before: the query has not run").toHaveText(`id=${UNSET}`);
+
+    await noticeCloseButton(page).click();
+
+    await expect(read, "the query read the id of the closed notification").toHaveText(`id=${NOTICE.id}`);
+  });
+
+  test("a toast's show() resolves to the notification id", NOTICE_DEFECT, async ({ page, apiUser }) => {
+    const { view } = await openNoticeApp(
+      page,
+      apiUser.orgId,
+      noticeHook(),
+      [actionButton("run", "Run", executeQuery("showIt")), boundText({ id: "r", name: "shown", expression: "shown={{state3.value}}" })],
+      {
+        // promise chaining: a JS query waits for the promise it returns
+        queries: [jsQuery({ id: "q1", name: "showIt", script: `return ${NOTICE.name}.show().then((id) => state3.setValue(id));` })],
+        tempStates: [tempState({ id: "s3", name: "state3", value: JSON.stringify(UNSET) })],
+      },
+    );
+    const shown = view.byTestId(boundTextTestId("shown"));
+    await expect(shown, "before: show() has not been called").toHaveText(`shown=${UNSET}`);
+
+    await view.buttonByTestId("e2e-run").click();
+
+    await expect(openNotice(page), "show() opened the toast").toBeVisible();
+    await expect(shown, "show() resolved to the notification id").toHaveText(`shown=${NOTICE.id}`);
+  });
+
+  test("a toast's close event passes the id as a handler parameter", NOTICE_DEFECT, async ({ page, apiUser }) => {
+    const toast = noticeHook({ onEvent: [eventHandler("close", setTempState("state2", `{{${NOTICE.name}.eventNotificationId}}`))] });
+    const { view, show } = await openNoticeApp(page, apiUser.orgId, toast, [boundText({ id: "r", name: "param", expression: "param={{state2.value}}" })], {
+      tempStates: [tempState({ id: "s2", name: "state2", value: JSON.stringify(UNSET) })],
+    });
+    const param = view.byTestId(boundTextTestId("param"));
+    await show.click();
+    await expect(openNotice(page), "the toast is open").toBeVisible();
+    await expect(param, "before: the handler has not run").toHaveText(`param=${UNSET}`);
+
+    await noticeCloseButton(page).click();
+
+    await expect(param, "the handler's parameter held the id of the closed notification").toHaveText(`param=${NOTICE.id}`);
+  });
+
+  test("closing a toast by its id raises close once", NOTICE_DEFECT, async ({ page, apiUser }) => {
+    const closedEvent = "closed-event";
+    const toast = noticeHook({ onEvent: [eventHandler("close", showMessage(closedEvent))] });
+    // opened with the option `key`, which was honoured before the toast had a "Notification ID" too: `close` then
+    // matches the open notification, which is what raised the event a second time
+    const { view } = await openNoticeApp(page, apiUser.orgId, toast, [
+      actionButton("open-notice", "Open", runScript(`${NOTICE.name}.info("${NOTICE.title}", { key: "${NOTICE.id}" })`)),
+      actionButton("close", "Close", runScript(`${NOTICE.name}.close("${NOTICE.id}")`)),
+    ]);
+    const messages = page.getByText(closedEvent, { exact: true });
+    await view.buttonByTestId("e2e-open-notice").click();
+    await expect(openNotice(page), "the toast is open").toBeVisible();
+    await expect(messages, "before: close has not been raised").toHaveCount(0);
+
+    await view.buttonByTestId("e2e-close").click();
+
+    await expect(messages.first(), "close was raised").toBeVisible();
+    await expectCountStays(page, messages, 1, "close was raised once");
+    await expect(openNotice(page), "the toast is closed").toHaveCount(0);
+  });
+
+  test("the toast's placement dropdown offers all six placements", NOTICE_DEFECT, async ({ page, apiUser }) => {
+    const panel = await selectNoticeInEditor(page, apiUser.orgId);
+
+    const labels = await panel.selectOptionLabels("Placement");
+
+    expect(labels, "the placements of the property panel").toEqual(PLACEMENT_LABELS);
+  });
+
+  test("a markdown toast shows bold text and drops a script", MARKDOWN_DEFECT, async ({ page, apiUser }) => {
+    const { show } = await openNoticeApp(page, apiUser.orgId, noticeHook({ textFormat: "markdown", description: MARKDOWN_DESCRIPTION }));
+    const notice = openNotice(page);
+    await expect(show, "the app is drawn").toBeVisible();
+    await expect(notice, "before: no toast").toHaveCount(0);
+    const title = await page.title();
+
+    await show.click();
+
+    // `strong` shows that the lazily loaded renderer has drawn the description; the counts below are read after it
+    await expect(notice.locator("strong"), "the Markdown is rendered").toHaveText("bold");
+    await expect(notice.locator("b"), "the inline HTML is rendered").toHaveText("b");
+    await expect(notice.locator("br"), "the inline line break is rendered").toHaveCount(1);
+    await expect(notice.locator("script"), "no script element").toHaveCount(0);
+    await expect(notice.locator("img[onerror]"), "no event attribute").toHaveCount(0);
+    await expect(notice.locator('a[href^="javascript:"]'), "no javascript: link").toHaveCount(0);
+    expect(await page.title(), "no injected code changed the page").toBe(title);
+  });
+
+  test("the toast's text format dropdown offers plain text and markdown", MARKDOWN_DEFECT, async ({ page, apiUser }) => {
+    const panel = await selectNoticeInEditor(page, apiUser.orgId);
+
+    const labels = await panel.selectOptionLabels("Text Format");
+
+    expect(labels, "the text formats of the property panel").toEqual(TEXT_FORMAT_LABELS);
   });
 
   test("tour steps through its two steps with Next and closes with Finish", async ({ page, apiUser }) => {

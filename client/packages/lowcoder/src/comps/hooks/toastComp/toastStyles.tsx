@@ -23,12 +23,17 @@ export interface ToastStyleProps {
 
 const TOAST_TEXT_WHITE_SPACE = "pre-line";
 
+/** The wrapper of one toast instance's notification; its rules do not reach other notifications. */
+function toastScope(instanceId: string): string {
+  return `.ant-notification .ant-notification-notice-wrapper:has(.lowcoder-toast-${instanceId})`;
+}
+
 /**
  * Line break handling of the title and description of one toast instance, so that "\n" in the
  * text starts a new line. Scoped to the instance class: other notifications are not affected.
  */
 export function toastTextWhiteSpaceRule(instanceId: string): string {
-  const toast = `.ant-notification .ant-notification-notice-wrapper:has(.lowcoder-toast-${instanceId})`;
+  const toast = toastScope(instanceId);
   return `
   ${toast} .ant-notification-notice-message,
   ${toast} .ant-notification-notice-description {
@@ -36,8 +41,30 @@ export function toastTextWhiteSpaceRule(instanceId: string): string {
   }`;
 }
 
+/**
+ * The Markdown text format of one toast instance: the page-wide Markdown CSS (`github-markdown-light.css`, index.less)
+ * would give it its own colour, background, size and line height. The renderer puts a newline between two blocks, which
+ * the inherited `pre-line` would draw as an empty line, so the line breaks are kept inside paragraphs only: a single
+ * newline inside a list item or a heading does not break the line.
+ */
+export function toastMarkdownRule(instanceId: string): string {
+  const markdown = `${toastScope(instanceId)} .markdown-body`;
+  return `
+  ${markdown} {
+    color: inherit;
+    background-color: transparent;
+    font-size: inherit;
+    line-height: inherit;
+    white-space: normal;
+  }
+  ${markdown} p {
+    white-space: ${TOAST_TEXT_WHITE_SPACE};
+  }`;
+}
+
 export const ToastGlobalStyle = createGlobalStyle<ToastStyleProps>`
   ${props => toastTextWhiteSpaceRule(props.$instanceId)}
+  ${props => toastMarkdownRule(props.$instanceId)}
 
   .ant-notification .ant-notification-notice-wrapper:has(.lowcoder-toast-${props => props.$instanceId}) {
     background: ${props => props.$background || 'inherit'};

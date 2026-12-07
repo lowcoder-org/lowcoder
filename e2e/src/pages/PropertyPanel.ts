@@ -93,6 +93,25 @@ export class PropertyPanel {
   }
 
   /**
+   * Opens the select of the property with this label and returns the texts of its options, in order. The select and its
+   * options are found by antd's classes: its `option` roles are an accessibility shim that holds only the options around
+   * the active one, and the property row has no role or test id. The row is the innermost `div` that holds both the label
+   * and a select. The dropdown stays open. A list long enough for antd to virtualise is read only as far as it is drawn.
+   */
+  async selectOptionLabels(label: string): Promise<string[]> {
+    await this.page
+      .locator(".cypress-right-content div")
+      .filter({ has: this.page.getByText(label, { exact: true }) })
+      .filter({ has: this.page.locator(".ant-select") })
+      .last()
+      .locator(".ant-select")
+      .click();
+    const options = this.visibleDropdown.locator(".ant-select-item-option-content");
+    await options.first().waitFor();
+    return options.allInnerTexts();
+  }
+
+  /**
    * Closes and reopens the popover of the handler for `eventName`: the row of the handler list toggles it (the click
    * that follows an open popover closes it).
    */

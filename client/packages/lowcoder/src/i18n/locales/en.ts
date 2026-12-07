@@ -4156,7 +4156,7 @@ export const en = {
     "warn": "Show a warning notification",
     "error": "Show an error notification",
     "showMethod": "Show notification with configured settings",
-    "closeMethod": "Close the notification",
+    "closeMethod": "Close a notification by ID; without an ID, the one shown last",
     "openMethod": "Show an info notification (alias for info)",
     
     // Property labels
@@ -4164,7 +4164,15 @@ export const en = {
     "titlePlaceholder": "Notification title",
     "description": "Description",
     "descriptionPlaceholder": "Notification description",
+    "textFormat": "Text Format",
+    "textFormatTooltip": "Markdown also accepts inline HTML; scripts and event attributes are removed.",
+    "textFormatText": "Plain Text",
+    "textFormatMarkdown": "Markdown",
+    "invalidTextFormatError": "Toast format must be \"text\" or \"markdown\", got: {value}",
     "type": "Type",
+    "notificationId": "Notification ID",
+    "notificationIdTooltip": "Identifies the notification shown by show(). Showing again with the same ID replaces the open one. Empty: a new ID each time.",
+    "invalidIdError": "Toast ID must be text or a number, got: {value}",
     "duration": "Duration (seconds)",
     "durationTooltip": "Time in seconds before auto-close. Set to 0 to disable auto-close.",
     "placement": "Placement",
@@ -4192,8 +4200,10 @@ export const en = {
     "typeError": "Error",
     
     // Placement options
+    "placementTop": "Top",
     "placementTopLeft": "Top Left",
     "placementTopRight": "Top Right",
+    "placementBottom": "Bottom",
     "placementBottomLeft": "Bottom Left",
     "placementBottomRight": "Bottom Right",
     
@@ -4204,6 +4214,9 @@ export const en = {
     "closeDesc": "Triggered when the notification is closed or dismissed",
     
     // Exposed state descriptions
+    "notificationIdDesc": "The configured notification ID",
+    "lastNotificationIdDesc": "ID of the notification this component showed last",
+    "eventNotificationIdDesc": "ID of the notification that raised the current click or close event",
     "visibleDesc": "Whether the notification is currently visible",
     "titleDesc": "The configured title of the notification",
     "descriptionDesc": "The configured description of the notification",
