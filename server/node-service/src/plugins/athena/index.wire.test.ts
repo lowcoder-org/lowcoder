@@ -31,9 +31,10 @@ afterEach(() => nock.cleanAll());
 afterAll(() => nock.enableNetConnect());
 
 test("a query sends the data source and query headers, signed, and a user x-amz-target does not change the request", async () => {
-  const seen = intercept("post", "/", { QueryExecutionId: "q1" });
+  // the SDK (3.1184) addresses Athena as REST-JSON: the operation is chosen by method and path, not by an x-amz-target header
+  const seen = intercept("post", "/query-executions", { QueryExecutionId: "q1" });
   // the plugin goes on to poll the execution: the failed state ends the run at once, after the request under test
-  nock(HOST).post("/").reply(200, { QueryExecution: { Status: { State: "FAILED", StateChangeReason: "stop here" } } });
+  nock(HOST).get("/query-executions/q1").reply(200, { QueryExecution: { Status: { State: "FAILED", StateChangeReason: "stop here" } } });
   await expect(
     runPluginQuery(
       "athena",
@@ -46,6 +47,7 @@ test("a query sends the data source and query headers, signed, and a user x-amz-
   expect(seen["x-datasource"]).toBe("from-datasource");
   expect(seen["x-query"]).toBe("from-query");
   expect(signedNames(seen.authorization)).toEqual(expect.arrayContaining(["x-datasource", "x-query"]));
-  expect(seen["x-amz-target"]).toBe("AmazonAthena.StartQueryExecution");
+  // the user's x-amz-target is only a signed header: the path matched above is what selects StartQueryExecution
+  expect(seen["x-amz-target"]).toBe("from-query");
   expect(nock.isDone()).toBe(true);
 });

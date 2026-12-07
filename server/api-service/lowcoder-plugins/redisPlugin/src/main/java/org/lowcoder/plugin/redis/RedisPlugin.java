@@ -18,7 +18,7 @@ package org.lowcoder.plugin.redis;
 
 import jakarta.annotation.Nonnull;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.lowcoder.plugin.redis.commands.RedisCommand;
 import org.lowcoder.plugin.redis.model.RedisDatasourceConfig;
