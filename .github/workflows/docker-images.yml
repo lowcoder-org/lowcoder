@@ -38,6 +38,8 @@ on:
       - 'client/**'
       - 'server/**'
       - 'deploy/docker/**'
+      - '.github/workflows/docker-images.yml'
+      - '.github/workflows/build-service-image.yml'
   release:
     types: [released]
 
@@ -141,6 +143,8 @@ jobs:
             linux/amd64
             linux/arm64
           push: true
+          pull: true
+          no-cache: true
           tags: ${{ env.ALLINONE_IMAGE_NAMES }}
 
       - name: Build and push the frontend image
@@ -159,6 +163,8 @@ jobs:
             linux/amd64
             linux/arm64
           push: true
+          pull: true
+          no-cache: true
           tags: ${{ env.FRONTEND_IMAGE_NAMES }}
 
       - name: Build and push the enterprise edition frontend image
@@ -178,6 +184,8 @@ jobs:
             linux/amd64
             linux/arm64
           push: true
+          pull: true
+          no-cache: true
           tags: ${{ env.FRONTEND_EE_IMAGE_NAMES }}
 
       - name: Build and push the node service image
@@ -191,6 +199,8 @@ jobs:
             linux/amd64
             linux/arm64
           push: true
+          pull: true
+          no-cache: true
           tags: ${{ env.NODESERVICE_IMAGE_NAMES }}
 
       - name: Build and push the API service image
@@ -204,5 +214,7 @@ jobs:
             linux/amd64
             linux/arm64
           push: true
+          pull: true
+          no-cache: true
           tags: ${{ env.APISERVICE_IMAGE_NAMES }}
 
