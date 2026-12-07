@@ -56,6 +56,8 @@ return users.map(user => ({
 
 Only read-only operations are allowed inside a transformer. It means that you cannot set values of components or temporary states, or trigger queries. For those operations, use JavaScript queries instead.
 
+A transformer also runs synchronously, so `await` is not available in it. Use a JavaScript query for asynchronous work.
+
 For example, you cannot call the method `setText()` of a text component in a transformer.
 
 Instead, calling the method `setText()` in a JavaScript query reports no error.

@@ -108,6 +108,18 @@ return queryByName.run().then(
 );
 ```
 
+### Wait with `await`
+
+The code of a JavaScript query runs as the body of an `async` function, so `await` can be used at the top level to wait for a query or a component method. This is also true for JavaScript queries of the Query Library.
+
+```javascript
+const data = await query1.run();
+await input1.setValue(data);
+return data;
+```
+
+`query1.run()` resolves with the data of the query run, so use that value; `query1.data` read afterwards in the same code can still show the value from before the run, because the code sees the values as they were when it started.
+
 ### Pass in parameters
 
 You can pass parametes in the `run()` method to decouple query implementation from its parameters.
