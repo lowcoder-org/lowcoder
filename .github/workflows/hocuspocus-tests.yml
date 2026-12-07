@@ -4,6 +4,8 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - 'client/packages/lowcoder/hocuspocus-server.js'
+      - 'client/packages/lowcoder/hocuspocus-server.package.json'
+      - 'client/packages/lowcoder/hocuspocus-server.package-lock.json'
       - 'deploy/docker/hocuspocus/**'
       - 'deploy/docker/Dockerfile'
       - 'deploy/helm/tests/runtime/hocuspocus-sync.mjs'

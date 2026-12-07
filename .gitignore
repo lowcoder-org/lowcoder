@@ -27,3 +27,6 @@ node_modules
 
 # Local API payload test plan, evidence and reports (not needed by the build or tests)
 server/api-service/docs/
+
+# CVE remediation baseline scans and SBOMs of 2026-12-06 (kept locally, checked with SHA256SUMS)
+plans/cve-remediation/baseline-2026-12-06/

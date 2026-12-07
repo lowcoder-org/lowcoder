@@ -1,0 +1,8 @@
+{
+  "name": "lowcoder-hocuspocus-server",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@hocuspocus/server": "4.3.0"
+  }
+}

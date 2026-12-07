@@ -5,3 +5,5 @@
 # not by the legacy builder.
 *
 !hocuspocus-server.js
+!hocuspocus-server.package.json
+!hocuspocus-server.package-lock.json

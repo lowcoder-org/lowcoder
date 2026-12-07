@@ -1,5 +1,5 @@
 // Guards the versions the images and the clients use: the @hocuspocus/server these tests install
-// must be the one both Dockerfiles pin, and the @hocuspocus/provider must be the one the client and
+// must be the one the manifest and lockfile of both images pin, and the @hocuspocus/provider must be the one the client and
 // proxy-service lockfiles resolve and runtime-test.sh installs. A pattern that matches nothing fails
 // with the file and what it holds.
 import { test } from "node:test";
@@ -23,13 +23,12 @@ function check(description, actual, expected) {
   assert.equal(actual, expected, description);
 }
 
-test("versions: @hocuspocus/server matches both Dockerfile ARGs", () => {
-  const arg = /^ARG HOCUSPOCUS_SERVER_VERSION=(\S+)$/m;
-  const standalone = "deploy/docker/hocuspocus/Dockerfile";
-  const allInOne = "deploy/docker/Dockerfile";
+test("versions: @hocuspocus/server matches the manifest and the lockfile both images install from", () => {
+  const manifest = "client/packages/lowcoder/hocuspocus-server.package.json";
+  const lockfile = "client/packages/lowcoder/hocuspocus-server.package-lock.json";
   const version = installed("@hocuspocus/server");
-  check(standalone, capture(standalone, read(standalone), arg), version);
-  check(allInOne, capture(allInOne, read(allInOne), arg), version);
+  check(manifest, JSON.parse(read(manifest)).dependencies["@hocuspocus/server"], version);
+  check(lockfile, JSON.parse(read(lockfile)).packages["node_modules/@hocuspocus/server"].version, version);
 });
 
 test("versions: @hocuspocus/provider matches the lockfiles and runtime-test.sh", () => {

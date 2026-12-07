@@ -4,7 +4,7 @@ services:
   ## Start services required for Lowcoder (MongoDB and Redis)
   ##
   mongodb:
-    image: "mongo:7.0"
+    image: "mongo:7.0.48@sha256:41e8195b2791692695e1dc9bd21cd51d0a3af05fff8ace9304a5c1acf94f1ae1"
     container_name: mongodb
     environment:
       MONGO_INITDB_DATABASE: lowcoder
@@ -29,7 +29,7 @@ services:
       start_period: 40s
 
   redis:
-    image: redis:7-alpine
+    image: redis:8.12.1-alpine@sha256:87c61606a75b9881ae72965b6c1e3a6d676294877cad108035812c34b06b7434
     container_name: redis
     restart: unless-stopped
     healthcheck: # https://stackoverflow.com/a/71504657

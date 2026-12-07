@@ -45,6 +45,13 @@ removes the prefix: `/agora-token-service/rte/<channel>/<role>/<tokentype>/<uid>
 service with `LOWCODER_AGORA_TOKEN_SERVICE_ENABLED=false` (nginx then answers 502 on `/agora-token-service/`).
 `LOWCODER_AGORA_CORS_ALLOW_ORIGIN` only limits which web pages may call it from a browser.
 
+### Tools no longer in the image
+
+The all-in-one image runs only `mongod` (with `mongosh`), so the MongoDB database tools (`mongodump`, `mongorestore`,
+`mongoexport`, ...) and `mongos` are no longer installed, and neither is `npm` (`yarn` stays). A backup that used
+`docker exec <container> mongodump` must use a separate `mongo` container on the same network or the tools installed
+on the host.
+
 ### Configuration
 
 Image can be configured by setting environment variables.
