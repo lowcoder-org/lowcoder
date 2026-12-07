@@ -1,0 +1,121 @@
+{
+  "utf8.csv": [
+    {
+      "name": "Zoë O'Brien",
+      "city": "Zürich",
+      "note": "naïve café"
+    },
+    {
+      "name": "Łukasz Żółć",
+      "city": "Kraków",
+      "note": "日本語のテキスト"
+    },
+    {
+      "name": "Renée",
+      "city": "São Paulo",
+      "note": "quoted, comma"
+    }
+  ],
+  "bom.csv": [
+    {
+      "id": "1",
+      "label": "alpha"
+    },
+    {
+      "id": "2",
+      "label": "beta"
+    },
+    {
+      "id": "3",
+      "label": "gamma ü"
+    }
+  ],
+  "semicolon.csv": [
+    {
+      "id": "1",
+      "name": "apple",
+      "price": "1,50"
+    },
+    {
+      "id": "2",
+      "name": "pear",
+      "price": "2,25"
+    },
+    {
+      "id": "3",
+      "name": "plum",
+      "price": "0,99"
+    }
+  ],
+  "twosheets.xlsx": [
+    {
+      "id": "1",
+      "name": "first sheet row 1"
+    },
+    {
+      "id": "2",
+      "name": "first sheet row 2"
+    }
+  ],
+  "formats.xlsx": [
+    {
+      "kind": "date mdy",
+      "value": "7/5/2022"
+    },
+    {
+      "kind": "date iso",
+      "value": "2022-07-05"
+    },
+    {
+      "kind": "date and time",
+      "value": "11/14/2021 12:00"
+    },
+    {
+      "kind": "time only",
+      "value": "6:00 PM"
+    },
+    {
+      "kind": "integer",
+      "value": "42"
+    },
+    {
+      "kind": "float",
+      "value": "3.141592654"
+    },
+    {
+      "kind": "above 2^53 as text",
+      "value": "9007199254740993"
+    },
+    {
+      "kind": "above 2^53 as number",
+      "value": "9.0072E+15"
+    },
+    {
+      "kind": "percent",
+      "value": "25.6%"
+    },
+    {
+      "kind": "currency usd",
+      "value": "$1,234.50"
+    },
+    {
+      "kind": "currency eur",
+      "value": "-EUR 99.90"
+    },
+    {
+      "kind": "thousands",
+      "value": "1,234,567.89"
+    },
+    {
+      "kind": "scientific",
+      "value": "1.23E-05"
+    },
+    {
+      "kind": "leading zeros text",
+      "value": "007"
+    }
+  ],
+  "headeronly.csv": [],
+  "headeronly.xlsx": [],
+  "empty.csv": []
+}
