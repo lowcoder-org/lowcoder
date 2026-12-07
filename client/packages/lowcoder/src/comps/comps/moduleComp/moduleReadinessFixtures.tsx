@@ -72,15 +72,23 @@ export async function waitUntil(done: () => boolean, timeoutMs: number): Promise
 
 /**
  * The host app of a test: one module instance (`module1`, app id {@link MODULE_APP_ID}, the definition inline unless
- * `moduleDefinitions` says otherwise) and the given queries.
+ * `moduleDefinitions` says otherwise) and the given queries. `moduleEvents` are the instance's event handlers.
  */
 export async function openHost(
   queries: object[],
-  options: { moduleAppId?: string; moduleDefinitions?: Record<string, unknown> } = {}
+  options: { moduleAppId?: string; moduleDefinitions?: Record<string, unknown>; moduleEvents?: object[] } = {}
 ) {
-  const { moduleAppId = MODULE_APP_ID, moduleDefinitions = { [MODULE_APP_ID]: moduleDsl } } = options;
+  const {
+    moduleAppId = MODULE_APP_ID,
+    moduleDefinitions = { [MODULE_APP_ID]: moduleDsl },
+    moduleEvents = [],
+  } = options;
   const hostDsl = {
-    ui: { items: { [MODULE_ITEM_ID]: { compType: "module", comp: { appId: moduleAppId }, name: "module1" } } },
+    ui: {
+      items: {
+        [MODULE_ITEM_ID]: { compType: "module", comp: { appId: moduleAppId, events: moduleEvents }, name: "module1" },
+      },
+    },
     queries,
   };
   const container = getCompContainer({

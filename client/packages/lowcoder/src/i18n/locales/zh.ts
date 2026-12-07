@@ -4007,6 +4007,8 @@ export const zh = {
   "emptyEventTest": "当前模块没有可测试的事件",
   "emptyEvent": "尚未添加事件",
   "event": "事件",
+  "loadedEvent": "模块加载完成",
+  "loadedEventDesc": "模块加载完成、可以使用其方法和输出时触发",
   },
   "resultPanel": {
     ...en.resultPanel,
