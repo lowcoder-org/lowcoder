@@ -74,7 +74,9 @@ export class PropertyPanel {
 
   /**
    * Adds an event handler to the selected component (Interaction > Event Handlers > Add). The new handler is for the
-   * component's first event (a module instance: `event1`) and has the default action "Run a Data Query" with no query.
+   * component's first event and has the default action "Run a Data Query" with no query. A module instance lists its
+   * module's own events first (e.g. `event1`) and the built-in "Module Loaded" last; before the module has loaded it
+   * lists only the built-in one, so load it first (its inputs then show).
    */
   async addEventHandler(): Promise<void> {
     await this.page.getByText(EVENT_HANDLER_LABELS.ADD, { exact: true }).first().click();
@@ -107,8 +109,8 @@ export class PropertyPanel {
   /**
    * One attempt of the action setup. Every step stays inside the popover: an unscoped `getByText("state1")` can hit
    * the temporary state in the Data Queries list, and the popover's first `.cm-content` can be the "Run Only When"
-   * condition (both typed into the wrong field in earlier runs). The popover's selects are, in order, the action type,
-   * the State and the Debounce select. `chooseAction` is false on a re-entry, when the handler already shows the
+   * condition (both typed into the wrong field in earlier runs). The popover's selects are, in order, the event (only
+   * with more than one event), the action type, the State and the Debounce select. `chooseAction` is false on a re-entry, when the handler already shows the
    * "Set a Temporary State value" action.
    */
   private async fillSetTempStateAction(state: string, value: string, chooseAction: boolean): Promise<void> {
@@ -125,7 +127,12 @@ export class PropertyPanel {
         .click({ timeout: ACTION_STEP_TIMEOUT_MS });
     }
     await popover.getByText(EVENT_HANDLER_LABELS.STATE_FIELD, { exact: true }).waitFor({ timeout: ACTION_STEP_TIMEOUT_MS });
-    await popover.locator(".ant-select").nth(ACTION_POPOVER_SELECT_INDEX.STATE).click({ timeout: ACTION_STEP_TIMEOUT_MS });
+    // counted after the State row is there, so the popover is rendered
+    const eventSelects = await popover.getByText(EVENT_HANDLER_LABELS.EVENT_FIELD, { exact: true }).count();
+    await popover
+      .locator(".ant-select")
+      .nth(ACTION_POPOVER_SELECT_INDEX.STATE + eventSelects)
+      .click({ timeout: ACTION_STEP_TIMEOUT_MS });
     // The dropdown of the action type select is still leaving (`ant-slide-up-leave`, not yet `-hidden`) when the State
     // select opens its own: 2 matches (strict mode violation, 8 of 10 first attempts at 4 workers). The last one is the new one.
     const dropdown = this.visibleDropdown;

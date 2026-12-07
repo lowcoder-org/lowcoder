@@ -509,6 +509,8 @@ export const EVENT_HANDLER_LABELS = {
   ADD: "Add",
   /** The action a new handler starts with. */
   DEFAULT_ACTION: "Run a Data Query",
+  /** Row label of the event select, which the popover shows only for a component with more than one event. */
+  EVENT_FIELD: "Event",
   SET_TEMP_STATE_ACTION: "Set a Temporary State value",
   /** Row label of the state select in the "Set a Temporary State value" popover. */
   STATE_FIELD: "State",
@@ -516,7 +518,10 @@ export const EVENT_HANDLER_LABELS = {
   VALUE_FIELD: "value",
 } as const;
 
-/** Positions of the `.ant-select`s in the action popover (recorded: the action type, the State, the Debounce select). */
+/**
+ * Positions of the `.ant-select`s in the action popover (recorded: the action type, the State, the Debounce select). With
+ * the event select of `EVENT_HANDLER_LABELS.EVENT_FIELD` above them, every position is one higher.
+ */
 export const ACTION_POPOVER_SELECT_INDEX = { ACTION_TYPE: 0, STATE: 1 } as const;
 
 /** How long one step of the action popover waits for its element before the handler setup is retried. */

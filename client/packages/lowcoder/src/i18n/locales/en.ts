@@ -4564,7 +4564,9 @@ export const en = {
     "globalPromptWhenEventTriggered": "Displays a Global Prompt When an Event is Triggered",
     "emptyEventTest": "The Current Module Has No Events to Test",
     "emptyEvent": "No Event Has Been Added",
-    "event": "Event"
+    "event": "Event",
+    "loadedEvent": "Module Loaded",
+    "loadedEventDesc": "Triggered when the module has loaded and its methods and outputs can be used"
   },
   "resultPanel": {
     "returnFunction": "The Return Value is a Function.",

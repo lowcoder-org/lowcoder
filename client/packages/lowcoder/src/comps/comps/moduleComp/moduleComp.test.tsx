@@ -327,22 +327,17 @@ describe("module comp", () => {
     });
   });
 
-  // The default value of an input reaches the exposed values one evaluation late: right after load the output is still
-  // empty, and the next evaluation (any change of an input) shows it. The first test pins what must hold in every case:
-  // the module is ready, and the output does show the default once the module has evaluated again. The second runs only
-  // the read right after load and is marked `test.failing`: it passes while the lag exists and fails once an output shows
-  // the default at once, so the day the lag is removed it is changed to a plain `test`. A module that does not load, or an
-  // output that never shows the default, fails the first test, so the second one cannot hide it.
-  test("a module output shows the input's default value after the next evaluation", async () => {
+  // The default value of an input reaches the exposed values one evaluation after the module's components took it. Loading
+  // a module ends with that evaluation (`settleModuleOutputs` in moduleComp.tsx), so the output holds the default at once.
+  test("a module output shows the input's default value right after load", async () => {
     const { module } = await new Promise<InitModuleReturn>((resolve) => afterInitModule(resolve));
-    expect(Object.keys(module().getOutputNodes())).toStrictEqual(["out"]);
-    module().children.inputs.children.inNum.dispatchChangeValueAction(1);
-    expect(module().exposingValues.out).toBe("hello");
-  });
-
-  test.failing("a module output shows the input's default value right after load", async () => {
-    const { module } = await new Promise<InitModuleReturn>((resolve) => afterInitModule(resolve));
-    expect(module().exposingValues.out).toBe("hello");
+    const { out } = module().exposingValues;
+    const outputs = Object.keys(module().getOutputNodes());
+    console.log(
+      `[moduleComp] input: output "out" = {{input1.value}}, input1 default "hello"; result right after load: outputs=${outputs}, out=${out}`
+    );
+    expect(outputs).toStrictEqual(["out"]);
+    expect(out).toBe("hello");
   });
 
   test("change value in module", (done) => {
