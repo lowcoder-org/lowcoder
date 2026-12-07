@@ -29,6 +29,20 @@ test.describe("PropertyPanel control labels", () => {
     await expect(new PropertyPanel(page).openComponentMenu()).rejects.toThrow("one popover is open");
   });
 
+  test("selectOptionLabels opens the select of the labelled property and reads its options", async ({ page }) => {
+    const row = (label: string, dropdownId: string) =>
+      `<div><div>${label}</div><div class="ant-select" onclick="document.getElementById('${dropdownId}').classList.remove('ant-select-dropdown-hidden')">${label} value</div></div>`;
+    const dropdown = (id: string, options: string[]) =>
+      `<div id="${id}" class="ant-select-dropdown ant-select-dropdown-hidden">${options.map((option) => `<div class="ant-select-item-option-content">${option}</div>`).join("")}</div>`;
+    await page.setContent(`<style>.ant-select-dropdown-hidden { display: none }</style>
+      <div class="cypress-right-content"><div>${row("Type", "type")}${row("Placement", "placement")}</div></div>
+      ${dropdown("type", ["Info", "Error"])}${dropdown("placement", ["Top", "Bottom"])}`);
+
+    const labels = await new PropertyPanel(page).selectOptionLabels("Placement");
+
+    expect(labels, "the options of Placement, not of the select before it").toEqual(["Top", "Bottom"]);
+  });
+
   test("controlLabel is the exact label inside the right panel only", async ({ page }) => {
     await page.setContent('<div class="cypress-right-content"><label>Allow</label><label>Allow Custom Tags</label></div><label>Only Outside</label><label>Allow</label>');
     const panel = new PropertyPanel(page);

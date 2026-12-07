@@ -20,13 +20,27 @@ export const toastTypeOptions = [
   { label: trans("toastComp.typeError"), value: "error" },
 ] as const;
 
-// Placement options
+// Placement options: every placement antd's notification supports, in its order
 export const placementOptions = [
+  { label: trans("toastComp.placementTop"), value: "top" },
   { label: trans("toastComp.placementTopLeft"), value: "topLeft" },
   { label: trans("toastComp.placementTopRight"), value: "topRight" },
+  { label: trans("toastComp.placementBottom"), value: "bottom" },
   { label: trans("toastComp.placementBottomLeft"), value: "bottomLeft" },
   { label: trans("toastComp.placementBottomRight"), value: "bottomRight" },
 ] as const;
+
+/** How the title and description are shown: as they are, or as sanitised Markdown that may hold inline HTML. */
+export const TOAST_TEXT_FORMATS = { TEXT: "text", MARKDOWN: "markdown" } as const;
+export type ToastTextFormat = (typeof TOAST_TEXT_FORMATS)[keyof typeof TOAST_TEXT_FORMATS];
+
+export const textFormatOptions = [
+  { label: trans("toastComp.textFormatText"), value: TOAST_TEXT_FORMATS.TEXT },
+  { label: trans("toastComp.textFormatMarkdown"), value: TOAST_TEXT_FORMATS.MARKDOWN },
+] as const;
+
+/** Start of a generated notification id. */
+export const TOAST_ID_PREFIX = "toast-";
 
 // Event options
 export const ToastEventOptions = [
@@ -49,7 +63,10 @@ export const childrenMap = {
   // Basic configuration
   title: withDefault(StringControl, ""),
   description: withDefault(StringControl, ""),
+  textFormat: dropdownControl(textFormatOptions, TOAST_TEXT_FORMATS.TEXT),
   type: dropdownControl(toastTypeOptions, "info"),
+  /** Id of the notification `show()` and the script methods open; empty gives each notification its own. */
+  notificationId: withDefault(StringControl, ""),
   
   // Timing
   duration: withDefault(NumberControl, 4.5),
@@ -75,4 +92,8 @@ export const childrenMap = {
   
   // Unique instance ID for scoped styling (set by ToastRuntimeView)
   instanceId: stateComp<string>(""),
+
+  // Id of the notification shown last, and of the one that raised the current click or close event
+  lastNotificationId: stateComp<string>(""),
+  eventNotificationId: stateComp<string>(""),
 };
