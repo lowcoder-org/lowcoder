@@ -39,6 +39,8 @@ Based on a URL pattern you can guide new Users to your Workspace welcome page, w
 https://<your Lowcoder location>/org/<your org Id>/auth/login?redirectUrl=...
 ```
 
+When your session ends, Lowcoder sends you to the sign-in page of the workspace you last used in this browser, so its providers are offered. Signing out explicitly forgets that workspace; the general sign-in page stays at `/user/auth/login`.
+
 ### Manage Login Methods (Auth Providers)
 
 In the Admin area of Lowcoder select Settings > Auth Providers. Here you see the list of currently active auth providers. At the beginning, you will always see the standard-provider "Email"

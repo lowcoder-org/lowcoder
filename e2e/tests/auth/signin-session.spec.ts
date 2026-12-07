@@ -3,7 +3,9 @@ import {
   apiRaw,
   createFolder,
   createInvitation,
+  createOrganization,
   currentUser,
+  deleteOrganizationRaw,
   signIn,
   signInRaw,
   switchOrganization,
@@ -31,8 +33,9 @@ import { DEFECT_ANNOTATION_TYPE, lifecycleTestDetails } from "../../src/security
 
 /**
  * Sign-in and session of a user (LC-AU09 to LC-AU14, LC-AU25 and LC-AU26): the unknown address, the choice among several
- * workspaces, sign-out in the UI, the cookie's lifetime, the redirects of signed-in and anonymous visitors, and the page a
- * sign-in returns to (a saved page of another site, and the page of an ended session).
+ * workspaces, sign-out in the UI, the cookie's lifetime, the redirects of signed-in and anonymous visitors, the page a
+ * sign-in returns to (a saved page of another site, and the page of an ended session), and the sign-in page an ended
+ * session leads to (an open page, and one loaded afterwards).
  */
 
 const ALLOWED = { status: 200, code: API_OK } as const;
@@ -48,6 +51,16 @@ const OTHER_SITE_DESTINATION = "https://other-site.example/landing";
 /** The route of a folder (`FOLDER_URL`, `client/packages/lowcoder/src/constants/routesURL.ts`). */
 const FOLDER_PATH_PREFIX = "/folder";
 const FOLDER_NAME = "e2e-ended-session-folder";
+/** A second workspace, made to be remembered by the browser and then deleted (LC-AU26d). */
+const DELETED_WORKSPACE_NAME = "e2e-deleted-workspace";
+/** The browser's storage key of the last workspace (`client/packages/lowcoder/src/util/localStorageUtil.ts`). */
+const LAST_WORKSPACE_STORAGE_KEY = "lowcoder_last_workspace_id";
+const D123_ANNOTATION = { type: DEFECT_ANNOTATION_TYPE, description: "D-123" } as const;
+
+/** The workspace the browser remembers for `page`'s origin, or null. */
+function rememberedWorkspace(page: Page): Promise<string | null> {
+  return page.evaluate((key) => window.localStorage.getItem(key), LAST_WORKSPACE_STORAGE_KEY);
+}
 
 /** A request that leaves the app's own origin by a navigation (the page itself moving to another site). */
 function recordNavigationsAwayFrom(page: Page, origin: string): string[] {
@@ -252,6 +265,54 @@ test.describe("lifecycle: sign-in and session", () => {
       await login.signInOnAnyPage(user.email, TEST_PASSWORD);
 
       await expect(page, "after the sign-in the visitor is back on the folder").toHaveURL(folderUrl);
+    },
+  );
+
+  test(
+    "LC-AU26c a page loaded after the session ended leads to the sign-in page of the last workspace",
+    { ...lifecycleTestDetails("LC-AU26c"), annotation: D123_ANNOTATION },
+    async ({ actor }) => {
+      const user = await actor("reloaded");
+      const page = user.session.page;
+      const login = new LoginPage(page);
+      const list = new AppListPage(page);
+      await list.open();
+      await expect(list.title, "before: the user is signed in on the app list").toBeVisible();
+      await page.context().clearCookies();
+
+      await page.reload();
+
+      await expect(page, "the sign-in page of the last workspace").toHaveURL(orgLoginPath(user.orgId));
+      await expect(login.emailInput, "the sign-in form is shown").toBeVisible();
+      // a later visit is a new page load, which has only what the browser kept through that sign-out
+      await page.goto(UI_PATHS.APP_LIST_PATH);
+      await expect(page, "a later visit leads to the same page").toHaveURL(orgLoginPath(user.orgId));
+      await expect(login.emailInput, "the sign-in form is shown again").toBeVisible();
+      expect(await rememberedWorkspace(page), "the browser remembers the workspace").toBe(user.orgId);
+    },
+  );
+
+  test(
+    "LC-AU26d a remembered workspace that was deleted leads to the general sign-in page (control)",
+    lifecycleTestDetails("LC-AU26d"),
+    async ({ actor }) => {
+      const user = await actor("deletedws");
+      const page = user.session.page;
+      const orgId = await createOrganization(user.request, DELETED_WORKSPACE_NAME);
+      await switchOrganization(user.request, orgId);
+      const list = new AppListPage(page);
+      await list.open();
+      await expect(list.title, "before: the user is signed in on the app list of the new workspace").toBeVisible();
+      expectAnswer(await deleteOrganizationRaw(user.request, orgId), ALLOWED, "the workspace is deleted");
+      // the client has written this itself; set here too, so that no build passes for lack of a remembered workspace
+      await page.evaluate(([key, value]) => window.localStorage.setItem(key!, value!), [LAST_WORKSPACE_STORAGE_KEY, orgId]);
+      await page.context().clearCookies();
+
+      await page.reload();
+
+      await expect(page, "the general sign-in page").toHaveURL(UI_PATHS.LOGIN);
+      await expect(new LoginPage(page).emailInput, "the sign-in form is shown").toBeVisible();
+      expect(await rememberedWorkspace(page), "the deleted workspace is forgotten").toBeNull();
     },
   );
 });
