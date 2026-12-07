@@ -8,6 +8,8 @@ on:
       - main
     paths:
       - 'client/packages/lowcoder/hocuspocus-server.js'
+      - 'client/packages/lowcoder/hocuspocus-server.package.json'
+      - 'client/packages/lowcoder/hocuspocus-server.package-lock.json'
       - 'deploy/docker/hocuspocus/**'
       - '.github/workflows/hocuspocus.yml'
       - '.github/workflows/build-service-image.yml'
