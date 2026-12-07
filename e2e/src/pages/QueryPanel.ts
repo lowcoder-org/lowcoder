@@ -102,6 +102,14 @@ export class QueryPanel {
     await this.page.keyboard.type(code);
   }
 
+  /**
+   * The ranges the open query's code editor underlines as lint errors. A CodeMirror lint mark has no role or test id
+   * (accepted CSS exception). An error at a single position, as ESLint's parsing errors are, is drawn as a point, not a range.
+   */
+  lintErrorRanges(): Locator {
+    return this.page.locator(".cm-content").last().locator(".cm-lintRange-error");
+  }
+
   async run(): Promise<void> {
     await this.page.getByRole("button", { name: "Run" }).click();
   }

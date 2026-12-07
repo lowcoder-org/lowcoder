@@ -121,7 +121,7 @@ export function showMessage(text: string): EventAction {
   return { compType: ACTION_TYPES.MESSAGE, comp: { text } };
 }
 
-/** "Run JavaScript". The script is not async: no top-level `await`. */
+/** "Run JavaScript". The script runs as the body of an async function: top-level `await` works (#1504). */
 export function runScript(script: string): EventAction {
   return { compType: ACTION_TYPES.RUN_SCRIPT, comp: { script } };
 }

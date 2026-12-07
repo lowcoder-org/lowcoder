@@ -91,6 +91,17 @@ test.describe("QueryPanel list and configuration", () => {
     await expect(panel.changeSetField(2), "no third row: another placeholder does not count").toHaveCount(0);
   });
 
+  test("lintErrorRanges are the error ranges of the last code editor only", async ({ page }) => {
+    await page.setContent(
+      '<div class="cm-content"><span class="cm-lintRange cm-lintRange-error">elsewhere</span></div>' +
+        '<div class="cm-content">const <span class="cm-lintRange cm-lintRange-error">unused</span> = ' +
+        '<span class="cm-lintRange cm-lintRange-warning">warned</span><span class="cm-lintPoint cm-lintPoint-error"></span></div>',
+    );
+    const panel = new QueryPanel(page);
+
+    await expect(panel.lintErrorRanges(), "no warning, no point, nothing of another editor").toHaveText(["unused"]);
+  });
+
   test("configLabel finds a configuration label that is there and none that is not", async ({ page }) => {
     await page.setContent(PANEL_HTML);
     const panel = new QueryPanel(page);

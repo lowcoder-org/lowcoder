@@ -1,4 +1,4 @@
-import { FunctionControl } from "comps/controls/codeControl";
+import { AsyncFunctionControl } from "comps/controls/codeControl";
 import { MultiCompBuilder } from "comps/generators";
 import { QueryResult } from "./queryComp";
 import { QueryTutorials } from "util/tutorialUtils";
@@ -11,7 +11,7 @@ import { CompNameContext } from "comps/editorState";
 
 export const JSQuery = (function () {
   const childrenMap = {
-    script: FunctionControl,
+    script: AsyncFunctionControl,
   };
   return new MultiCompBuilder(childrenMap, (props) => {
     const { orgCommonSettings } = getGlobalSettings();

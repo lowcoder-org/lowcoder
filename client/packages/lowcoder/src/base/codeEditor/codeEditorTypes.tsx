@@ -45,6 +45,8 @@ export interface CodeEditorProps extends CodeEditorControlParams {
   label?: ReactNode;
   value?: string;
   codeType?: CodeType;
+  /** The "Function" code runs as an async body (AsyncFunctionControl): the linter accepts top-level `await`. */
+  isAsync?: boolean;
 
   // extension
   exposingData?: Record<string, unknown>;
