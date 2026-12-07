@@ -28,6 +28,7 @@ import { messageInstance } from "lowcoder-design/src/components/GlobalInstances"
 import { NpmRegistryConfig } from "@lowcoder-ee/components/NpmRegistryConfig";
 import { NpmRegistryConfigEntry } from "@lowcoder-ee/redux/reducers/uiReducers/commonSettingsReducer";
 import { default as Switch } from "antd/es/switch";
+import { RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE } from "util/homePageRestriction";
 
 const CodeEditor = lazy(
   () => import("base/codeEditor/codeEditor")
@@ -203,6 +204,31 @@ export function AdvancedSetting() {
             buttonType="primary"
             disabled={commonSettings.defaultHomePage === settings.defaultHomePage}
             onClick={() => handleSave("defaultHomePage")()}
+          >
+            {trans("advanced.saveBtn")}
+          </SaveButton>
+        </div>
+        <div className="section-title">{trans("advanced.restrictToHomeTitle")}</div>
+        <HelpText style={{ marginBottom: 12 }}>{trans("advanced.restrictToHomeHelp")}</HelpText>
+        <div className="section-content">
+          <Switch
+            aria-label={trans("advanced.restrictToHomeTitle")}
+            style={{ marginBottom: 12 }}
+            disabled={!settings.defaultHomePage}
+            checked={settings[RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE] ?? false}
+            onChange={(value: boolean) => {
+              setSettings((v) => ({ ...v, [RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE]: value }));
+            }}
+          />
+          <SaveButton
+            buttonType="primary"
+            disabled={
+              (commonSettings[RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE] ?? false) ===
+              (settings[RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE] ?? false)
+            }
+            onClick={() =>
+              handleSave(RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE)(settings[RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE] ?? false)
+            }
           >
             {trans("advanced.saveBtn")}
           </SaveButton>

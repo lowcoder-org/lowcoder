@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 
-const PROFILE_PATH = "/user/profile";
+export const PROFILE_PATH = "/user/profile";
 const NAME_PLACEHOLDER = "Please Enter Your Name";
 const EMPTY_NAME_TEXT = "Name Cannot Be Empty";
 const LANGUAGE_LABEL = "UI Language";

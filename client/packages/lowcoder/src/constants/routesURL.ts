@@ -55,6 +55,26 @@ export const FOLDER_URL_PREFIX = `/folder`;
 export const FOLDER_URL = `${FOLDER_URL_PREFIX}/:folderId`;
 export const FOLDERS_URL = `/folders`;
 export const TRASH_URL = `/trash`;
+/**
+ * Every dashboard page except the user profile, which stays reachable (password, language) for the members a workspace
+ * keeps on its default homepage (`util/homePageRestriction`).
+ */
+export const RESTRICTED_DASHBOARD_URLS = [
+  NEWS_URL,
+  ORG_HOME_URL,
+  ALL_APPLICATIONS_URL,
+  DATASOURCE_CREATE_URL,
+  DATASOURCE_EDIT_URL,
+  DATASOURCE_URL,
+  SUPPORT_URL,
+  QUERY_LIBRARY_URL,
+  FOLDERS_URL,
+  FOLDER_URL,
+  TRASH_URL,
+  SETTING_URL,
+  MARKETPLACE_URL,
+  ADMIN_APP_URL,
+];
 export const IMPORT_APP_FROM_TEMPLATE_URL = `${ALL_APPLICATIONS_URL}/template-import/:templateId`;
 export const APP_EDITOR_URL = `${ALL_APPLICATIONS_URL}/:applicationId/:viewMode/:appPageId?`;
 export const PUBLIC_APP_EDITOR_URL = `/editor/public`;

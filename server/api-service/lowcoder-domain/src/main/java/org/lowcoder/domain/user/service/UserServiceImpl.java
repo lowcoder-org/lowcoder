@@ -67,6 +67,11 @@ import static org.lowcoder.sdk.util.ExceptionUtils.ofException;
 @RequiredArgsConstructor
 public class UserServiceImpl implements UserService {
 
+    /** Message key: the old password of {@link #updatePassword} does not match the stored one (#2035). */
+    static final String OLD_PASSWORD_INCORRECT = "OLD_PASSWORD_INCORRECT";
+    /** Message key: the account has no password to change or reset. */
+    static final String PASSWORD_NOT_SET_YET = "PASSWORD_NOT_SET_YET";
+
     private final AssetService assetService;
     private final ConfigCenter configCenter;
     private final EncryptionService encryptionService;
@@ -416,12 +421,12 @@ public class UserServiceImpl implements UserService {
                 .<User> handle((user, sink) -> {
                     String password = user.getPassword();
                     if (StringUtils.isBlank(password)) {
-                        sink.error(ofException(BizError.INVALID_PASSWORD, "INVALID_PASSWORD"));
+                        sink.error(ofException(BizError.INVALID_PASSWORD, PASSWORD_NOT_SET_YET));
                         return;
                     }
                     String originalEncryptPassword = user.getPassword();
                     if (!encryptionService.matchPassword(oldPassword, originalEncryptPassword)) {
-                        sink.error(ofException(BizError.INVALID_PASSWORD, "INVALID_PASSWORD"));
+                        sink.error(ofException(BizError.INVALID_PASSWORD, OLD_PASSWORD_INCORRECT));
                         return;
                     }
                     user.setPassword(encryptionService.encryptPassword(newPassword));
@@ -437,7 +442,7 @@ public class UserServiceImpl implements UserService {
                 .flatMap(user -> {
                     String password = user.getPassword();
                     if (StringUtils.isBlank(password)) {
-                        return ofError(BizError.INVALID_PASSWORD, "PASSWORD_NOT_SET_YET");
+                        return ofError(BizError.INVALID_PASSWORD, PASSWORD_NOT_SET_YET);
                     }
 
                     String randomStr = generateNewRandomPwd();

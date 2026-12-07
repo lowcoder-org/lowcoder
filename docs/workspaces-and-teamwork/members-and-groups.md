@@ -67,6 +67,20 @@ Group-based management helps to organize members from different functional depar
 
 Lowcoder creates a **Developers** group by default which cannot be deleted, and workspace admins can add members to it. The members of the Developers Group can create new resources including apps, modules, navigations, folders, and data sources, and can manage the query library. Workspace admins can add members to the Developers Group.
 
+### Keep end users on the homepage
+
+A workspace admin can set a **Default Homepage** in **Settings > Advanced**, and then switch on **Keep Non-Developers on the Homepage** (off by default). A member who is neither an admin nor in the Developers group is then sent to the Default Homepage from every workspace page: the apps list, folders, data sources, settings and the rest. Apps and the member's own profile page stay reachable, so the member can still change the password and the language. The setting applies while that workspace is the current one, and has no effect without a Default Homepage. Make sure the members may open the app you choose.
+
+{% hint style="warning" %}
+This is a navigation restriction, not access control: it hides pages in the browser. It does not change what a member may open or call through the REST API. App permissions are what protect your apps and data.
+{% endhint %}
+
+Related server settings for an instance that serves your own customers:
+
+* `LOWCODER_CREATE_WORKSPACE_ON_SIGNUP=false`: a sign-up does not get a workspace of its own, in which it would be admin and could create apps.
+* `LOWCODER_WORKSPACE_MODE=ENTERPRISE`: one workspace for the instance; no further workspaces can be created.
+* `LOWCODER_MAX_ORGS_PER_USER`: the most workspaces one user can create or join.
+
 ### The default Group "All members"
 
 To overview all Members of a Workspace, the default User Group "All members" can get used. Here, all Members of a Workspace regardless of their role or connection to other User Groups are listed.

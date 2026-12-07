@@ -4419,6 +4419,8 @@ export const en = {
     "defaultHomeTitle": "Default Homepage",
     "defaultHomeHelp": "The Homepage is the App All Non-Developers Will See by Default When They Log In. Note: Make Sure the Selected App is Accessible to Non-Developers.",
     "defaultHomePlaceholder": "Select the Default Homepage",
+    "restrictToHomeTitle": "Keep Non-Developers on the Homepage",
+    "restrictToHomeHelp": "Members who are neither developers nor admins are sent to the Default Homepage from every workspace page (apps list, folders, settings). It hides these pages; it does not change what they may open.",
     "saveBtn": "Save",
     "preloadJSTitle": "Preload JavaScript",
     "preloadJSHelp": "Set Up Preloaded JavaScript Code for All Apps in the Current Workspace.",

@@ -3860,6 +3860,8 @@ export const zh = {
   "defaultHomeTitle": "默认首页",
   "defaultHomeHelp": "首页是非开发人员登录时默认看到的应用程序.注意:确保所选应用程序对非开发人员可访问.",
   "defaultHomePlaceholder": "选择默认首页",
+  "restrictToHomeTitle": "将非开发者限制在默认首页",
+  "restrictToHomeHelp": "既不是开发者也不是管理员的成员访问工作空间的任何页面（应用列表、文件夹、设置）时都会被转到默认首页。此设置只隐藏这些页面，不改变他们可以打开的内容。",
   "saveBtn": "保存",
   "preloadJSTitle": "预加载 JavaScript",
   "preloadJSHelp": "为当前工作空间中的所有应用程序设置预加载的 JavaScript 代码.",

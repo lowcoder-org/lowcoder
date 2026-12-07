@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -34,12 +35,14 @@ import org.lowcoder.sdk.constants.AuthSourceConstants;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
 import org.lowcoder.sdk.util.HashUtils;
+import org.lowcoder.sdk.util.LocaleUtils;
 import org.mockito.ArgumentCaptor;
 
 import com.mongodb.client.result.UpdateResult;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Signal;
 import reactor.test.StepVerifier;
 
 /**
@@ -51,6 +54,7 @@ class UserServiceImplPasswordTest {
 
     private static final String OLD_PASSWORD = "old-password";
     private static final String NEW_PASSWORD = "new-password";
+    private static final String WRONG_PASSWORD = "not-the-old-one";
     private static final String TOKEN = "reset-token";
     private static final String MISSING_USER_ID = "missing";
     private static final String USER_NOT_EXIST_KEY = "USER_NOT_EXIST";
@@ -81,6 +85,13 @@ class UserServiceImplPasswordTest {
         assertThat(biz.getMessageKey()).isEqualTo(messageKey);
     }
 
+    /** The signal of a call as a test prints it: the error's code and message key, or the value. */
+    private static String describe(Signal<?> outcome) {
+        return outcome.getThrowable() instanceof BizException biz
+                ? "BizException " + biz.getError() + " / " + biz.getMessageKey()
+                : String.valueOf(outcome);
+    }
+
     // ---------------------------------------------------------------- updatePassword
 
     /** Catches a password changed although the old one does not match ({@code UserServiceImpl.updatePassword}). */
@@ -90,26 +101,50 @@ class UserServiceImplPasswordTest {
         String storedHash = user.getPassword();
         stubFindById(user);
 
-        StepVerifier.create(service.updatePassword(USER_ID, "not-the-old-one", NEW_PASSWORD))
-                .expectErrorSatisfies(error -> assertBizError(error, BizError.INVALID_PASSWORD, "INVALID_PASSWORD"))
-                .verify();
+        Signal<Boolean> outcome = service.updatePassword(USER_ID, WRONG_PASSWORD, NEW_PASSWORD).materialize().block();
+        System.out.println("[UserServiceImplPasswordTest] input: old password '" + WRONG_PASSWORD + "', stored hash of '" + OLD_PASSWORD
+                + "'; result: " + describe(outcome) + ", stored hash unchanged=" + storedHash.equals(user.getPassword()));
+
+        assertBizError(outcome.getThrowable(), BizError.INVALID_PASSWORD, UserServiceImpl.OLD_PASSWORD_INCORRECT);
         verify(fixture.repository, never()).save(any(User.class));
         assertThat(user.getPassword()).isEqualTo(storedHash);
-        System.out.println("[UserServiceImplPasswordTest] wrong old password -> INVALID_PASSWORD, nothing saved");
+    }
+
+    /**
+     * #2035: the answer to a wrong old password says that the current password is wrong, in every bundle, instead of
+     * "passwords do not match" (the text of the former key {@code INVALID_PASSWORD}).
+     */
+    @ParameterizedTest
+    @MethodSource("wrongOldPasswordTexts")
+    void updatePassword_wrongOldPassword_messageNamesTheCurrentPassword(Locale locale, String expectedText) {
+        stubFindById(fixture.userWithPassword(OLD_PASSWORD));
+
+        Throwable error = service.updatePassword(USER_ID, WRONG_PASSWORD, NEW_PASSWORD).materialize().block().getThrowable();
+        String text = error instanceof BizException biz ? LocaleUtils.getMessage(locale, biz.getMessageKey()) : String.valueOf(error);
+        System.out.println("[UserServiceImplPasswordTest] input: wrong old password, locale " + locale + "; result: '" + text + "'");
+
+        assertThat(text).isEqualTo(expectedText);
+    }
+
+    static Stream<Arguments> wrongOldPasswordTexts() {
+        return Stream.of(
+                Arguments.of(Locale.ENGLISH, "The current password is not correct."),
+                Arguments.of(Locale.CHINESE, "当前密码不正确。"),
+                Arguments.of(Locale.GERMAN, "Das aktuelle Passwort ist nicht korrekt."));
     }
 
     /** Catches an account without a password (SSO-only) getting one set through the change-password flow ({@code UserServiceImpl.updatePassword}). */
     @ParameterizedTest
     @NullAndEmptySource
-    void updatePassword_blankStoredPassword_failsWithInvalidPassword(String storedPassword) {
+    void updatePassword_blankStoredPassword_failsWithPasswordNotSetYet(String storedPassword) {
         User user = User.builder().id(USER_ID).password(storedPassword).build();
         stubFindById(user);
 
-        StepVerifier.create(service.updatePassword(USER_ID, "anything", NEW_PASSWORD))
-                .expectErrorSatisfies(error -> assertBizError(error, BizError.INVALID_PASSWORD, "INVALID_PASSWORD"))
-                .verify();
+        Signal<Boolean> outcome = service.updatePassword(USER_ID, "anything", NEW_PASSWORD).materialize().block();
+        System.out.println("[UserServiceImplPasswordTest] input: stored password '" + storedPassword + "'; result: " + describe(outcome));
+
+        assertBizError(outcome.getThrowable(), BizError.INVALID_PASSWORD, UserServiceImpl.PASSWORD_NOT_SET_YET);
         verify(fixture.repository, never()).save(any(User.class));
-        System.out.println("[UserServiceImplPasswordTest] blank stored password (" + storedPassword + ") rejected");
     }
 
     /** Catches the new password stored in plain text or the old one kept ({@code UserServiceImpl.updatePassword}). */

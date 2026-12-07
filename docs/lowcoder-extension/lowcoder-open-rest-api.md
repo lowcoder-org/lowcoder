@@ -150,9 +150,11 @@ Since Lowcoder v2.0.0, it is possible to use the Lowcoder REST API inside of App
 
 <figure><img src="../.gitbook/assets/Lowcoder API  Create Datasource.png" alt=""><figcaption><p>Connect the Lowcoder API as OpenAPI Datasource</p></figcaption></figure>
 
-Use your defined `LOWCODER_CE_SELFHOST_TOKEN` as API Key Auth. It will be automatically replaced by the adapted Cookie if a User is logged in.
+Use an API Key as API Key Auth. The API Key of the Data Source is the identity of every call it makes: the call acts as the user who created the key. The session of the user who is signed in to the app is not used.
 
-Also, you can use the API Key to interact with the Lowcoder API as an impersonated user.
+{% hint style="info" %}
+**Changing the signed-in user's own password from an app:** call `utils.resetPassword(oldPassword, newPassword)` in a JavaScript query or an event handler. An UpdatePassword call of the Lowcoder API Data Source changes the password of the key's creator, and checks the old password against that user's password.
+{% endhint %}
 
 The OpenAPI specification Document is automatically generated. The Server URL is your API-Service URL. [Please read more about it here](https://docs.lowcoder.cloud/lowcoder-api-specification/api-reference)
 

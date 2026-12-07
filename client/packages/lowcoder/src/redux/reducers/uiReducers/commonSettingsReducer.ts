@@ -25,6 +25,7 @@ export interface CommonSettingsState {
     themeList?: ThemeType[] | null;
     defaultTheme?: string | null;
     defaultHomePage?: string | null;
+    restrictNonDevelopersToHomePage?: boolean | null;
     preloadCSS?: string | null;
     preloadJavaScript?: string | null;
     preloadLibs?: string[] | null;

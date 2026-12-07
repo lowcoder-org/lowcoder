@@ -44,7 +44,7 @@ test.describe("lifecycle: password change", () => {
     await modal.fillPasswordChange(WRONG_OLD_PASSWORD, CHANGED_PASSWORD);
     await modal.submitButton.click();
 
-    await expect(modal.passwordMismatchMessage, "the modal refuses the change").toBeVisible();
+    await expect(modal.wrongOldPasswordMessage, "the modal refuses the change").toBeVisible();
     expectAnswer(await signInRaw((await newUserSession()).page.request, user.email, TEST_PASSWORD), ALLOWED, "the password is unchanged");
     expectAnswer(await signInRaw((await newUserSession()).page.request, user.email, CHANGED_PASSWORD), API_ERRORS.INVALID_PASSWORD, "the attempted password does not sign in");
   });

@@ -114,6 +114,8 @@ class UserEndpointsContractTest {
     static final User VISITOR = UserSamples.user();
     static final String VISITOR_ID = VISITOR.getId();
     private static final String VISITOR_TOKEN = "UserEndpointsContractTest.visitorToken";
+    /** {@code UserServiceImpl}'s message key for a wrong old password (#2035). */
+    private static final String OLD_PASSWORD_INCORRECT = "OLD_PASSWORD_INCORRECT";
     static final OrgMember VISITOR_ORG_MEMBER = new OrgMember(UserManagementSamples.orgViewOrganization().getId(), VISITOR_ID,
             MemberRole.ADMIN, "UserEndpointsContractTest.state", 3_000_000_150L);
     /** The path's user, a plain member of {@code ORG_ID}, for the admin routes' membership check. */
@@ -630,10 +632,12 @@ class UserEndpointsContractTest {
     void updatePasswordWrongOldPassword() {
         UpdatePasswordRequest request = (UpdatePasswordRequest) PayloadSamples.of(UpdatePasswordRequest.class).value();
         Mockito.when(userService.updatePassword(VISITOR_ID, request.oldPassword(), request.newPassword()))
-                .thenReturn(Mono.error(new BizException(BizError.INVALID_PASSWORD, "INVALID_PASSWORD")));
+                .thenReturn(Mono.error(new BizException(BizError.INVALID_PASSWORD, OLD_PASSWORD_INCORRECT)));
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "updatePassword", Map.of(), EndpointContract.d1(UpdatePasswordRequest.class));
-            EndpointContract.assertBizError(result, BizError.INVALID_PASSWORD, "INVALID_PASSWORD");
+            System.out.println("[UserEndpointsContractTest] input: " + request + ", service answers " + OLD_PASSWORD_INCORRECT
+                    + "; result: " + result.getStatus() + " " + new String(result.getResponseBody(), StandardCharsets.UTF_8));
+            EndpointContract.assertBizError(result, BizError.INVALID_PASSWORD, OLD_PASSWORD_INCORRECT);
             Mockito.verify(sessionUserService, Mockito.never()).endSessionsOfUser(Mockito.any(), Mockito.any());
         }
     }

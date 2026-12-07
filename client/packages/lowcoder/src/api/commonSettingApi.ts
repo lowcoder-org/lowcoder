@@ -21,6 +21,7 @@ export interface CommonSettingResponseData {
   npmTemplates?: string[] | null;
   applyPreloadCSSToHomePage?: boolean | null;
   defaultHomePage?: string | null;
+  restrictNonDevelopersToHomePage?: boolean | null;
 }
 
 export type SetCommonSettingPayload<T = any> = {
