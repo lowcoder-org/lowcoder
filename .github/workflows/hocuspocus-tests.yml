@@ -51,7 +51,7 @@ jobs:
             health: GET /health reports ok and the auth state
             secret: sync with the secret
             secret: wrong and empty tokens are refused with permission-denied
-            versions: @hocuspocus/server matches both Dockerfile ARGs
+            versions: @hocuspocus/server matches the manifest and the lockfile both images install from
             start: a second server on the same port exits non-zero
         run: |
           log="$RUNNER_TEMP/node-test.tap"
