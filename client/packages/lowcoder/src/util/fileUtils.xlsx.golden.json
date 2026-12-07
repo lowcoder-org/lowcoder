@@ -1,0 +1,79 @@
+{
+  "xlsx from array data": {
+    "filename": "report.xlsx",
+    "options": {
+      "autoBom": true
+    },
+    "blobType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=utf-16",
+    "sheetNames": [
+      "report.xlsx"
+    ],
+    "rows": [
+      {
+        "id": 1,
+        "name": "Zoë O'Brien",
+        "city": "Zürich",
+        "active": true,
+        "score": 3.5
+      },
+      {
+        "id": 2,
+        "name": "Łukasz, \"the\" tester",
+        "city": "Kraków",
+        "active": false,
+        "score": -7
+      },
+      {
+        "id": 3,
+        "name": "日本語",
+        "city": "",
+        "active": true,
+        "score": 0
+      }
+    ]
+  },
+  "csv comma from array data": {
+    "filename": "report.csv",
+    "options": {
+      "autoBom": true
+    },
+    "blobType": "text/csv;charset=utf-16",
+    "text": "id,name,city,active,score\n1,Zoë O'Brien,Zürich,TRUE,3.5\n2,\"Łukasz, \"\"the\"\" tester\",Kraków,FALSE,-7\n3,日本語,,TRUE,0"
+  },
+  "csv semicolon from array data": {
+    "filename": "report.csv",
+    "options": {
+      "autoBom": true
+    },
+    "blobType": "text/csv;charset=utf-16",
+    "text": "id;name;city;active;score\n1;Zoë O'Brien;Zürich;TRUE;3.5\n2;\"Łukasz, \"\"the\"\" tester\";Kraków;FALSE;-7\n3;日本語;;TRUE;0"
+  },
+  "csv from string data": {
+    "filename": "text.csv",
+    "options": {
+      "autoBom": true
+    },
+    "blobType": "text/csv;charset=utf-16",
+    "text": "id,name\n1,alpha\n2,béta"
+  },
+  "xlsx from string data": {
+    "filename": "text.xlsx",
+    "options": {
+      "autoBom": true
+    },
+    "blobType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=utf-16",
+    "sheetNames": [
+      "Sheet1"
+    ],
+    "rows": [
+      {
+        "id": 1,
+        "name": "alpha"
+      },
+      {
+        "id": 2,
+        "name": "béta"
+      }
+    ]
+  }
+}
