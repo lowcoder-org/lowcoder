@@ -10,6 +10,12 @@ export class UserMenu {
     await this.page.getByText("Log Out", { exact: true }).click();
   }
 
+  /** `signOut` in a UI of another language, whose menu entry is `logOutLabel`. */
+  async signOutWithLabel(email: string, logOutLabel: string): Promise<void> {
+    await this.page.getByTitle(email).first().click();
+    await this.page.getByText(logOutLabel, { exact: true }).click();
+  }
+
   /** Opens the "My Profile" modal: the avatar menu's header, which shows the user's name, opens it (measured). */
   async openProfile(name: string): Promise<void> {
     await this.page.getByTitle(name).first().click();

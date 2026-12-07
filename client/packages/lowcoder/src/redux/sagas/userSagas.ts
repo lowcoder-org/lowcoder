@@ -19,12 +19,14 @@ import {
 import { validateResponse } from "api/apiUtils";
 import { Org } from "constants/orgConstants";
 import { SERVER_ERROR_CODES } from "constants/apiConstants";
-import { defaultUser } from "constants/userConstants";
+import { defaultUser, isAnonymousCurrentUser } from "constants/userConstants";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 
 import { AuthSearchParams } from "constants/authConstants";
 import { saveAuthSearchParams } from "pages/userAuth/authUtils";
-import { initTranslator } from "i18n";
+import { initTranslator, startUiLanguage } from "i18n";
+import { getStoredUiLanguage, isSupportedUiLanguage, reloadPage, storeUiLanguage } from "util/uiLanguageStorage";
+import { clearLocalStorageKeeping, PRESERVED_PREFERENCE_KEYS } from "util/localStorageUtil";
 
 function validResponseData(response: AxiosResponse<ApiResponse>) {
   return response && response.data && response.data.data;
@@ -49,10 +51,10 @@ export function* getUserSaga() {
     }
     if (validateResponse(response)) {
       if (response.data.data.isAnonymous) {
-        // unlogin user, use default value
+        // unlogin user, use default value, in the language the browser keeps
         yield put({
           type: ReduxActionTypes.FETCH_USER_DETAILS_SUCCESS,
-          payload: defaultUser,
+          payload: { ...defaultUser, uiLanguage: getStoredUiLanguage() ?? defaultUser.uiLanguage },
         });
         return;
       }
@@ -89,11 +91,27 @@ export function* getCurrentUserSaga() {
   try {
     const response: AxiosResponse<GetCurrentUserResponse> = yield call(UserApi.getCurrentUser);
     if (validateResponse(response)) {
+      const currentUser = response.data.data;
+      const anonymous = isAnonymousCurrentUser(currentUser);
+      const uiLanguage = anonymous ? getStoredUiLanguage() ?? currentUser.uiLanguage : currentUser.uiLanguage;
+      // Parts of the page take their language when they load (lowcoder-core reads the stored key once, and so do
+      // texts computed with a module), so a page that started in another language than the account's is loaded
+      // again, once: the next one starts with the account's. Not covered, as before: a page that started with no
+      // supported stored language, and an account language that is not supported.
+      if (
+        !anonymous &&
+        startUiLanguage !== undefined &&
+        startUiLanguage !== uiLanguage &&
+        isSupportedUiLanguage(uiLanguage) &&
+        storeUiLanguage(uiLanguage)
+      ) {
+        yield call(reloadPage);
+        return;
+      }
       yield put({
         type: ReduxActionTypes.FETCH_CURRENT_USER_SUCCESS,
-        payload: response.data.data,
+        payload: { ...currentUser, uiLanguage },
       });
-      const { uiLanguage } = response.data.data;
       initTranslator(uiLanguage);
     }
   } catch (error: any) {
@@ -160,7 +178,7 @@ export function* logoutSaga(action: LogoutActionType) {
     }
     if (isValidResponse) {
       yield put(logoutSuccess());
-      localStorage.clear();
+      clearLocalStorageKeeping(PRESERVED_PREFERENCE_KEYS);
       window.location.replace(redirectURL);
     }
   } catch (error) {

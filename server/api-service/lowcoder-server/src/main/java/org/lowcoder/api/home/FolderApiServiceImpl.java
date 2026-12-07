@@ -259,6 +259,12 @@ public class FolderApiServiceImpl implements FolderApiService {
      */
     @Override
     public Flux<?> getElements(@Nullable String folderId, @Nullable ApplicationType applicationType, @Nullable String name, @Nullable String category) {
+        return getElements(folderId, applicationType, name, category, null);
+    }
+
+    @Override
+    public Flux<?> getElements(@Nullable String folderId, @Nullable ApplicationType applicationType, @Nullable String name, @Nullable String category,
+                               @Nullable AppListSort sort) {
         return buildApplicationInfoViewTree(applicationType, name, category, folderId)
                 .flatMap(tree -> {
                     FolderNode<ApplicationInfoView, FolderInfoView> folderNode = tree.get(folderId);
@@ -285,13 +291,18 @@ public class FolderApiServiceImpl implements FolderApiService {
                         }
                     });
                 })
-                .flatMapIterable(tuple -> tuple.getT1().getChildren())
-                .map(node -> {
-                    if (node instanceof ElementNode<ApplicationInfoView, FolderInfoView> elementNode) {
-                        return elementNode.getSelf();
-                    }
-                    return ((FolderNode<ApplicationInfoView, FolderInfoView>) node).getSelf();
+                .flatMapIterable(tuple -> {
+                    List<Object> views = tuple.getT1().getChildren().stream().map(FolderApiServiceImpl::viewOf).toList();
+                    // only the listed elements are reordered, not the contents of the folders among them
+                    return sort == null ? views : sort.sorted(views);
                 });
+    }
+
+    private static Object viewOf(Node<ApplicationInfoView, FolderInfoView> node) {
+        if (node instanceof ElementNode<ApplicationInfoView, FolderInfoView> elementNode) {
+            return elementNode.getSelf();
+        }
+        return ((FolderNode<ApplicationInfoView, FolderInfoView>) node).getSelf();
     }
 
     private Mono<Tree<Object, Folder>> buildFolderTree(String orgId) {

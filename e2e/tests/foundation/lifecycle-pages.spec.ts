@@ -35,6 +35,17 @@ test.describe("lifecycle page objects", () => {
     await expect.poll(async () => (await currentUser(user.request)).username).toBe("Page Object Name");
   });
 
+  test("UserMenu.signOutWithLabel signs out through the entry of the given label", async ({ actor }) => {
+    const user = await actor("pgsignout");
+    const page = user.session.page;
+    await page.goto(UI_PATHS.APP_LIST_PATH);
+    await expect(page, "before: signed in").toHaveURL(UI_PATHS.APP_LIST);
+
+    await new UserMenu(page).signOutWithLabel(user.email, "Log Out");
+
+    await expect(page).toHaveURL(UI_PATHS.LOGIN);
+  });
+
   test("UserMenu.openProfile opens the modal, ProfileModal reaches the password fields", async ({ actor }) => {
     const user = await actor("pgmodal");
     const page = user.session.page;

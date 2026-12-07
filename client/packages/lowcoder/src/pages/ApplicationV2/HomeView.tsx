@@ -9,6 +9,8 @@ import { useDebouncedValue } from "util/hooks";
 import {fetchFolderElements} from "@lowcoder-ee/util/pagination/axios";
 import {ApplicationCategoriesEnum, ApplicationMeta, FolderMeta} from "@lowcoder-ee/constants/applicationConstants";
 import {ApplicationPaginationType} from "@lowcoder-ee/util/pagination/type";
+import { folderElementsSortParams } from "./homeListSort";
+import { useHomeListSort } from "./useHomeListSort";
 
 export function HomeView() {
     const [searchValue, setSearchValue] = useState("");
@@ -18,15 +20,17 @@ export function HomeView() {
     const [categoryFilter, setCategoryFilter] = useState<ApplicationCategoriesEnum | "All">("All");
 
   const user = useSelector(getUser);
+  const [listSort, setListSort] = useHomeListSort();
   const debouncedSearch = useDebouncedValue(searchValue, 300).trim();
   const loadPage = useCallback((page: number, size: number) => fetchFolderElements({
       pageNum: page, pageSize: size, name: debouncedSearch,
       applicationType: ApplicationPaginationType[typeFilter],
       category: categoryFilter === "All" ? "" : categoryFilter,
-  }), [debouncedSearch, typeFilter, modify, categoryFilter, isCreated]);
+      ...folderElementsSortParams(listSort),
+  }), [debouncedSearch, typeFilter, modify, categoryFilter, isCreated, listSort]);
   const pagination = useAdminPagination<ApplicationMeta | FolderMeta>({
     scope: user.currentOrgId,
-    filterKey: JSON.stringify([debouncedSearch, typeFilter, categoryFilter]),
+    filterKey: JSON.stringify([debouncedSearch, typeFilter, categoryFilter, listSort]),
     loadPage,
   });
   const { currentPage, pageSize, setCurrentPage, setPageSize } = pagination;
@@ -53,6 +57,8 @@ export function HomeView() {
         setCategoryFilterPagination={setCategoryFilter}
         setIsCreated={setIsCreated}
         isCreated={isCreated}
+        listSort={listSort}
+        onListSortChange={setListSort}
       />
     </>
   );

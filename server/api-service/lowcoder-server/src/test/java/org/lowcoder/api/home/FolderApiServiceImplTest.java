@@ -802,6 +802,80 @@ class FolderApiServiceImplTest {
                 + (System.nanoTime() - startedAt) / 1_000_000 + " ms");
     }
 
+    // ------------------------------------------------------- getElements, sorted
+
+    private static String idOf(Object element) {
+        return element instanceof ApplicationInfoView application ? application.getApplicationId() : ((FolderInfoView) element).getFolderId();
+    }
+
+    private List<String> sortedListing(String folderId, AppListSort sort) {
+        List<?> raw = service.getElements(folderId, null, null, null, sort).collectList().block(java.time.Duration.ofSeconds(10));
+        assertThat(raw).isNotNull();
+        List<String> ids = raw.stream().map(FolderApiServiceImplTest::idOf).toList();
+        System.out.println("[FolderApiServiceImplTest] " + sort + " -> " + ids);
+        return ids;
+    }
+
+    /** Two folders and three applications at the root, and two applications inside the first folder. */
+    private void stubSortableListing() {
+        stubListing(
+                List.of(folder("f-delta", ORG, null, "delta", OTHER_USER), folder("f-bravo", ORG, null, "Bravo", OTHER_USER)),
+                List.of(app("a-echo", "Echo", 5), app("a-alpha", "alpha", 1), app("a-charlie", "Charlie", 3),
+                        app("in-new", "zulu", 9), app("in-old", "able", 2)),
+                Map.of("in-new", "f-delta", "in-old", "f-delta"),
+                List.of());
+    }
+
+    @Test
+    void getElements_sortedByName_interleavesFoldersAndApplications() {
+        stubSortableListing();
+
+        assertThat(sortedListing(null, new AppListSort(AppListSort.Column.NAME, AppListSort.Order.ASC)))
+                .containsExactly("a-alpha", "f-bravo", "a-charlie", "f-delta", "a-echo");
+        assertThat(sortedListing(null, new AppListSort(AppListSort.Column.NAME, AppListSort.Order.DESC)))
+                .containsExactly("a-echo", "f-delta", "a-charlie", "f-bravo", "a-alpha");
+    }
+
+    @Test
+    void getElements_withoutASort_keepsTheDefaultOrder() {
+        stubSortableListing();
+
+        List<String> unsorted = sortedListing(null, null);
+
+        assertThat(unsorted).containsExactlyElementsOf(listing(null, null).stream().map(FolderApiServiceImplTest::idOf).toList());
+        assertThat(unsorted).containsExactly("a-echo", "a-charlie", "a-alpha", "f-bravo", "f-delta");
+    }
+
+    @Test
+    void getElements_sorted_leavesTheContentsOfAFolderInTreeOrder() {
+        stubSortableListing();
+
+        List<?> root = service.getElements(null, null, null, null, new AppListSort(AppListSort.Column.NAME, AppListSort.Order.ASC))
+                .collectList().block(java.time.Duration.ofSeconds(10));
+
+        FolderInfoView delta = (FolderInfoView) root.stream().filter(element -> idOf(element).equals("f-delta")).findFirst().orElseThrow();
+        assertThat(delta.getSubApplications()).extracting(ApplicationInfoView::getApplicationId).containsExactly("in-new", "in-old");
+    }
+
+    /** Performance guard: a sorted listing of a large organization answers within the listing's time limit. */
+    @Test
+    void getElements_sorted_listsALargeOrganization() {
+        when(orgDevChecker.isCurrentOrgDev()).thenReturn(Mono.just(true));
+        List<Folder> folders = new ArrayList<>();
+        List<String> expected = new ArrayList<>();
+        for (int i = 0; i < LARGE_LIST_SIZE; i++) {
+            folders.add(folder("big-" + i, ORG, null, "Folder " + i, OTHER_USER));
+            expected.add("big-" + i);
+        }
+        stubListing(folders, List.of(), Map.of(), List.of());
+
+        long startedAt = System.nanoTime();
+        List<String> sorted = sortedListing(null, new AppListSort(AppListSort.Column.NAME, AppListSort.Order.ASC));
+
+        System.out.println("[FolderApiServiceImplTest] " + LARGE_LIST_SIZE + " folders sorted in " + (System.nanoTime() - startedAt) / 1_000_000 + " ms");
+        assertThat(sorted).containsExactlyElementsOf(expected);
+    }
+
     /**
      * BF-036 fixed: the creator rule of {@code manageable} compared the visitor's user id with {@code FolderInfoView.createBy},
      * the creator's display name, so a non-admin creator managed a folder only when the name happened to equal the id. Now

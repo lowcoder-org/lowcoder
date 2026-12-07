@@ -19,7 +19,9 @@ import { default as AntdTypographyText } from "antd/es/typography/Text";
 import { HomeRes } from "./HomeLayout";
 import { HomeResOptions } from "./HomeResOptions";
 import { MoveToFolderModal } from "./MoveToFolderModal";
-import { appListLabel, compareAppListLabels } from "./appListLabel";
+import { appListLabel, compareAppListLabels, compareAppListTexts } from "./appListLabel";
+import { homeListSortFromSorter, PARENT_FOLDER_ROW_ID, sortOrderOf } from "./homeListSort";
+import type { HomeListSort, HomeListSortColumn } from "../../util/localStorageUtil";
 import { trans } from "../../i18n";
 import { useParams } from "react-router-dom";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
@@ -50,8 +52,14 @@ const EditBtn = styled(TacoButton)`
   height: 24px;
 `;
 
-export const HomeTableView = (props: { resources: HomeRes[], setModify?: any, modify?: boolean, mode?: string, parentPath?: string, parentLabel?: string }) => {
-  const {setModify, modify, resources, mode, parentPath, parentLabel} = props
+/** A sort that the owner of the table applies: the table shows it and reports clicks, and does not reorder rows. */
+export interface HomeTableRemoteSort {
+  sort: HomeListSort | null;
+  onChange: (sort: HomeListSort | null) => void;
+}
+
+export const HomeTableView = (props: { resources: HomeRes[], setModify?: any, modify?: boolean, mode?: string, parentPath?: string, parentLabel?: string, remoteSort?: HomeTableRemoteSort }) => {
+  const {setModify, modify, resources, mode, parentPath, parentLabel, remoteSort} = props
   const dispatch = useDispatch();
   const { folderId } = useParams<{ folderId: string }>();
 
@@ -62,8 +70,8 @@ export const HomeTableView = (props: { resources: HomeRes[], setModify?: any, mo
   const [currentRes, setCurrentRes] = useState<HomeRes | undefined>(undefined);
 
   const back: HomeRes = {
-    key: "__parent_folder__",
-      id: "__parent_folder__",
+    key: PARENT_FOLDER_ROW_ID,
+      id: PARENT_FOLDER_ROW_ID,
       name: parentLabel || "..",
       type: 4,
       creator: "",
@@ -72,6 +80,12 @@ export const HomeTableView = (props: { resources: HomeRes[], setModify?: any, mo
       isDeletable: false
   }
   const tableResources = mode === "folder" ? [back, ...resources] : resources;
+
+  /** The sort settings of a column: with `remoteSort` the rows are already in order, else the table compares them. */
+  const sorting = (column: HomeListSortColumn, compare: (a: any, b: any) => number) =>
+    remoteSort
+      ? { key: column, sorter: true, sortOrder: sortOrderOf(remoteSort.sort, column) }
+      : { key: column, sorter: compare };
 
   const handleModalOk = (values: any) => {
     if (currentRes) {
@@ -109,6 +123,11 @@ export const HomeTableView = (props: { resources: HomeRes[], setModify?: any, mo
         tableLayout={"auto"}
         scroll={{ x: 900 }}
         pagination={false}
+        onChange={(_pagination, _filters, sorter, extra) => {
+          if (extra.action === "sort") {
+            remoteSort?.onChange(homeListSortFromSorter(sorter));
+          }
+        }}
         onRow={(record) => ({
           tabIndex: 0,
           onKeyDown: (event) => {
@@ -139,7 +158,7 @@ export const HomeTableView = (props: { resources: HomeRes[], setModify?: any, mo
             title: trans("home.name"),
             dataIndex: "name",
             ellipsis: true,
-            sorter: (a: any, b: any) => compareAppListLabels(a, b),
+            ...sorting("name", compareAppListLabels),
             render: (_, record) => {
               const item = record as HomeRes;
               const Icon = HomeResInfo[item.type].icon;
@@ -176,12 +195,12 @@ export const HomeTableView = (props: { resources: HomeRes[], setModify?: any, mo
             dataIndex: "type",
             ellipsis: true,
             width: "192px",
-            sorter: (a: any, b: any) => {
+            ...sorting("type", (a, b) => {
               if (a.type === b.type) {
                 return 0;
               }
               return a.type > b.type ? 1 : -1;
-            },
+            }),
             render: (_, record) => (
               <SubColumnCell>
                 {(record as HomeRes).id === back.id ? "" : HomeResInfo[(record as any).type as HomeResTypeEnum].name}
@@ -192,7 +211,7 @@ export const HomeTableView = (props: { resources: HomeRes[], setModify?: any, mo
             title: trans("home.creator"),
             dataIndex: "creator",
             ellipsis: true,
-            sorter: (a: any, b: any) => (a.creator ?? "").localeCompare(b.creator ?? ""),
+            ...sorting("creator", (a, b) => compareAppListTexts(a.creator ?? "", b.creator ?? "")),
             render: (text) => <SubColumnCell>{text}</SubColumnCell>,
           },
           {
@@ -200,7 +219,7 @@ export const HomeTableView = (props: { resources: HomeRes[], setModify?: any, mo
             dataIndex: "description",
             ellipsis: true,
             width: "250px",
-            sorter: (a: any, b: any) => (a.description ?? "").localeCompare(b.description ?? ""),
+            ...sorting("description", (a, b) => compareAppListTexts(a.description ?? "", b.description ?? "")),
             render: (text) => <SubColumnCell>{text}</SubColumnCell>,
           },
           {
@@ -208,12 +227,12 @@ export const HomeTableView = (props: { resources: HomeRes[], setModify?: any, mo
             dataIndex: "lastModifyTime",
             ellipsis: true,
             width: "192px",
-            sorter: (a: any, b: any) => {
+            ...sorting("lastModifyTime", (a, b) => {
               if (a.lastModifyTime === b.lastModifyTime) {
                 return 0;
               }
               return a.lastModifyTime > b.lastModifyTime ? 1 : -1;
-            },
+            }),
             render: (text) => (
               <SubColumnCell>
                 {timestampToHumanReadable(text, 30 * 24 * 60 * 60 * 1000)}

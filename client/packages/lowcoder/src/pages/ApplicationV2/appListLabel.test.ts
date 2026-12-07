@@ -41,3 +41,25 @@ describe("compareAppListLabels", () => {
     expect(compareAppListLabels({ name: "Same" }, { name: "Same", title: "{{a}}" })).toBe(0);
   });
 });
+
+describe("compareAppListLabels as people read a name list (#887)", () => {
+  const sortNames = (names: string[]) => {
+    const sorted = names.map((name) => ({ name })).sort(compareAppListLabels).map((app) => app.name);
+    console.log("[appListLabel] input", names, "sorted", sorted);
+    return sorted;
+  };
+
+  test("ignores the case of the initial", () => {
+    expect(sortNames(["mdl", "Data", "Users"])).toEqual(["Data", "mdl", "Users"]);
+  });
+
+  test("orders numbers by their value", () => {
+    expect(sortNames(["App 10", "App 2"])).toEqual(["App 2", "App 10"]);
+  });
+
+  test("answers 0 for names that differ only in case", () => {
+    const result = compareAppListLabels({ name: "Same" }, { name: "SAME" });
+    console.log("[appListLabel] Same vs SAME", result);
+    expect(result).toBe(0);
+  });
+});

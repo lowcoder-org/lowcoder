@@ -69,6 +69,7 @@ import { useEnterpriseLicenseSync } from "util/enterpriseLicenseSync";
 import { currentOrgAdmin } from "util/permissionUtils";
 import { getSubscriptions } from "redux/selectors/subscriptionSelectors";
 import { SubscriptionProductsEnum } from "constants/subscriptionConstants";
+import { UI_LANGUAGE_KEY } from "util/uiLanguageStorage";
 
 const LazyUserAuthComp = React.lazy(() => import("pages/userAuth"));
 const LazyInviteLanding = React.lazy(() => import("pages/common/inviteLanding"));
@@ -206,7 +207,7 @@ class AppIndex extends React.Component<AppIndexProps, any> {
     }
 
     // persisting the language in local storage
-    localStorage.setItem('lowcoder_uiLanguage', this.props.uiLanguage);
+    localStorage.setItem(UI_LANGUAGE_KEY, this.props.uiLanguage);
 
     return (
       <Wrapper language={this.props.uiLanguage} fontFamily={this.props.brandingFontFamily}>

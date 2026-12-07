@@ -83,6 +83,11 @@ export const defaultCurrentUser: CurrentUser = {
   extra: {},
 };
 
+/** `/users/currentUser` answers an anonymous visitor with an empty id; its answer has no `isAnonymous`. */
+export function isAnonymousCurrentUser(user: CurrentUser): boolean {
+  return user.id === defaultCurrentUser.id;
+}
+
 export type ApiKey = {
   id: string;
   name: string;
