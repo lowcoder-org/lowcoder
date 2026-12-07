@@ -16,6 +16,7 @@ import { SubscriptionProductsEnum } from "@lowcoder-ee/constants/subscriptionCon
 import { useSubscriptionContext } from "@lowcoder-ee/util/context/SubscriptionContext";
 
 import { SubscriptionStory } from "./SubscriptionStory";
+import { UI_LANGUAGE_KEY } from "@lowcoder-ee/util/uiLanguageStorage";
 
 const { Meta } = Card;
 
@@ -102,7 +103,7 @@ const useMarkdown = (productId: string | null, userLanguage: string) => {
 
 export function SubscriptionInfo() {
   const { productId } = useParams<{ productId: string }>();
-  const userLanguage = localStorage.getItem('lowcoder_uiLanguage');
+  const userLanguage = localStorage.getItem(UI_LANGUAGE_KEY);
   const { product, loading, error } = useProduct(productId);
   const markdownContent = useMarkdown(productId || null, userLanguage || "en");
   const { products, admin, subscriptionDataError } = useSubscriptionContext();

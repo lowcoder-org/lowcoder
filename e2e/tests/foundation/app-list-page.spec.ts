@@ -48,6 +48,21 @@ test.describe("AppListPage list helpers", () => {
     expect(answered).toEqual(["?applicationStatus=RECYCLED"]);
   });
 
+  test("openListPage clicks the page number and returns on the answer for that page", async ({ page }) => {
+    const html = `<ul class="ant-pagination"><li class="ant-pagination-item ant-pagination-item-2">2</li></ul><script>
+      document.querySelector("li").addEventListener("click", () => {
+        setTimeout(() => fetch("${API_PATHS.FOLDER_ELEMENTS}?pageNum=1"), ${DEBOUNCE_MS});
+        setTimeout(() => fetch("${API_PATHS.FOLDER_ELEMENTS}?pageNum=2"), ${2 * DEBOUNCE_MS});
+      });
+    </script>`;
+    const answered = await serve(page, STUB_PATH, html, API_PATHS.FOLDER_ELEMENTS);
+    await page.goto(STUB_PATH);
+
+    await new AppListPage(page).openListPage(2);
+
+    expect(answered, "the answer of another page came first").toEqual(["?pageNum=1", "?pageNum=2"]);
+  });
+
   test("showListView, nameHeader, listRowKeys and listNameCell read the table view", async ({ page }) => {
     await page.setContent(`<span title="List view" onclick="document.querySelector('table').hidden = false">l</span>
       <table hidden><thead><tr><th>Name</th><th>Type</th></tr></thead><tbody class="ant-table-tbody">

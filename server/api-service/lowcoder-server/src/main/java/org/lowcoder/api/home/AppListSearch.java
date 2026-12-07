@@ -23,6 +23,11 @@ final class AppListSearch {
         return Strings.CI.contains(name, query) || isPlainTitle(title) && Strings.CI.contains(title.strip(), query);
     }
 
+    /** What a list shows for an application: the plain title, else the name (the client's {@code appListLabel}). */
+    static String label(String name, @Nullable String title) {
+        return isPlainTitle(title) ? title.strip() : name;
+    }
+
     private static boolean isPlainTitle(@Nullable String title) {
         return title != null && !title.isBlank() && !EXPRESSION.matcher(title).find();
     }

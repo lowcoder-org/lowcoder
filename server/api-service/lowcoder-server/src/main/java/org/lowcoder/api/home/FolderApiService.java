@@ -29,6 +29,10 @@ public interface FolderApiService {
 
     Flux<?> getElements(@Nullable String folderId, @Nullable ApplicationType applicationType, @Nullable String name, @Nullable String category);
 
+    /** The same elements in the order of {@code sort}; without one, in the default order. */
+    Flux<?> getElements(@Nullable String folderId, @Nullable ApplicationType applicationType, @Nullable String name, @Nullable String category,
+                        @Nullable AppListSort sort);
+
     Mono<Void> grantPermission(String folderId, Set<String> userIds, Set<String> groupIds, ResourceRole role);
 
     Mono<Void> updatePermission(String folderId, String permissionId, ResourceRole role);

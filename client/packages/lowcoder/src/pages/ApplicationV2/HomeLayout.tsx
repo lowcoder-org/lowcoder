@@ -31,7 +31,8 @@ import { useLocation } from "react-router-dom";
 import { TrashTableView } from "./TrashTableView";
 import { HomepageTourV2 } from "../tutorials/HomeTutorialsV2";
 import { HomeCardView } from "./HomeCardView";
-import { getHomeLayout, HomeLayoutType, removeCollisionStatus, saveHomeLayout } from "../../util/localStorageUtil";
+import { getHomeLayout, HomeLayoutType, HomeListSort, removeCollisionStatus, saveHomeLayout } from "../../util/localStorageUtil";
+import { displayOrder } from "./homeListSort";
 import { HomeTableView } from "./HomeTableView";
 import { Layers } from "../../constants/Layers";
 import { CreateDropdown } from "./CreateDropdown";
@@ -184,6 +185,9 @@ export interface HomeLayoutProps {
   loading?: boolean;
   error?: boolean;
   onRetry?: () => void;
+  /** The sort `elements` are in, when the owner of the list sorts them (home and folder lists). */
+  listSort?: HomeListSort | null;
+  onListSortChange?: (sort: HomeListSort | null) => void;
 }
 
 export function HomeLayout(props: HomeLayoutProps) {
@@ -209,7 +213,9 @@ export function HomeLayout(props: HomeLayoutProps) {
     isCreated,
     loading = false,
     error = false,
-    onRetry = () => {}
+    onRetry = () => {},
+    listSort = null,
+    onListSortChange
   } = props;
 
   const user = useSelector(getUser);
@@ -238,8 +244,6 @@ export function HomeLayout(props: HomeLayoutProps) {
     handleCategoryFilterChange("All");
   };
 
-  useEffect(() => saveHomeLayout(layout), [layout]);
-
   useEffect(() => {
     // remove collision status from localstorage, as the next selected app may have another collision status
     removeCollisionStatus();
@@ -248,16 +252,6 @@ export function HomeLayout(props: HomeLayoutProps) {
   const currentPath = useLocation().pathname;
 
   const displayElements = useMemo(() => {
-    const sorted = [...elements].sort((a, b) => {
-      if (a.folder && !b.folder) {
-        return -1;
-      } else if (!a.folder && b.folder) {
-        return 1;
-      } else {
-        return 0;
-      }
-    });
-
     if (mode === "marketplace") {
       const markedLocalApps = localMarketplaceApps.map(app => ({ ...app, isLocalMarketplace: true }));
       if (isSelfHost) {
@@ -266,8 +260,8 @@ export function HomeLayout(props: HomeLayoutProps) {
       }
       return [...markedLocalApps];
     }
-    return sorted;
-  }, [elements, mode, localMarketplaceApps, globalMarketplaceApps, isSelfHost]);
+    return displayOrder(elements, listSort);
+  }, [elements, listSort, mode, localMarketplaceApps, globalMarketplaceApps, isSelfHost]);
 
   const resList = useMemo(() => {
     return displayElements
@@ -467,7 +461,11 @@ export function HomeLayout(props: HomeLayoutProps) {
               {mode !== "trash" && <Segmented
                 aria-label={trans("admin.viewMode")}
                 value={layout}
-                onChange={(value) => setLayout(value as HomeLayoutType)}
+                onChange={(value) => {
+                  setLayout(value as HomeLayoutType);
+                  // stored only here: the card view forced on a narrow window is not the user's choice
+                  saveHomeLayout(value as HomeLayoutType);
+                }}
                 options={[
                   { value: "list", label: <span title={trans("admin.listView")}><HomeListIcon aria-label={trans("admin.listView")} /></span> },
                   { value: "card", label: <span title={trans("admin.cardView")}><HomeCardIcon aria-label={trans("admin.cardView")} /></span> },
@@ -560,7 +558,7 @@ export function HomeLayout(props: HomeLayoutProps) {
                           {mode !== "marketplace" && (
                             <>
                               {layout === "list" ? (
-                                <HomeTableView resources={resList} setModify={setModify} modify={modify!} mode={mode} parentPath={parentPath} parentLabel={parentLabel}/>
+                                <HomeTableView resources={resList} setModify={setModify} modify={modify!} mode={mode} parentPath={parentPath} parentLabel={parentLabel} remoteSort={onListSortChange && { sort: listSort, onChange: onListSortChange }}/>
                               ) : (
                                 <HomeCardView resources={resList} setModify={setModify} modify={modify!} mode={mode} parentPath={parentPath} parentLabel={parentLabel} />
                               )}

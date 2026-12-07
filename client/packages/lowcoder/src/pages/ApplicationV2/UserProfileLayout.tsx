@@ -41,6 +41,7 @@ import { default as Upload, UploadChangeParam } from "antd/es/upload";
 import { USER_HEAD_UPLOAD_URL } from "constants/apiConstants";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 import UserApiKeysCard from './components/UserApiKeysCard';
+import { UI_LANGUAGE_KEY } from "util/uiLanguageStorage";
 
 const { Text, Title, Link } = Typography;
 const { Option } = Select;
@@ -181,7 +182,7 @@ export function UserProfileLayout(props: UserProfileLayoutProps) {
     // using localStorage, so that the language is persisted across sessions
     // especially since the translator function is global and outside of a react state
     dispatch(updateUserAction({ uiLanguage: newLanguage }));
-    localStorage.setItem('lowcoder_uiLanguage',newLanguage);
+    localStorage.setItem(UI_LANGUAGE_KEY, newLanguage);
     setTimeout(() => {
       window.location.reload();
     }, 1000);

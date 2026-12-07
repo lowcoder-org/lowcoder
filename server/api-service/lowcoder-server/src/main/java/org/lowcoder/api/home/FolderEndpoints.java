@@ -65,7 +65,9 @@ public interface FolderEndpoints
 			tags = TAG_FOLDER_MANAGEMENT,
 		    operationId = "listFolderContents",
 		    summary = "Get Folder contents",
-		    description = "Retrieve the contents of an Application Folder within Lowcoder, including Applications and Subfolders."
+		    description = "Retrieve the contents of an Application Folder within Lowcoder, including Applications and Subfolders. "
+		    		+ "The optional sortBy (name, type, creator, description or lastModifyTime) and sortOrder (asc, the default, or desc) "
+		    		+ "order the whole list before it is paged; without sortBy the most recently viewed comes first."
 	)
     @GetMapping("/elements")
     public Mono<PageResponseView<?>> getElements(@RequestParam(value = "id", required = false) String folderId,
@@ -73,7 +75,9 @@ public interface FolderEndpoints
 												 @RequestParam(required = false) String name,
 												 @RequestParam(required = false) String category,
 												 @RequestParam(required = false, defaultValue = "1") Integer pageNum,
-												 @RequestParam(required = false, defaultValue = "0") Integer pageSize);
+												 @RequestParam(required = false, defaultValue = "0") Integer pageSize,
+												 @RequestParam(value = AppListSort.SORT_BY_PARAMETER, required = false) String sortBy,
+												 @RequestParam(value = AppListSort.SORT_ORDER_PARAMETER, required = false) String sortOrder);
 
 	@Operation(
 			tags = TAG_FOLDER_MANAGEMENT,

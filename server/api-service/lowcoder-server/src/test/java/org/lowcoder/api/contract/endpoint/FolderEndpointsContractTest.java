@@ -12,6 +12,7 @@ import org.lowcoder.api.contract.support.ContractTestClient;
 import org.lowcoder.api.contract.support.EndpointContract;
 import org.lowcoder.api.contract.support.PayloadAssertions;
 import org.lowcoder.api.contract.support.PayloadSamples;
+import org.lowcoder.api.home.AppListSort;
 import org.lowcoder.api.home.FolderApiService;
 import org.lowcoder.api.home.FolderController;
 import org.lowcoder.api.home.FolderEndpoints;
@@ -77,6 +78,8 @@ class FolderEndpointsContractTest {
     static final String CATEGORY = "FolderEndpointsContractTest.category";
     /** {@code @RequestParam ApplicationType} binds the constant's name. */
     static final ApplicationType APPLICATION_TYPE = ApplicationType.MODULE;
+    static final String UNKNOWN_SORT_COLUMN = "FolderEndpointsContractTest.unknownColumn";
+    static final String UNKNOWN_SORT_ORDER = "up";
     static final int PAGE_NUM = 2;
     static final int PAGE_SIZE = 2;
     /** {@code getElements}' defaults ({@code FolderEndpoints}): the first page, and {@code 0}, all elements. */
@@ -165,7 +168,7 @@ class FolderEndpointsContractTest {
      */
     @Test
     void getElements() {
-        stubElements(FOLDER_ID, APPLICATION_TYPE, NAME, CATEGORY, 5);
+        stubElements(FOLDER_ID, APPLICATION_TYPE, NAME, CATEGORY, null, 5);
         Map<String, Object> query = new LinkedHashMap<>();
         query.put("id", FOLDER_ID);
         query.put("applicationType", APPLICATION_TYPE.name());
@@ -177,7 +180,7 @@ class FolderEndpointsContractTest {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getElements", query, null);
             EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.page(EndpointContract.array(
                     EndpointContract.s1(ApplicationInfoView.class), EndpointContract.s1(FolderInfoView.class)), PAGE_NUM, PAGE_SIZE, 5));
-            Mockito.verify(folderApiService).getElements(FOLDER_ID, APPLICATION_TYPE, NAME, CATEGORY);
+            Mockito.verify(folderApiService).getElements(FOLDER_ID, APPLICATION_TYPE, NAME, CATEGORY, null);
             Mockito.verify(folderApiService).upsertLastViewTime(FOLDER_ID);
         }
     }
@@ -188,14 +191,37 @@ class FolderEndpointsContractTest {
      */
     @Test
     void getElementsWithDefaultPaging() {
-        stubElements(null, null, null, null, 2);
+        stubElements(null, null, null, null, null, 2);
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getElements", Map.of(), null);
             EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.page(EndpointContract.array(
                     EndpointContract.s1(ApplicationInfoView.class), EndpointContract.s1(FolderInfoView.class)), DEFAULT_PAGE_NUM, DEFAULT_PAGE_SIZE, 2));
-            Mockito.verify(folderApiService).getElements(null, null, null, null);
+            Mockito.verify(folderApiService).getElements(null, null, null, null, null);
             Mockito.verify(folderApiService).upsertLastViewTime(null);
         }
+    }
+
+    /** The two sort parameters reach the service as one sort; the page is cut from what the service answers. */
+    @Test
+    void getElementsSortedByName() {
+        assertSortedElements(Map.of("sortBy", "name", "sortOrder", "desc"), new AppListSort(AppListSort.Column.NAME, AppListSort.Order.DESC));
+    }
+
+    @Test
+    void getElementsSortedByTypeWithoutOrder() {
+        assertSortedElements(Map.of("sortBy", "type"), new AppListSort(AppListSort.Column.TYPE, AppListSort.Order.ASC));
+    }
+
+    /** An unknown column: {@code INVALID_PARAMETER} naming it, before anything is read or written (#887). */
+    @Test
+    void getElementsWithAnInvalidSort() {
+        assertRefusedSort(Map.of("id", FOLDER_ID, "sortBy", UNKNOWN_SORT_COLUMN), "sortBy=" + UNKNOWN_SORT_COLUMN);
+    }
+
+    /** An unknown order is refused the same way, also without a column. Same response branch. */
+    @Test
+    void getElementsWithAnInvalidSortOrder() {
+        assertRefusedSort(Map.of("id", FOLDER_ID, "sortOrder", UNKNOWN_SORT_ORDER), "sortOrder=" + UNKNOWN_SORT_ORDER);
     }
 
     /**
@@ -204,7 +230,7 @@ class FolderEndpointsContractTest {
      */
     @Test
     void getElementsWithPageNumZeroBF153() {
-        stubElements(FOLDER_ID, null, null, null, 3);
+        stubElements(FOLDER_ID, null, null, null, null, 3);
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getElements", Map.of("id", FOLDER_ID, "pageNum", ZERO_PAGE_NUM), null);
             EndpointContract.assertBizError(result, BizError.INVALID_PARAMETER, ILLEGAL_PAGE_NUMBER, ZERO_PAGE_NUM);
@@ -215,7 +241,7 @@ class FolderEndpointsContractTest {
     /** BF-153: a negative page size on page 2 takes every element, as 0 does, where the negative skip count was a raw 500. */
     @Test
     void getElementsWithANegativePageSizeOnPageTwoBF153() {
-        stubElements(FOLDER_ID, null, null, null, 3);
+        stubElements(FOLDER_ID, null, null, null, null, 3);
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getElements",
                     Map.of("id", FOLDER_ID, "pageNum", PAGE_NUM, "pageSize", NEGATIVE_PAGE_SIZE), null);
@@ -346,9 +372,34 @@ class FolderEndpointsContractTest {
      * {@link FolderInfoView} at odd positions; the service's {@code Flux<?>} is raw, so the stub is cast through it.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private void stubElements(String folderId, ApplicationType applicationType, String name, String category, int count) {
+    private void stubElements(String folderId, ApplicationType applicationType, String name, String category, AppListSort sort, int count) {
         Flux elements = Flux.range(0, count).map(i -> i % 2 == 0 ? ApplicationSamples.applicationInfoView() : ApplicationSamples.folderInfoView());
-        Mockito.when(folderApiService.getElements(folderId, applicationType, name, category)).thenReturn(elements);
+        Mockito.when(folderApiService.getElements(folderId, applicationType, name, category, sort)).thenReturn(elements);
+    }
+
+    /** Page 2 of size 2 of a root listing asked with {@code sortQuery}, which must reach the service as {@code sort}. */
+    private void assertSortedElements(Map<String, String> sortQuery, AppListSort sort) {
+        stubElements(null, null, null, null, sort, 5);
+        Map<String, Object> query = new LinkedHashMap<>(sortQuery);
+        query.put("pageNum", PAGE_NUM);
+        query.put("pageSize", PAGE_SIZE);
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getElements", query, null);
+            EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.page(EndpointContract.array(
+                    EndpointContract.s1(ApplicationInfoView.class), EndpointContract.s1(FolderInfoView.class)), PAGE_NUM, PAGE_SIZE, 5));
+            Mockito.verify(folderApiService).getElements(null, null, null, null, sort);
+        }
+        System.out.println("[FolderEndpointsContractTest] " + sortQuery + " -> " + sort);
+    }
+
+    private void assertRefusedSort(Map<String, String> query, String invalid) {
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getElements", query, null);
+            EndpointContract.assertInvalidParameter(result, invalid);
+        }
+        Mockito.verify(folderApiService, Mockito.never()).getElements(any(), any(), any(), any(), any());
+        Mockito.verify(folderApiService, Mockito.never()).upsertLastViewTime(any());
+        System.out.println("[FolderEndpointsContractTest] " + query + " -> refused, nothing read or written");
     }
 
     /** {@code move} of {@link #APPLICATION_ID}: the answer has no {@code data}; the service and the event get the folders. */

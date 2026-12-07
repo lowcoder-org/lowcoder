@@ -45,7 +45,7 @@ export class AppListPage {
     return this.page.locator(`.ant-table-tbody tr.ant-table-row[data-row-key="${applicationId}"] td:first-child`);
   }
 
-  /** The header of the Name column; a click on it sorts the loaded rows. */
+  /** The header of the Name column; a click on it sorts the whole list, which the server does. */
   get nameHeader(): Locator {
     return this.page.getByRole("columnheader", { name: "Name" });
   }
@@ -73,6 +73,19 @@ export class AppListPage {
   async search(text: string, answerPath: string = API_PATHS.FOLDER_ELEMENTS): Promise<void> {
     const answered = this.listAnswer(answerPath, text);
     await this.page.getByLabel("Search", { exact: true }).fill(text);
+    await answered;
+  }
+
+  /**
+   * Goes to another page of the list through the pagination below it, and returns once the folder elements of that page
+   * are answered. antd's classes: the pagination has no test id, and its items are named by their number alone.
+   */
+  async openListPage(pageNumber: number): Promise<void> {
+    const answered = this.page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === API_PATHS.FOLDER_ELEMENTS && url.searchParams.get("pageNum") === String(pageNumber);
+    });
+    await this.page.locator(`.ant-pagination .ant-pagination-item-${pageNumber}`).click();
     await answered;
   }
 

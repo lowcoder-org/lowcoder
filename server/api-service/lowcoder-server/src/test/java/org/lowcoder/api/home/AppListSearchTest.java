@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /** The search rule of the lists that show titles; the plain-title cases are those of the client's {@code appListLabel}. */
@@ -32,6 +33,25 @@ class AppListSearchTest {
     @ValueSource(strings = {"{{ \"Hidden\" }}", "Hidden {{ a }} text", "{{\nHidden\n}}"})
     void theTextOfAnExpressionTitleNeverMatches(String title) {
         assertThat(matches("internal", title, "Hidden")).isFalse();
+    }
+
+    private static String label(String name, String title) {
+        String label = AppListSearch.label(name, title);
+        System.out.println("[AppListSearchTest] name=" + name + " title=" + title + " label=" + label);
+        return label;
+    }
+
+    @Test
+    void theLabelIsAPlainTitleWithoutItsSurroundingSpaces() {
+        assertThat(label("internal", "Sales")).isEqualTo("Sales");
+        assertThat(label("internal", "  Sales  ")).isEqualTo("Sales");
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "   ", "{{ \"Runtime title\" }}"})
+    void theLabelIsTheNameWithoutAPlainTitle(String title) {
+        assertThat(label("internal", title)).isEqualTo("internal");
     }
 
     @Test
