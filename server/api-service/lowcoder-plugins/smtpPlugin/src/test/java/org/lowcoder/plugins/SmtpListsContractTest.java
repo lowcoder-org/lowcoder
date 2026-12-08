@@ -15,7 +15,8 @@ import java.util.Map;
 /**
  * Group {@code smtp-lists} (docs/API_PAYLOAD_TEST_PLAN.md §4.10, task T8.3): {@code SmtpEngine.buildQueryExecutionContext}
  * renders the address lists ({@code to}, {@code cc}, {@code bcc}, {@code replyTo}) as JSON arrays of strings and the
- * attachments as a JSON array of {@code Attachment} records, then reads both with {@code JsonUtils.fromJsonList}. Each
+ * attachments as a JSON tree. It reads the address text with {@code JsonUtils}, and the attachments tree as it is
+ * ({@code treeToValue}) into a list of {@code Attachment} records. Each
  * case of {@link #CASES} is one query config rendered with {@link #PARAMS}; the report pins the built context's fields
  * ({@link FieldTree}: the addresses by their text, the attachments by their components) or the error. Pinned in
  * {@value #REPORT}.
@@ -39,7 +40,9 @@ public class SmtpListsContractTest {
     private final SmtpEngine engine = new SmtpEngine();
 
     @BoundarySites({
-            "lowcoder-plugins/smtpPlugin/src/main/java/org/lowcoder/plugins/SmtpPlugin.java#SmtpPlugin.SmtpEngine.buildQueryExecutionContext#fromJsonList#1",
+            "lowcoder-plugins/smtpPlugin/src/main/java/org/lowcoder/plugins/SmtpPlugin.java#SmtpPlugin.SmtpEngine.buildQueryExecutionContext#treeToValue#1",
+            "lowcoder-plugins/smtpPlugin/src/main/java/org/lowcoder/plugins/SmtpPlugin.java#SmtpPlugin.SmtpEngine.buildQueryExecutionContext#getObjectMapper#1",
+            "lowcoder-plugins/smtpPlugin/src/main/java/org/lowcoder/plugins/SmtpPlugin.java#<file>#import#1",
             "lowcoder-plugins/smtpPlugin/src/main/java/org/lowcoder/plugins/SmtpPlugin.java#SmtpPlugin.SmtpEngine.renderAsArrayAndParse#fromJsonList#1",
             "lowcoder-plugins/smtpPlugin/src/main/java/org/lowcoder/plugins/SmtpPlugin.java#SmtpPlugin.SmtpEngine.renderAsArrayAndParse#fromJson#1"})
     @Test
