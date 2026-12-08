@@ -55,6 +55,13 @@ readonly EXTERNAL_MONGO_HOST="mongo.example.com:27017"
 # mongodb.service.nameOverride of values.yaml
 readonly MONGO_SERVICE="lowcoder-mongodb"
 
+# node-service LOWCODER_MAX_REQUEST_SIZE in bytes: at least its own 50 MB, else twice maxRequestSize plus 1 MB
+readonly NODE_SIZE_FLOOR="52428800"      # 50 MiB
+readonly NODE_SIZE_FOR_30MB="63963136"   # 2 x 30 MiB + 1 MiB
+readonly NODE_SIZE_FOR_100M="210763776"  # 2 x 100 MiB + 1 MiB
+readonly SIXTY_MIB_IN_BYTES="62914560"
+readonly NODE_SIZE_FOR_60M="126877696"   # 2 x 60 MiB + 1 MiB
+
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 trap cleanup_work_dir EXIT
@@ -145,6 +152,7 @@ test_new_services_default() {
         "$(env_value "$out" "${RELEASE}-frontend" LOWCODER_AGORA_TOKEN_SERVICE_URL)"
     check_eq "SMTP port default" "587" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_ADMIN_SMTP_PORT)"
     check_eq "request size default" "20mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "node-service request size default" "$NODE_SIZE_FLOOR" "$(env_value "$out" "${RELEASE}-node-service" LOWCODER_MAX_REQUEST_SIZE)"
     check_eq "query response size default" "20mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_QUERY_RESPONSE_SIZE)"
     check_eq "redis image from bitnamilegacy" "docker.io/bitnamilegacy/redis:7.2.4-debian-12-r9" \
         "$(field "$out" StatefulSet "${RELEASE}-redis-master" '.spec.template.spec.containers[0].image')"
@@ -346,6 +354,35 @@ test_size_settings() {
         --set global.config.maxRequestSize=30mb --set global.config.maxQueryResponseSize=40mb
     check_eq "api-service request size" "30mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_SIZE)"
     check_eq "api-service query response size" "40mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_QUERY_RESPONSE_SIZE)"
+    check_eq "node-service request size follows" "$NODE_SIZE_FOR_30MB" "$(env_value "$out" "${RELEASE}-node-service" LOWCODER_MAX_REQUEST_SIZE)"
+
+    local size expected
+    for size in "100m=${NODE_SIZE_FOR_100M}" "100 MB=${NODE_SIZE_FOR_100M}" "${SIXTY_MIB_IN_BYTES}=${NODE_SIZE_FOR_60M}" "1m=${NODE_SIZE_FLOOR}"; do
+        expected="${size##*=}"
+        size="${size%=*}"
+        check_render "render with request size ${size}" "$out" --set-string "global.config.maxRequestSize=${size}"
+        check_eq "node-service request size for ${size}" "$expected" "$(env_value "$out" "${RELEASE}-node-service" LOWCODER_MAX_REQUEST_SIZE)"
+    done
+
+    # a number written in a values file reaches the template as a float
+    local values="${WORK_DIR}/numeric-size.yaml"
+    printf 'global:\n  config:\n    maxRequestSize: %s\n    maxQueryResponseSize: %s\n' "$SIXTY_MIB_IN_BYTES" "$SIXTY_MIB_IN_BYTES" > "$values"
+    check_render "render with a numeric request size" "$out" --values "$values"
+    check_eq "node-service request size for a number" "$NODE_SIZE_FOR_60M" "$(env_value "$out" "${RELEASE}-node-service" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "api-service request size for a number" "$SIXTY_MIB_IN_BYTES" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "frontend request size for a number" "$SIXTY_MIB_IN_BYTES" "$(env_value "$out" "${RELEASE}-frontend" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "query response size for a number" "$SIXTY_MIB_IN_BYTES" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_QUERY_RESPONSE_SIZE)"
+
+    check_render "render with node-service size set" "$out" \
+        --set global.config.maxRequestSize=100mb --set global.config.nodeServiceMaxRequestSize=150mb
+    check_eq "node-service request size as set" "150mb" "$(env_value "$out" "${RELEASE}-node-service" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "api-service request size unchanged" "100mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_SIZE)"
+
+    check_render_fails "unreadable request size" "global.config.maxRequestSize is not a size" --set global.config.maxRequestSize=lots
+    check_render_fails "zero node-service request size" "global.config.nodeServiceMaxRequestSize is not a size" \
+        --set global.config.nodeServiceMaxRequestSize=0mb
+    check_render_fails "fraction of a byte as node-service request size" "global.config.nodeServiceMaxRequestSize is not a size" \
+        --set-string global.config.nodeServiceMaxRequestSize=1.5
 }
 
 test_urls_and_resources() {
