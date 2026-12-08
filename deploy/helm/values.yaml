@@ -40,6 +40,9 @@ global:
     nodeServiceSalt: "lowcoder.org"
     maxQueryTimeout: 120
     maxRequestSize: "20mb"
+    # Largest request node-service accepts (empty = twice maxRequestSize plus 1 MB, at least 50 MB).
+    # node-service holds a request in memory, so raise nodeService.resources with it
+    #nodeServiceMaxRequestSize:
     maxQueryResponseSize: "20mb"
     snapshotRetentionTime: 30
     marketplacePrivateMode: true

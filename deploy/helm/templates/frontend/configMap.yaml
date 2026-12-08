@@ -34,6 +34,6 @@ data:
   {{- if .Values.agoraTokenService.enabled }}
   LOWCODER_AGORA_TOKEN_SERVICE_URL: "http://{{ $name }}-agora-token-service:{{ .Values.agoraTokenService.service.port }}"
   {{- end }}
-  LOWCODER_MAX_REQUEST_SIZE: {{ .Values.global.config.maxRequestSize | default "20m" | quote }}
+  LOWCODER_MAX_REQUEST_SIZE: {{ include "lowcoder.sizeText" (.Values.global.config.maxRequestSize | default "20m") | quote }}
   LOWCODER_MAX_QUERY_TIMEOUT: {{ include "lowcoder.orDefault" (dict "value" .Values.global.config.maxQueryTimeout "default" "120") | quote }}
 

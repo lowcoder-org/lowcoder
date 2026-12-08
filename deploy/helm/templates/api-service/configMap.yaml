@@ -22,8 +22,8 @@ data:
   LOWCODER_EMAIL_SIGNUP_ENABLED: {{ include "lowcoder.orDefault" (dict "value" .Values.global.config.enableUserSignUp "default" "true") | quote }}
   LOWCODER_EMAIL_NOTIFICATIONS_SENDER: {{ .Values.global.config.emailNotificationSender | default "info@localhost" | quote }}
   LOWCODER_MAX_QUERY_TIMEOUT: {{ include "lowcoder.orDefault" (dict "value" .Values.global.config.maxQueryTimeout "default" "120") | quote }}
-  LOWCODER_MAX_REQUEST_SIZE: {{ .Values.global.config.maxRequestSize | default "20m" | quote }}
-  LOWCODER_MAX_QUERY_RESPONSE_SIZE: {{ .Values.global.config.maxQueryResponseSize | default "20m" | quote }}
+  LOWCODER_MAX_REQUEST_SIZE: {{ include "lowcoder.sizeText" (.Values.global.config.maxRequestSize | default "20m") | quote }}
+  LOWCODER_MAX_QUERY_RESPONSE_SIZE: {{ include "lowcoder.sizeText" (.Values.global.config.maxQueryResponseSize | default "20m") | quote }}
   LOWCODER_MAX_ORGS_PER_USER: {{ include "lowcoder.orDefault" (dict "value" .Values.global.defaults.maxOrgsPerUser "default" "100") | quote }}
   LOWCODER_MAX_MEMBERS_PER_ORG: {{ include "lowcoder.orDefault" (dict "value" .Values.global.defaults.maxMembersPerOrg "default" "1000") | quote }}
   LOWCODER_MAX_GROUPS_PER_ORG: {{ include "lowcoder.orDefault" (dict "value" .Values.global.defaults.maxGroupsPerOrg "default" "100") | quote }}
