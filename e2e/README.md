@@ -694,7 +694,7 @@ SEC-R09d (D-38) left the quarantine: the check took the workspace of the first i
 ## Security findings
 
 Ids `D-6` to `D-63` are the defects the security and lifecycle tests use (annotation `{ type: "defect", description: "D-n" }`, and the maps `FIXED_ON_BRANCH` and
-`OPEN_DEFECTS` of `src/security/quarantine.ts`). Status as of the reassessment of 2026-11-22 (runtime on `lowcoderorg/lowcoder-ce:3.0.1-e2e` plus a code reading of the working tree at `9938649b1`):
+`OPEN_DEFECTS` of `src/security/quarantine.ts`). Status as of the reassessment of 2026-11-22 (runtime on `lowcoderorg/lowcoder-ce:3.0.1-e2e` plus a code reading of the working tree at `47176377a`):
 `open` = present on 3.0.1-e2e and in the code, the test is `@quarantine`; `fixed on 3.0.1` = the test passed on 3.0.1-e2e, so it left the quarantine and is in the default run (the earlier commit hashes of "fixed on branch" are not in `dev`'s history, the fixes are there as rebased commits with other hashes, so they are no longer cited); `present (code read, firm)` = the code reading shows the flaw, no runtime failure of its own test beyond the quarantined one. D-45, D-46 and D-47 were found by running tests; the other
 findings were read in the code and each scenario asserts the desired behaviour. Rows whose test passes on 3.0.1 say only that the test passes; where the code reading found a limit, the row says so. "pin" means the test asserts the current good behaviour
 and passes.
