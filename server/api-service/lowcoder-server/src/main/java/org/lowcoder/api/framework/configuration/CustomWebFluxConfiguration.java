@@ -1,11 +1,15 @@
 package org.lowcoder.api.framework.configuration;
 
+import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.core.json.JsonFactory;
 import tools.jackson.databind.json.JsonMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.lowcoder.sdk.config.CommonConfig;
 import org.lowcoder.api.framework.plugin.endpoint.ReloadableRouterFunctionMapping;
+import org.lowcoder.api.query.view.LibraryQueryRequestFromJs;
+import org.lowcoder.api.query.view.QueryExecutionRequest;
 import org.lowcoder.sdk.util.JsonUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -23,12 +27,22 @@ import org.springframework.web.server.i18n.LocaleContextResolver;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * The server's WebFlux configuration. Request bodies are buffered up to the request size and decoded with JsonUtils'
+ * mapper; the query requests ({@link #QUERY_REQUEST_TYPES}) may also hold one string as long as that size.
+ */
 @Slf4j
 @RequiredArgsConstructor
 @Configuration
 public class CustomWebFluxConfiguration extends DelegatingWebFluxConfiguration
 {
-	/** The codec properties of Spring win when set; otherwise the request size setting. */
+	/** The request bodies that carry query parameters, and with them files uploaded as Base64 text. */
+	public static final List<Class<?>> QUERY_REQUEST_TYPES = List.of(QueryExecutionRequest.class, LibraryQueryRequestFromJs.class);
+
+	/**
+	 * The most bytes of a request body, and so the longest string of a query request (never below JsonUtils' limit). The
+	 * codec properties of Spring win when set; otherwise the request size setting.
+	 */
 	@Value("${spring.http.codecs.max-in-memory-size:${spring.codec.max-in-memory-size:${common.max-query-request-size:"
 			+ CommonConfig.DEFAULT_MAX_QUERY_SIZE + "}}}")
 	private String codecMaxInMemorySize = CommonConfig.DEFAULT_MAX_QUERY_SIZE;
@@ -48,13 +62,41 @@ public class CustomWebFluxConfiguration extends DelegatingWebFluxConfiguration
 	@Override
 	protected void configureHttpMessageCodecs(ServerCodecConfigurer configurer) {
 		int maxRequestBytes = CommonConfig.bufferLimitBytes(CommonConfig.MAX_REQUEST_SIZE_SETTING, codecMaxInMemorySize);
-		log.info("request bodies are decoded up to {} bytes", maxRequestBytes);
+		JsonMapper queryRequestMapper = queryRequestMapper(maxRequestBytes);
+		JacksonJsonDecoder decoder = new JacksonJsonDecoder(objectMapper());
+		QUERY_REQUEST_TYPES.forEach(type -> decoder.registerMappersForType(type,
+				mappers -> decoder.getDecodableMimeTypes().forEach(mimeType -> mappers.put(mimeType, queryRequestMapper))));
+		log.info("request bodies are decoded up to {} bytes; a string of a query request up to {} characters", maxRequestBytes,
+				queryRequestMapper.tokenStreamFactory().streamReadConstraints().getMaxStringLength());
 		configurer.defaultCodecs()
 				.maxInMemorySize(maxRequestBytes);
 		configurer.defaultCodecs()
-				.jacksonJsonDecoder(new JacksonJsonDecoder(objectMapper()));
+				.jacksonJsonDecoder(decoder);
 		configurer.defaultCodecs()
 				.jacksonJsonEncoder(new JacksonJsonEncoder(objectMapper()));
+	}
+
+	/**
+	 * JsonUtils' mapper whose strings may be as long as a request body may be, and never shorter than JsonUtils allows.
+	 * Every other setting, the other read limits included, is JsonUtils'. Limit: it covers decoding only; JSON text the
+	 * application parses later with JsonUtils keeps JsonUtils' string limit.
+	 */
+	private static JsonMapper queryRequestMapper(int maxRequestBytes) {
+		JsonMapper source = JsonUtils.getObjectMapper();
+		JsonFactory factory = (JsonFactory) source.tokenStreamFactory();
+		StreamReadConstraints constraints = factory.streamReadConstraints();
+		StreamReadConstraints longerStrings = constraints.rebuild()
+				.maxStringLength(Math.max(constraints.getMaxStringLength(), maxRequestBytes))
+				.build();
+		return new StreamFactoryReplacingBuilder(source, factory.rebuild().streamReadConstraints(longerStrings).build()).build();
+	}
+
+	/** Jackson 3 has no public setter for a mapper's stream factory: a builder subclass sets it on a copy of the state. */
+	private static final class StreamFactoryReplacingBuilder extends JsonMapper.Builder {
+		private StreamFactoryReplacingBuilder(JsonMapper source, JsonFactory factory) {
+			super(new StateImpl(source.rebuild()));
+			_streamFactory = factory;
+		}
 	}
 
 	@Bean

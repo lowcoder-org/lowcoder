@@ -62,7 +62,8 @@ import java.util.Set;
  *
  * <p>Optional: the production {@link QueryExecuteHttpBodySizeFilter}, over {@link ConfigCenterForTest} and a
  * {@link CommonConfig} with the given limits. Production registers it only with {@value #CLOUD_PROPERTY}{@code =true},
- * and so does the harness: it sets that property when the filter is requested.
+ * and so does the harness: it sets that property when the filter is requested. Optional: environment properties
+ * ({@link Builder#property}), for settings the production beans read through {@code @Value}.
  *
  * <p>Controllers are registered by class, so Spring builds them and injects the registered mocks through their
  * constructors or {@code @Autowired} fields, as in production. Mocks are registered as ready singletons: registering a
@@ -122,6 +123,7 @@ public final class ContractTestClient implements AutoCloseable {
         private String visitorId = Authentication.ANONYMOUS_USER_ID;
         private Mono<OrgMember> currentOrgMember = Mono.empty();
         private CommonConfig querySizeLimits;
+        private final Map<String, Object> properties = new LinkedHashMap<>();
 
         private Builder() {
             singletons.put(beanName(CookieHelper.class), new CookieHelper(new CommonConfig()));
@@ -190,6 +192,12 @@ public final class ContractTestClient implements AutoCloseable {
             return this;
         }
 
+        /** An environment property of the context, set before it is refreshed; {@code @Value} and conditions read it. */
+        public Builder property(String name, String value) {
+            properties.put(name, value);
+            return this;
+        }
+
         /** Adds the production {@link QueryExecuteHttpBodySizeFilter} with these limits (size setting text). */
         public Builder queryBodySizeFilter(String maxRequestSize, String maxResponseSize) {
             querySizeLimits = new CommonConfig();
@@ -206,9 +214,13 @@ public final class ContractTestClient implements AutoCloseable {
             if (querySizeLimits != null) {
                 singleton(beanName(ConfigCenter.class), new ConfigCenterForTest());
                 singleton(beanName(CommonConfig.class), querySizeLimits);
+                properties.put(CLOUD_PROPERTY, Boolean.TRUE.toString());
+            }
+            if (!properties.isEmpty()) {
+                context.getEnvironment().getPropertySources().addFirst(new MapPropertySource(HARNESS_PROPERTY_SOURCE, Map.copyOf(properties)));
+            }
+            if (querySizeLimits != null) {
                 // registration evaluates the filter's condition, so the property must be set first
-                context.getEnvironment().getPropertySources()
-                        .addFirst(new MapPropertySource(HARNESS_PROPERTY_SOURCE, Map.of(CLOUD_PROPERTY, Boolean.TRUE.toString())));
                 context.register(QueryExecuteHttpBodySizeFilter.class);
             }
             singletons.forEach(context.getBeanFactory()::registerSingleton);

@@ -15,14 +15,15 @@ import java.util.stream.Collectors;
 
 /**
  * Group {@code tree-text}, its {@code smtpPlugin} rows (docs/API_PAYLOAD_TEST_PLAN.md §4.10, task T8.4):
- * {@code SmtpEngine.buildQueryExecutionContext} renders the attachments with {@code renderMustacheJsonString} and
- * the address lists with {@code renderMustacheArrayJsonString} ({@code SmtpPlugin.java:184}, {@code :200}), whose
- * text is {@code JsonNode#toString} (E13), then reads that text with {@code fromJsonList}. For each template of
- * {@link #TEMPLATES} the line pins the text those helpers give for it with {@link #PARAMS}, and what the engine built
- * from the same template as {@code to} and as {@code attachments}, in {@value #REPORT}.
+ * {@code SmtpEngine.buildQueryExecutionContext} renders the address lists with {@code renderMustacheArrayJsonString},
+ * whose text is {@code JsonNode#toString} (E13), and reads that text; it renders the attachments with
+ * {@code renderMustacheJson} and reads the tree without writing it out. For each template of {@link #TEMPLATES} the line
+ * pins the text of {@code renderMustacheJsonString} (that tree's {@code toString}) and of
+ * {@code renderMustacheArrayJsonString} with {@link #PARAMS}, and what the engine built from the same template as
+ * {@code to} and as {@code attachments}, in {@value #REPORT}.
  *
- * <p>Limits: the rendered text is internal to the engine; the test renders it with the same helper the engine calls,
- * and the engine's result shows it was read as rendered.
+ * <p>Limits: the rendered text and tree are internal to the engine; the test renders the text with the helpers, and the
+ * engine's result shows what it read.
  */
 public class SmtpTreeTextContractTest {
 
@@ -37,7 +38,7 @@ public class SmtpTreeTextContractTest {
     private final SmtpEngine engine = new SmtpEngine();
 
     @BoundarySites({
-            "lowcoder-plugins/smtpPlugin/src/main/java/org/lowcoder/plugins/SmtpPlugin.java#SmtpPlugin.SmtpEngine.buildQueryExecutionContext#renderMustacheJsonString#1",
+            "lowcoder-plugins/smtpPlugin/src/main/java/org/lowcoder/plugins/SmtpPlugin.java#SmtpPlugin.SmtpEngine.buildQueryExecutionContext#renderMustacheJson#1",
             "lowcoder-plugins/smtpPlugin/src/main/java/org/lowcoder/plugins/SmtpPlugin.java#SmtpPlugin.SmtpEngine.renderAsArrayAndParse#renderMustacheArrayJsonString#1"})
     @Test
     public void renderedListsAsRead() {
