@@ -165,7 +165,7 @@ class UserManagementPayloadGettersTest {
         }
 
         @Override
-        public String encryptStringForNodeServer(String plaintext) {
+        public byte[] encryptBytesForNodeServer(byte[] plaintext) {
             throw new UnsupportedOperationException("not used by the payload hooks");
         }
 

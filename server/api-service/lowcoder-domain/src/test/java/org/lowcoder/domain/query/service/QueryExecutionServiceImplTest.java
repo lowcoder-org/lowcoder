@@ -21,6 +21,7 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lowcoder.domain.datasource.model.Datasource;
 import org.lowcoder.domain.datasource.model.DatasourceConnectionHolder;
@@ -40,6 +41,8 @@ import org.lowcoder.sdk.plugin.common.QueryExecutor;
 import org.lowcoder.sdk.query.QueryExecutionContext;
 import org.lowcoder.sdk.query.QueryVisitorContext;
 import org.lowcoder.sdk.util.JsonUtils;
+import org.springframework.core.codec.CodecException;
+import org.springframework.core.codec.EncodingException;
 import org.springframework.http.HttpCookie;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
@@ -475,6 +478,33 @@ class QueryExecutionServiceImplTest {
                     assertThat(wrapped.getArgs()).containsExactly("db exploded");
                 }).verify(VERIFY_TIMEOUT);
         System.out.println("[QueryExecutionServiceImplTest] BizException unchanged; others wrapped as QUERY_EXECUTION_ERROR");
+    }
+
+    /** What the node client fails with when it cannot write the request body (P1 of the upload-memory plans, §7). */
+    static List<RuntimeException> nodeClientBodyFailures() {
+        return List.of(
+                new CodecException("Type definition error: [simple type, class Bean]"),
+                new EncodingException("JSON encoding error: getter fails", new IllegalStateException("getter fails")),
+                new NullPointerException("a null argument of Map.of"));
+    }
+
+    /**
+     * Catches a request-building failure of the node client being reported with another code or message: each becomes
+     * QUERY_EXECUTION_ERROR carrying the exception's own message.
+     */
+    @ParameterizedTest(name = "[{index}] {0}")
+    @MethodSource("nodeClientBodyFailures")
+    void executeQuery_nodeClientBodyFailure_becomesAQueryExecutionError(RuntimeException failure) {
+        when(pluginClient.executeQuery(eq(JS_TYPE), any(), any(), any())).thenReturn(Mono.error(failure));
+
+        StepVerifier.create(service.executeQuery(jsDatasource(jsConfigWithAuthType(null)), new HashMap<>(), Map.of(), "", visitor()))
+                .expectErrorSatisfies(error -> {
+                    assertThat(error).isInstanceOf(BizException.class);
+                    BizException wrapped = (BizException) error;
+                    System.out.println("[QueryExecutionServiceImplTest] " + failure.getClass().getSimpleName() + " -> " + wrapped.getMessage());
+                    assertThat(wrapped.getError()).isEqualTo(BizError.QUERY_EXECUTION_ERROR);
+                    assertThat(wrapped.getMessage()).isEqualTo("Query execution error: " + failure.getMessage() + ".");
+                }).verify(VERIFY_TIMEOUT);
     }
 
     /** Catches a hanging query (:56) and the timeout code (:57): "2s" times out after 2000 ms (virtual time) as an error result. */

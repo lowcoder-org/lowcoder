@@ -1,5 +1,7 @@
 package org.lowcoder.domain.encryption;
 
+import java.util.Arrays;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lowcoder.sdk.config.CommonConfig;
@@ -8,6 +10,8 @@ import org.lowcoder.sdk.config.CommonConfig.JsExecutor;
 import org.springframework.security.crypto.encrypt.Encryptors;
 import org.springframework.security.crypto.encrypt.TextEncryptor;
 
+import static java.nio.charset.StandardCharsets.US_ASCII;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
@@ -41,40 +45,74 @@ class EncryptionServiceImplTest {
     }
 
     @Test
-    void testEncryptStringForNodeServer_NullInput() {
-        assertNull(encryptionService.encryptStringForNodeServer(null));
+    void testEncryptBytesForNodeServer_NullInput() {
+        assertThrows(NullPointerException.class, () -> encryptionService.encryptBytesForNodeServer(null));
     }
 
     @Test
-    void testEncryptStringForNodeServer_EmptyInput() {
-        assertEquals("", encryptionService.encryptStringForNodeServer(""));
+    void testEncryptBytesForNodeServer_EmptyInput() {
+        byte[] empty = new byte[0];
+        assertSame(empty, encryptionService.encryptBytesForNodeServer(empty));
     }
 
     @Test
-    void testEncryptStringForNodeServer_EncryptsAndDecryptsCorrectly() {
-        String plain = "node secret";
-        String encrypted = encryptionService.encryptStringForNodeServer(plain);
-        assertNotNull(encrypted);
-        assertNotEquals(plain, encrypted);
-
-        // Decrypt using the same encryptor to verify correctness
-        String decrypted = nodeServerEncryptor.decrypt(encrypted);
-        assertEquals(plain, decrypted);
+    void testEncryptBytesForNodeServer_RoundTripsThroughTheTextEncryptor() {
+        String plain = "node secret žluť 🐎";
+        byte[] encrypted = encryptionService.encryptBytesForNodeServer(plain.getBytes(UTF_8));
+        String hex = new String(encrypted, US_ASCII);
+        System.out.println("[EncryptionServiceImplTest] " + plain.getBytes(UTF_8).length + " plaintext bytes -> " + encrypted.length + " hex bytes");
+        assertEquals(plain, nodeServerEncryptor.decrypt(hex));
+        assertEquals(hex.toLowerCase(java.util.Locale.ROOT), hex, "lower-case digits, as Spring writes them");
     }
 
     @Test
-    void testEncryptStringForNodeServer_DifferentInputsProduceDifferentOutputs() {
-        String encrypted1 = encryptionService.encryptStringForNodeServer("abc");
-        String encrypted2 = encryptionService.encryptStringForNodeServer("def");
-        assertNotEquals(encrypted1, encrypted2);
+    void testEncryptBytesForNodeServer_SameInputProducesDifferentOutputs() {
+        byte[] input = "repeat".getBytes(UTF_8);
+        byte[] encrypted1 = encryptionService.encryptBytesForNodeServer(input);
+        byte[] encrypted2 = encryptionService.encryptBytesForNodeServer(input);
+        // the IV is random, so outputs differ
+        assertFalse(Arrays.equals(encrypted1, encrypted2));
     }
 
     @Test
-    void testEncryptStringForNodeServer_SameInputProducesDifferentOutputs() {
-        String input = "repeat";
-        String encrypted1 = encryptionService.encryptStringForNodeServer(input);
-        String encrypted2 = encryptionService.encryptStringForNodeServer(input);
-        // Spring's Encryptors.text uses random IV, so outputs should differ
-        assertNotEquals(encrypted1, encrypted2);
+    void testEncryptBytesForNodeServer_WithoutTheNodeKeyIsAnIllegalState() {
+        JsExecutor jsExecutor = mock(JsExecutor.class);
+        when(jsExecutor.getPassword()).thenReturn("");
+        when(jsExecutor.getSalt()).thenReturn("");
+        CommonConfig commonConfig = mock(CommonConfig.class);
+        Encrypt encrypt = mock(Encrypt.class);
+        when(encrypt.getPassword()).thenReturn("testPassword");
+        when(encrypt.getSalt()).thenReturn("testSalt");
+        when(commonConfig.getEncrypt()).thenReturn(encrypt);
+        when(commonConfig.getJsExecutor()).thenReturn(jsExecutor);
+        EncryptionServiceImpl withoutNodeKey = new EncryptionServiceImpl(commonConfig);
+
+        IllegalStateException failure = assertThrows(IllegalStateException.class,
+                () -> withoutNodeKey.encryptBytesForNodeServer("x".getBytes(UTF_8)));
+        System.out.println("[EncryptionServiceImplTest] no node key: " + failure.getMessage());
+    }
+
+    @Test
+    void lowerCaseHexEqualsSpringHexForEveryByteValue() {
+        byte[] all = new byte[256];
+        for (int i = 0; i < all.length; i++) {
+            all[i] = (byte) i;
+        }
+        String expected = new String(org.springframework.security.crypto.codec.Hex.encode(all));
+        String actual = new String(EncryptionServiceImpl.lowerCaseHex(all), US_ASCII);
+        System.out.println("[EncryptionServiceImplTest] hex of 256 byte values: " + actual.length() + " digits");
+        assertEquals(expected, actual);
+        assertEquals(0, EncryptionServiceImpl.lowerCaseHex(new byte[0]).length);
+    }
+
+    @Test
+    void hexLengthRefusesWhatAnArrayCannotHold() {
+        int fits = EncryptionServiceImpl.MAX_HEX_BYTES / 2;
+        System.out.println("[EncryptionServiceImplTest] hexLength(" + fits + ")=" + EncryptionServiceImpl.hexLength(fits)
+                + ", max=" + EncryptionServiceImpl.MAX_HEX_BYTES);
+        assertEquals(EncryptionServiceImpl.MAX_HEX_BYTES - 1, EncryptionServiceImpl.hexLength(fits));
+        assertEquals(0, EncryptionServiceImpl.hexLength(0));
+        assertThrows(IllegalArgumentException.class, () -> EncryptionServiceImpl.hexLength(fits + 1L));
+        assertThrows(IllegalArgumentException.class, () -> EncryptionServiceImpl.hexLength(Integer.MAX_VALUE));
     }
 }
