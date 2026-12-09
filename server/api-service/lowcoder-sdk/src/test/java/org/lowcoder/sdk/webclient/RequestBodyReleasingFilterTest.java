@@ -159,6 +159,23 @@ class RequestBodyReleasingFilterTest {
     }
 
     @Test
+    void aRetryOfTheFilteredMonoSendsTheBodyAgain() {
+        List<String> attempts = new ArrayList<>();
+        ExchangeFunction failsOnce = request -> {
+            attempts.add(String.valueOf(write(request)));
+            return attempts.size() == 1
+                    ? Mono.error(new IllegalStateException("first attempt fails"))
+                    : Mono.just(ClientResponse.create(org.springframework.http.HttpStatus.OK).build());
+        };
+
+        RequestBodyReleasingFilter.INSTANCE.filter(request(), failsOnce).retry(1).block(TIMEOUT);
+
+        System.out.println("[RequestBodyReleasingFilterTest] bodies of the attempts " + attempts);
+        String expected = new String(SMALL_BODY, StandardCharsets.UTF_8);
+        assertThat(attempts).containsExactly(expected, expected);
+    }
+
+    @Test
     void anErrorOrACancelLetsGoOfTheBody() {
         AtomicReference<ClientRequest> errored = new AtomicReference<>();
         RuntimeException failure = new IllegalStateException("stand-in failure");

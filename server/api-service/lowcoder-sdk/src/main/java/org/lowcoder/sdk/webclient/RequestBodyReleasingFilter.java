@@ -17,7 +17,8 @@ import reactor.core.publisher.Mono;
  * The holder is cleared before the response, the error or the cancel is passed on, so code that runs on that signal
  * (and a caller returning from block()) already sees it empty.
  * Limits: covers the WebClients built with it only; the body is still held until the response headers arrive, and a
- * reactor-netty retry of the same request (before a response) still sends it whole. Inserting the body after the
+ * reactor-netty retry of the same request (before a response) still sends it whole; a resubscription of the filtered
+ * Mono (a retry operator) gets a fresh holder. Inserting the body after the
  * exchange ended fails with IllegalStateException instead of sending an empty body.
  */
 public final class RequestBodyReleasingFilter implements ExchangeFilterFunction {
@@ -29,6 +30,11 @@ public final class RequestBodyReleasingFilter implements ExchangeFilterFunction 
 
     @Override
     public Mono<ClientResponse> filter(ClientRequest request, ExchangeFunction next) {
+        // per subscription: a retry of the returned Mono must find its own body, not one the first attempt let go
+        return Mono.defer(() -> exchangeReleasing(request, next));
+    }
+
+    private static Mono<ClientResponse> exchangeReleasing(ClientRequest request, ExchangeFunction next) {
         AtomicReference<BodyInserter<?, ? super ClientHttpRequest>> body = new AtomicReference<>(request.body());
         ClientRequest releasable = ClientRequest.from(request).body((message, context) -> {
             BodyInserter<?, ? super ClientHttpRequest> inserter = body.get();

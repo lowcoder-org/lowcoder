@@ -351,9 +351,13 @@ class DatasourcePluginClientForwardTest {
         DatasourcePluginClient client = client(encrypted, null);
         String parameter = "x".repeat(chars);
         List<Map<String, Object>> context = contextWith(parameter);
+        assertThat(((com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean()).isThreadAllocatedMemorySupported())
+                .as("thread allocation accounting is supported").isTrue();
         long before = allocatedBytesOfThisThread();
+        assertThat(before).as("thread allocation accounting is enabled").isNotNegative();
         client.executeQuery(PLUGIN, Map.of("query", "run"), context, Map.of()).block(FIRST_CALL_TIMEOUT);
         long allocated = allocatedBytesOfThisThread() - before;
+        assertThat(allocated).as("allocated bytes measured").isPositive();
         double inParameters = (double) allocated / chars;
         System.out.println(LOG + (encrypted ? "encrypted" : "plain") + " n=" + chars + " allocated=" + allocated
                 + String.format(" (%.2f n)", inParameters));

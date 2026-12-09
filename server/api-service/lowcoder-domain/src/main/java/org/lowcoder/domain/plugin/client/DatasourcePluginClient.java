@@ -34,6 +34,7 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.CharsetEncoder;
 import java.nio.charset.CodingErrorAction;
+import java.net.URI;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
@@ -100,6 +101,7 @@ public class DatasourcePluginClient implements NodeServerClient {
     }
 
     private static final String ENCRYPTION_ERROR = "Encryption error";
+    private static final String NODE_SERVICE_URI_FAILED_LOG = "building the node-service query address failed";
     private static final String WRITING_FAILED_LOG = "writing the node-service query failed";
     private static final String ENCRYPTING_FAILED_LOG = "encrypting the node-service query failed";
     private static final String ENCRYPTED_HEADER = "X-Encrypted";
@@ -199,9 +201,17 @@ public class DatasourcePluginClient implements NodeServerClient {
                             "dataSourceConfig", datasourceConfig
                     );
                     boolean encryptionEnabled = !(commonConfig.getJsExecutor().getPassword().isEmpty() || commonConfig.getJsExecutor().getSalt().isEmpty());
+                    URI uri;
+                    try {
+                        uri = nodeServerHelper.createUri(RUN_PLUGIN_QUERY);
+                    } catch (RuntimeException e) {
+                        // a malformed node-service host has always been answered like this
+                        log.error(NODE_SERVICE_URI_FAILED_LOG, e);
+                        return Mono.error(new ServerException(ENCRYPTION_ERROR));
+                    }
                     WebClient.RequestBodySpec requestSpec = webClient
                             .post()
-                            .uri(nodeServerHelper.createUri(RUN_PLUGIN_QUERY))
+                            .uri(uri)
                             .header(HttpHeaders.ACCEPT_LANGUAGE, language);
                     Object payload = body;
                     if (encryptionEnabled) {
