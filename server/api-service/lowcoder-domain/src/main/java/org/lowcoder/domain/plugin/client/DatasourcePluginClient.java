@@ -20,6 +20,7 @@ import org.lowcoder.sdk.webclient.RequestBodyReleasingFilter;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.client.reactive.ClientHttpConnector;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
@@ -28,6 +29,11 @@ import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
+import java.nio.charset.CharsetEncoder;
+import java.nio.charset.CodingErrorAction;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
@@ -35,8 +41,11 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.lowcoder.sdk.constants.GlobalContext.REQUEST;
 
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.util.ByteArrayBuilder;
 import tools.jackson.databind.ObjectMapper;
 
 @Slf4j
@@ -90,6 +99,12 @@ public class DatasourcePluginClient implements NodeServerClient {
         return builder.build();
     }
 
+    private static final String ENCRYPTION_ERROR = "Encryption error";
+    private static final String WRITING_FAILED_LOG = "writing the node-service query failed";
+    private static final String ENCRYPTING_FAILED_LOG = "encrypting the node-service query failed";
+    private static final String ENCRYPTED_HEADER = "X-Encrypted";
+    /** What node-service parses an encrypted body as: the hex text, in the content type the string codec used to send. */
+    private static final MediaType ENCRYPTED_BODY_TYPE = new MediaType(MediaType.TEXT_PLAIN, UTF_8);
     private static final String PLUGINS_PATH = "plugins";
     private static final String RUN_PLUGIN_QUERY = "runPluginQuery";
     private static final String VALIDATE_PLUGIN_DATA_SOURCE_CONFIG = "validatePluginDataSourceConfig";
@@ -177,46 +192,60 @@ public class DatasourcePluginClient implements NodeServerClient {
     public Mono<QueryExecutionResult> executeQuery(String pluginName, Object queryDsl, List<Map<String, Object>> context, Object datasourceConfig) {
         return getAcceptLanguage()
                 .flatMap(language -> {
-                    try {
-                        Map<String, Object> body = Map.of(
-                                "pluginName", pluginName,
-                                "dsl", queryDsl,
-                                "context", context,
-                                "dataSourceConfig", datasourceConfig
-                        );
-                        String json = OBJECT_MAPPER.writeValueAsString(body);
-
-                        boolean encryptionEnabled = !(commonConfig.getJsExecutor().getPassword().isEmpty() || commonConfig.getJsExecutor().getSalt().isEmpty());
-                        Object payload;
-                        WebClient.RequestBodySpec requestSpec = webClient
-                                .post()
-                                .uri(nodeServerHelper.createUri(RUN_PLUGIN_QUERY))
-                                .header(HttpHeaders.ACCEPT_LANGUAGE, language);
-
-                        if (encryptionEnabled) {
-                            payload = encryptionService.encryptStringForNodeServer(json);
-                            requestSpec = requestSpec.header("X-Encrypted", "true");
-                        } else {
-                            payload = body;
+                    Map<String, Object> body = Map.of(
+                            "pluginName", pluginName,
+                            "dsl", queryDsl,
+                            "context", context,
+                            "dataSourceConfig", datasourceConfig
+                    );
+                    boolean encryptionEnabled = !(commonConfig.getJsExecutor().getPassword().isEmpty() || commonConfig.getJsExecutor().getSalt().isEmpty());
+                    WebClient.RequestBodySpec requestSpec = webClient
+                            .post()
+                            .uri(nodeServerHelper.createUri(RUN_PLUGIN_QUERY))
+                            .header(HttpHeaders.ACCEPT_LANGUAGE, language);
+                    Object payload = body;
+                    if (encryptionEnabled) {
+                        try {
+                            payload = encryptionService.encryptBytesForNodeServer(nodeServiceJson(body));
+                        } catch (JacksonException | IOException e) {
+                            log.error(WRITING_FAILED_LOG, e);
+                            return Mono.error(new ServerException(ENCRYPTION_ERROR));
+                        } catch (IllegalArgumentException | IllegalStateException e) {
+                            log.error(ENCRYPTING_FAILED_LOG, e);
+                            return Mono.error(new ServerException(ENCRYPTION_ERROR));
                         }
-
-                        return requestSpec
-                                .bodyValue(payload)
-                                .exchangeToMono(response -> {
-                                    if (response.statusCode().is2xxSuccessful()) {
-                                        return response.bodyToMono(Map.class)
-                                                .map(map -> map.get("result"))
-                                                .map(QueryExecutionResult::success);
-                                    }
-                                    return response.bodyToMono(Map.class)
-                                            .map(map -> MapUtils.getString(map, "message"))
-                                            .map(QueryExecutionResult::errorWithMessage);
-                                });
-                    } catch (Exception e) {
-                        log.error("Encryption error", e);
-                        return Mono.error(new ServerException("Encryption error"));
+                        requestSpec = requestSpec.header(ENCRYPTED_HEADER, "true").contentType(ENCRYPTED_BODY_TYPE);
                     }
+
+                    return requestSpec
+                            .bodyValue(payload)
+                            .exchangeToMono(response -> {
+                                if (response.statusCode().is2xxSuccessful()) {
+                                    return response.bodyToMono(Map.class)
+                                            .map(map -> map.get("result"))
+                                            .map(QueryExecutionResult::success);
+                                }
+                                return response.bodyToMono(Map.class)
+                                        .map(map -> MapUtils.getString(map, "message"))
+                                        .map(QueryExecutionResult::errorWithMessage);
+                            });
                 });
+    }
+
+    /**
+     * The JSON of {@code body} as the UTF-8 bytes {@code writeValueAsString(body).getBytes(UTF_8)} gives, written without
+     * the intermediate string. Not {@code writeValueAsBytes}: that escapes a surrogate pair as two UTF-16 escapes
+     * instead of writing the character, and writes a lone surrogate where the string path fails. A lone surrogate fails
+     * here too (the encoder reports malformed input), as a {@link JacksonException}.
+     */
+    static byte[] nodeServiceJson(Object body) throws IOException {
+        ByteArrayBuilder bytes = new ByteArrayBuilder();
+        CharsetEncoder encoder = UTF_8.newEncoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT);
+        Writer writer = new OutputStreamWriter(bytes, encoder);
+        try (writer) {
+            OBJECT_MAPPER.writeValue(writer, body);
+        }
+        return bytes.getClearAndRelease();
     }
 
     @SuppressWarnings("unchecked")
