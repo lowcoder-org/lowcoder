@@ -23,6 +23,10 @@ data:
   LOWCODER_EMAIL_NOTIFICATIONS_SENDER: {{ .Values.global.config.emailNotificationSender | default "info@localhost" | quote }}
   LOWCODER_MAX_QUERY_TIMEOUT: {{ include "lowcoder.orDefault" (dict "value" .Values.global.config.maxQueryTimeout "default" "120") | quote }}
   LOWCODER_MAX_REQUEST_SIZE: {{ include "lowcoder.sizeText" (.Values.global.config.maxRequestSize | default "20m") | quote }}
+  {{- /* hasKey, not a plain if: a 0 (no limit) is falsy and must reach the pods */}}
+  {{- if and (hasKey .Values.global.config "maxRequestBytesInFlight") (not (kindIs "invalid" .Values.global.config.maxRequestBytesInFlight)) }}
+  LOWCODER_MAX_REQUEST_BYTES_IN_FLIGHT: {{ include "lowcoder.sizeText" .Values.global.config.maxRequestBytesInFlight | quote }}
+  {{- end }}
   LOWCODER_MAX_QUERY_RESPONSE_SIZE: {{ include "lowcoder.sizeText" (.Values.global.config.maxQueryResponseSize | default "20m") | quote }}
   {{- $heapPercentage := .Values.apiService.heapPercentage }}
   {{- if and (not (kindIs "invalid" $heapPercentage)) (ne (toString $heapPercentage) "") }}
