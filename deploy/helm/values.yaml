@@ -165,6 +165,11 @@ apiService:
   # Container resources (falls back to the top-level `resources` when empty)
   resources: {}
 
+  # Heap ceiling of the api-service JVM in percent of the container's memory (1-100; the memory limit above, or the
+  # node's memory without one). Empty: the image's 50. A query upload needs several times its size in heap, so
+  # raise the memory limit with `global.config.maxRequestSize` rather than the percentage alone.
+  #heapPercentage: 50
+
 # Lowcoder backend node service
 #
 # Find out more about configuration options at: https://github.com/lowcoder-org/lowcoder/tree/main/deploy/docker#configuration-3

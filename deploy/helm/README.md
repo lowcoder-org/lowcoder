@@ -284,6 +284,7 @@ All available parameters can be found in [Bitnami MongoDB Chart](https://github.
 | `<service>.autoscaling.targetCPUUtilizationPercentage` | Target CPU utilization                               | `80`           |
 | `<service>.autoscaling.targetMemoryUtilizationPercentage` | Target memory utilization                         |                |
 | `<service>.resources`                        | Container resources (falls back to the top-level `resources`)  | `{}`           |
+| `apiService.heapPercentage`                  | Heap ceiling of the api-service JVM in percent of the container's memory (1-100); empty: the image's 50. A query upload needs several times its size in heap, so raise the memory limit with `global.config.maxRequestSize`. A very low percentage is raised by the JVM to a small minimum (about 120 MiB measured for 8 % of 1 GiB). | |
 
 ### proxy-service
 
