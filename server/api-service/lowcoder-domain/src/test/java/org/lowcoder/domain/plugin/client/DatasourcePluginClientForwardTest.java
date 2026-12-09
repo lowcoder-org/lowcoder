@@ -286,16 +286,14 @@ class DatasourcePluginClientForwardTest {
     void aPlainBodyJacksonCannotDefine() {
         Throwable failure = plainFailureOf(new EmptyBean());
 
-        assertThat(failure).isInstanceOf(CodecException.class);
-        assertThat(failure.getMessage()).startsWith("Type definition error:");
+        assertThat(failure).isInstanceOf(CodecException.class).hasMessageStartingWith("Type definition error:");
     }
 
     @Test
     void aPlainBodyWhoseGetterThrows() {
         Throwable failure = plainFailureOf(new FailingGetterBean());
 
-        assertThat(failure).isInstanceOf(EncodingException.class);
-        assertThat(failure.getMessage()).isEqualTo("JSON encoding error: getter fails");
+        assertThat(failure).isInstanceOf(EncodingException.class).hasMessage("JSON encoding error: getter fails");
     }
 
     @Test

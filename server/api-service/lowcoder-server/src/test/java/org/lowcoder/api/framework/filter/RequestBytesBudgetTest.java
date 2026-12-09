@@ -105,7 +105,7 @@ class RequestBytesBudgetTest {
                             reservation.close();
                             reservation = budget.open();
                         } else {
-                            reservation.take(1 + random.nextInt((int) CAPACITY / 4));
+                            reservation.take(1L + random.nextInt((int) CAPACITY / 4));
                         }
                         long used = budget.used();
                         highest.accumulateAndGet(used, Math::max);

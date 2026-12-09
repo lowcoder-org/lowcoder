@@ -90,6 +90,7 @@ class RequestBytesInFlightFilterTest {
         RequestBytesBudget result = RequestBytesInFlightFilter.budget(setting, maxRequestBytes, heapBytes);
         System.out.println("[RequestBytesInFlightFilterTest] budget('" + setting + "', request " + maxRequestBytes + ", heap " + heapBytes + ") -> "
                 + (result == null ? "off" : result.capacity()));
+        assertThat(result).as("a budget for '" + setting + "'").isNotNull();
         return result.capacity();
     }
 
