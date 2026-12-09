@@ -34,6 +34,8 @@ const MAX_STRING_LENGTH = bufferConstants.MAX_STRING_LENGTH;
 const textLimit = (limit: number) => Math.min(limit, MAX_STRING_LENGTH);
 // a small string limit stands in for V8's, so a body of a few MiB takes the place of one of 512 MiB
 const SMALL_STRING_LIMIT = MB;
+// server.ts imports the module as "node:buffer"; both spellings are replaced
+const BUFFER_MODULE_NAMES = ["buffer", "node:buffer"];
 const CHUNK = Buffer.alloc(MB, "a");
 const NOT_FOUND = 404;
 const OK = 200;
@@ -94,10 +96,12 @@ function load(env: Record<string, string | undefined>, options: LoadOptions = {}
       });
       const { stringLimit, logLines } = options;
       if (stringLimit !== undefined) {
-        jest.doMock("buffer", () => {
-          const actual = jest.requireActual("buffer");
-          return { ...actual, constants: { ...actual.constants, MAX_STRING_LENGTH: stringLimit } };
-        });
+        for (const name of BUFFER_MODULE_NAMES) {
+          jest.doMock(name, () => {
+            const actual = jest.requireActual(name);
+            return { ...actual, constants: { ...actual.constants, MAX_STRING_LENGTH: stringLimit } };
+          });
+        }
       }
       if (logLines) {
         jest.doMock("./common/logger", () => {
@@ -138,7 +142,7 @@ function load(env: Record<string, string | undefined>, options: LoadOptions = {}
   } finally {
     createServerSpy.mockRestore();
     // a mock factory outlives isolateModules
-    jest.dontMock("buffer");
+    BUFFER_MODULE_NAMES.forEach((name) => jest.dontMock(name));
     jest.dontMock("./common/logger");
     global.logger = savedLogger;
   }
