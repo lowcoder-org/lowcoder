@@ -117,7 +117,30 @@ public class CommonConfig {
      * @throws IllegalArgumentException naming the setting, for a text that is no positive size
      */
     public static int bufferLimitBytes(String settingName, String size) {
-        Matcher matcher = BUFFER_SIZE_PATTERN.matcher(StringUtils.defaultIfBlank(size, DEFAULT_MAX_QUERY_SIZE));
+        BigDecimal bytes = sizeInBytes(settingName, StringUtils.defaultIfBlank(size, DEFAULT_MAX_QUERY_SIZE));
+        if (bytes.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0) {
+            log.warn("{} '{}' is more than a buffer can hold; using {} bytes", settingName, size, Integer.MAX_VALUE);
+            return Integer.MAX_VALUE;
+        }
+        return bytes.intValue();
+    }
+
+    /**
+     * A size setting in bytes, as a long: units are binary and there is no default.
+     *
+     * @throws IllegalArgumentException naming the setting, for a blank text, a text that is no positive size, or a size
+     *         over {@link Long#MAX_VALUE}
+     */
+    public static long sizeBytes(String settingName, String size) {
+        BigDecimal bytes = sizeInBytes(settingName, size);
+        if (bytes.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0) {
+            throw new IllegalArgumentException(settingName + " is more than " + Long.MAX_VALUE + " bytes: '" + size + "'.");
+        }
+        return bytes.longValue();
+    }
+
+    private static BigDecimal sizeInBytes(String settingName, String size) {
+        Matcher matcher = BUFFER_SIZE_PATTERN.matcher(StringUtils.defaultString(size));
         BigDecimal bytes = BigDecimal.ZERO;
         if (matcher.matches()) {
             String unit = matcher.group("unit");
@@ -128,11 +151,7 @@ public class CommonConfig {
             throw new IllegalArgumentException(settingName + " is not a positive size: '" + size
                     + "'. Write bytes, or a number with k, m or g, for example 20m.");
         }
-        if (bytes.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE)) > 0) {
-            log.warn("{} '{}' is more than a buffer can hold; using {} bytes", settingName, size, Integer.MAX_VALUE);
-            return Integer.MAX_VALUE;
-        }
-        return bytes.intValue();
+        return bytes;
     }
 
     public int maxQueryRequestBufferBytes() {

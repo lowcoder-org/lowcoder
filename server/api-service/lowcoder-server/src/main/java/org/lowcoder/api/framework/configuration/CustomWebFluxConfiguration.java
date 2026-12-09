@@ -39,12 +39,15 @@ public class CustomWebFluxConfiguration extends DelegatingWebFluxConfiguration
 	/** The request bodies that carry query parameters, and with them files uploaded as Base64 text. */
 	public static final List<Class<?>> QUERY_REQUEST_TYPES = List.of(QueryExecutionRequest.class, LibraryQueryRequestFromJs.class);
 
+	/** The property text that gives the request size; the codecs and the filters that bound request bodies read it. */
+	public static final String MAX_REQUEST_SIZE_PROPERTY = "${spring.http.codecs.max-in-memory-size:${spring.codec.max-in-memory-size:${common.max-query-request-size:"
+			+ CommonConfig.DEFAULT_MAX_QUERY_SIZE + "}}}";
+
 	/**
 	 * The most bytes of a request body, and so the longest string of a query request (never below JsonUtils' limit). The
 	 * codec properties of Spring win when set; otherwise the request size setting.
 	 */
-	@Value("${spring.http.codecs.max-in-memory-size:${spring.codec.max-in-memory-size:${common.max-query-request-size:"
-			+ CommonConfig.DEFAULT_MAX_QUERY_SIZE + "}}}")
+	@Value(MAX_REQUEST_SIZE_PROPERTY)
 	private String codecMaxInMemorySize = CommonConfig.DEFAULT_MAX_QUERY_SIZE;
 
 	@Bean

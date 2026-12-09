@@ -82,6 +82,7 @@ common:
     salt: ${LOWCODER_NODE_SERVICE_SECRET_SALT:}
   max-query-request-size: ${LOWCODER_MAX_REQUEST_SIZE:20m}
   max-query-response-size: ${LOWCODER_MAX_QUERY_RESPONSE_SIZE:20m}
+  max-request-bytes-in-flight: ${LOWCODER_MAX_REQUEST_BYTES_IN_FLIGHT:}
   max-query-timeout: ${LOWCODER_MAX_QUERY_TIMEOUT:120}
   workspace:
     mode: ${LOWCODER_WORKSPACE_MODE:SAAS}

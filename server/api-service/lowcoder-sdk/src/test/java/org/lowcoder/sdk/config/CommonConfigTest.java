@@ -42,6 +42,24 @@ public class CommonConfigTest {
         });
     }
 
+    /** {@code sizeBytes} reads a size as a long; {@code bufferLimitBytes} still cuts at what a buffer can hold. */
+    @Test
+    public void sizeBytesReadsALongAndRefusesWhatIsNoSizeNamingTheSetting() {
+        long threeGiB = CommonConfig.sizeBytes("X", "3g");
+        System.out.println("[CommonConfigTest] sizeBytes('X', '3g') = " + threeGiB);
+        assertEquals(3_221_225_472L, threeGiB);
+
+        for (String size : new String[] {"9999999999g", "", "  ", null, "lots", "0"}) {
+            IllegalArgumentException error = assertThrows(IllegalArgumentException.class, () -> CommonConfig.sizeBytes("X", size));
+            System.out.println("[CommonConfigTest] sizeBytes('X', " + (size == null ? "null" : "'" + size + "'") + ") -> " + error.getMessage());
+            assertTrue(error.getMessage().contains("X"), error.getMessage());
+        }
+
+        int cut = CommonConfig.bufferLimitBytes("X", "9999999999g");
+        System.out.println("[CommonConfigTest] bufferLimitBytes('X', '9999999999g') = " + cut);
+        assertEquals(Integer.MAX_VALUE, cut);
+    }
+
     @Test
     public void theTwoSizeSettersNormaliseAndTheDefaultsAreTwentyMegabytes() {
         CommonConfig config = new CommonConfig();

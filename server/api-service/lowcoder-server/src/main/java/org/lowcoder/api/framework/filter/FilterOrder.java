@@ -18,6 +18,7 @@ public enum FilterOrder {
     GLOBAL_CONTEXT(AFTER_PROXY_CHAIN), // currentOrgMember is set here, filters needing currentOrgMember should be placed after this filter
     QUERY_EXECUTE_HTTP_BODY_SIZE(AFTER_PROXY_CHAIN),
     PRICING_FEATURE(AFTER_PROXY_CHAIN),
+    REQUEST_BYTES_IN_FLIGHT(AFTER_PROXY_CHAIN),
     ;
 
 
