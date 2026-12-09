@@ -1,5 +1,5 @@
 import http from "http";
-import { constants as bufferConstants } from "buffer";
+import { constants as bufferConstants } from "node:buffer";
 import "./common/logger";
 import "express-async-errors";
 import express, { Response, Request, NextFunction, RequestHandler } from "express";
@@ -59,7 +59,7 @@ const MAX_TEXT_BODY_BYTES = bufferConstants.MAX_STRING_LENGTH;
 // what bodyParser.text decodes with when a request names no charset (its defaultCharset)
 const TEXT_DEFAULT_CHARSET = "utf-8";
 // api-service sends `text/plain;charset=UTF-8`; only these spellings of UTF-8 are taken for an encrypted body
-const ENCRYPTED_BODY_CHARSETS = ["utf-8", "utf8"];
+const ENCRYPTED_BODY_CHARSETS = new Set(["utf-8", "utf8"]);
 const UNSUPPORTED_CHARSET_STATUS = 415;
 // the largest JSON an encrypted request is certain to fit under the cap: the inverse of encryptedLimit's worst case
 const ENCRYPTED_JSON_SAFE_BYTES = Math.floor((MAX_TEXT_BODY_BYTES - ENCRYPTED_OVERHEAD_BYTES) / ENCRYPTED_HEX_FACTOR);
@@ -83,7 +83,7 @@ function textBodyCharset(req: Request): string {
 
 /** body-parser's own test for a request that has a body (type-is hasBody): it skips a request without one. */
 function hasBody(req: Request): boolean {
-  return req.headers["transfer-encoding"] !== undefined || !isNaN(Number(req.headers["content-length"]));
+  return req.headers["transfer-encoding"] !== undefined || !Number.isNaN(Number(req.headers["content-length"]));
 }
 
 function requestBodyParsers(limit: number): RequestHandler[] {
@@ -93,7 +93,7 @@ function requestBodyParsers(limit: number): RequestHandler[] {
     (req, res, next) => {
       if (req.headers["x-encrypted"]) {
         const charset = textBodyCharset(req);
-        if (hasBody(req) && !ENCRYPTED_BODY_CHARSETS.includes(charset)) {
+        if (hasBody(req) && !ENCRYPTED_BODY_CHARSETS.has(charset)) {
           // the shape body-parser uses for its own 415, so exposedClientErrorStatus passes it through
           return next(
             Object.assign(new Error(`unsupported charset "${charset.toUpperCase()}"`), {

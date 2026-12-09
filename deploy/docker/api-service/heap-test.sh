@@ -47,7 +47,7 @@ FAILED=0
 WORK_DIR=""
 
 cleanup() {
-    [ -n "$WORK_DIR" ] && rm -rf "$WORK_DIR"
+    [[ -n "$WORK_DIR" ]] && rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
 
@@ -58,14 +58,14 @@ log() {
 # report <status> <description> [details]
 report() {
     local status="$1" description="$2" details="${3:-}"
-    if [ "$status" = "$STATUS_PASS" ]; then
+    if [[ "$status" = "$STATUS_PASS" ]]; then
         PASSED=$((PASSED + 1))
         echo "  [${STATUS_PASS}] ${description}"
     else
         FAILED=$((FAILED + 1))
         echo "  [${STATUS_FAIL}] ${description}"
     fi
-    if [ -n "$details" ]; then
+    if [[ -n "$details" ]]; then
         echo "$details" | sed 's/^/           | /'
     fi
 }
@@ -90,7 +90,7 @@ EXIT_CODE=0
 # run_case <docker -e arguments...>: runs the start script, leaves its output in OUTPUT and its exit code in EXIT_CODE
 run_case() {
     local mounts=() start=(--entrypoint "$IMAGE_ENTRYPOINT") command=()
-    if [ -n "${HEAP_TEST_ENTRYPOINT:-}" ]; then
+    if [[ -n "${HEAP_TEST_ENTRYPOINT:-}" ]]; then
         # the image runs its script by its executable bit, which a mounted file may lack
         mounts=(-v "${HEAP_TEST_ENTRYPOINT}:${IMAGE_ENTRYPOINT}:ro")
         start=(--entrypoint /bin/bash)
@@ -117,35 +117,37 @@ flag_count() {
 }
 
 flag_once() {
-    [ "$(flag_count)" -eq 1 ]
+    [[ "$(flag_count)" -eq 1 ]]
 }
 
 # first_flag <value>: the first MaxRAMPercentage argument is the image's
 first_flag_is() {
-    [ "$(jvm_args | grep -- "^${FLAG}" | head -1)" = "${FLAG}$1" ]
+    local expected="$1"
+    [[ "$(jvm_args | grep -- "^${FLAG}" | head -1)" = "${FLAG}${expected}" ]]
 }
 
 # last_flag_is <value>
 last_flag_is() {
-    [ "$(jvm_args | grep -- "^${FLAG}" | tail -1)" = "${FLAG}$1" ]
+    local expected="$1"
+    [[ "$(jvm_args | grep -- "^${FLAG}" | tail -1)" = "${FLAG}${expected}" ]]
 }
 
 # heap_within <low percent> <high percent> (of the container memory, bounds in whole percent)
 heap_within_percent() {
-    local heap low high
+    local low_percent="$1" high_percent="$2" heap low high
     heap=$(max_memory)
-    [ -n "$heap" ] || return 1
-    low=$((CONTAINER_MEMORY_BYTES * $1 / 100))
-    high=$((CONTAINER_MEMORY_BYTES * $2 / 100))
-    [ "$heap" -gt "$low" ] && [ "$heap" -le "$high" ]
+    [[ -n "$heap" ]] || return 1
+    low=$((CONTAINER_MEMORY_BYTES * low_percent / 100))
+    high=$((CONTAINER_MEMORY_BYTES * high_percent / 100))
+    [[ "$heap" -gt "$low" ]] && [[ "$heap" -le "$high" ]]
 }
 
 # heap_within_mib <low> <high>
 heap_within_mib() {
-    local heap
+    local low_mib="$1" high_mib="$2" heap
     heap=$(max_memory)
-    [ -n "$heap" ] || return 1
-    [ "$heap" -ge $(($1 * MIB)) ] && [ "$heap" -le $(($2 * MIB)) ]
+    [[ -n "$heap" ]] || return 1
+    [[ "$heap" -ge $((low_mib * MIB)) ]] && [[ "$heap" -le $((high_mib * MIB)) ]]
 }
 
 # check <description> <command...>: passes when the command succeeds; the details are the probe lines of the run
@@ -161,11 +163,13 @@ $(echo "$OUTPUT" | tail -15)"
 }
 
 exit_code_is() {
-    [ "$EXIT_CODE" -eq "$1" ]
+    local expected="$1"
+    [[ "$EXIT_CODE" -eq "$expected" ]]
 }
 
 output_contains() {
-    echo "$OUTPUT" | grep -qF -- "$1"
+    local text="$1"
+    echo "$OUTPUT" | grep -qF -- "$text"
 }
 
 # the marker may appear only in the probe's own lines (the arguments the JVM got)
@@ -174,14 +178,15 @@ secret_is_not_printed() {
 }
 
 has_no_flag() {
-    [ "$(flag_count)" -eq 0 ]
+    [[ "$(flag_count)" -eq 0 ]]
 }
 
 # percentage_case <expected percent>: the flag is first and the only one, and the heap is at that percentage
 percentage_case() {
+    local percentage="$1"
     check "exactly one ${FLAG} argument" flag_once
-    check "the first heap flag is ${FLAG}$1" first_flag_is "$1"
-    check "the heap is at $1 % of the container memory" heap_within_percent $(($1 - HEAP_TOLERANCE_PERCENT)) "$1"
+    check "the first heap flag is ${FLAG}${percentage}" first_flag_is "$percentage"
+    check "the heap is at ${percentage} % of the container memory" heap_within_percent $((percentage - HEAP_TOLERANCE_PERCENT)) "$percentage"
 }
 
 log "image: ${IMAGE}, expected default: ${EXPECTED_DEFAULT_PERCENTAGE} %"
@@ -252,4 +257,4 @@ check "no other line prints it" secret_is_not_printed
 
 echo
 echo "passed: ${PASSED}, failed: ${FAILED}"
-[ "$FAILED" -eq 0 ]
+[[ "$FAILED" -eq 0 ]]
