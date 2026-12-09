@@ -60,6 +60,7 @@ readonly NODE_SIZE_FLOOR="52428800"      # 50 MiB
 readonly NODE_SIZE_FOR_30MB="63963136"   # 2 x 30 MiB + 1 MiB
 readonly NODE_SIZE_FOR_100M="210763776"  # 2 x 100 MiB + 1 MiB
 readonly SIXTY_MIB_IN_BYTES="62914560"
+readonly SIXTY_FOUR_MIB_IN_BYTES="67108864"
 readonly NODE_SIZE_FOR_60M="126877696"   # 2 x 60 MiB + 1 MiB
 
 # shellcheck source-path=SCRIPTDIR source=lib.sh
@@ -377,6 +378,19 @@ test_size_settings() {
         --set global.config.maxRequestSize=100mb --set global.config.nodeServiceMaxRequestSize=150mb
     check_eq "node-service request size as set" "150mb" "$(env_value "$out" "${RELEASE}-node-service" LOWCODER_MAX_REQUEST_SIZE)"
     check_eq "api-service request size unchanged" "100mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_SIZE)"
+
+    # a 0 (no limit) must reach the pods, so the key is rendered when it is set, not when it is truthy
+    check_eq "no request bytes in flight setting by default" "" \
+        "$(env_value "${WORK_DIR}/default.yaml" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_BYTES_IN_FLIGHT)"
+    check_render "render with request bytes in flight 0" "$out" --set global.config.maxRequestBytesInFlight=0
+    check_eq "a 0 reaches api-service" "0" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_BYTES_IN_FLIGHT)"
+    check_render "render with request bytes in flight 64mb" "$out" --set global.config.maxRequestBytesInFlight=64mb
+    check_eq "a size reaches api-service" "64mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_BYTES_IN_FLIGHT)"
+    values="${WORK_DIR}/numeric-in-flight.yaml"
+    printf 'global:\n  config:\n    maxRequestBytesInFlight: %s\n' "$SIXTY_FOUR_MIB_IN_BYTES" > "$values"
+    check_render "render with a numeric request bytes in flight" "$out" --values "$values"
+    check_eq "a number reaches api-service as a whole number" "$SIXTY_FOUR_MIB_IN_BYTES" \
+        "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_BYTES_IN_FLIGHT)"
 
     check_render_fails "unreadable request size" "global.config.maxRequestSize is not a size" --set global.config.maxRequestSize=lots
     check_render_fails "zero node-service request size" "global.config.nodeServiceMaxRequestSize is not a size" \

@@ -40,6 +40,10 @@ global:
     nodeServiceSalt: "lowcoder.org"
     maxQueryTimeout: 120
     maxRequestSize: "20mb"
+    # Most bytes of large query bodies (1 MiB and more) api-service takes at once; a query that does not fit is answered
+    # 503 with Retry-After: 5. Not set: an eighth of the api-service heap, at least maxRequestSize. 0: no limit. A size
+    # below maxRequestSize stops api-service from starting. One budget per api-service pod.
+    #maxRequestBytesInFlight:
     # Largest request node-service accepts (empty = twice maxRequestSize plus 1 MB, at least 50 MB).
     # node-service holds a request in memory, so raise nodeService.resources with it.
     # node-service never decodes more than 536,870,888 bytes of one request body into text: a larger body is
