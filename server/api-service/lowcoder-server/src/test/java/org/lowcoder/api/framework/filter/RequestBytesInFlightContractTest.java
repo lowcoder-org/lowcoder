@@ -55,7 +55,7 @@ class RequestBytesInFlightContractTest {
     private static final long MIB = 1024L * 1024;
     private static final long MAX_REQUEST_BYTES = 2 * MIB;
     private static final long LARGE_QUERY_BYTES = 2 * MIB;
-    private static final long SMALL_QUERY_BYTES = 512 * 1024;
+    private static final long SMALL_QUERY_BYTES = 512L * 1024;
     private static final String REQUEST_SIZE_PROPERTY = "common.max-query-request-size";
     private static final String REQUEST_SIZE = "2m";
     private static final String IN_FLIGHT_PROPERTY = "common.max-request-bytes-in-flight";
