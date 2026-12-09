@@ -6615,6 +6615,7 @@ __metadata:
     base64-arraybuffer: ^1.0.2
     bluebird: ^3.7.2
     commander: ^10.0.0
+    content-type: ~1.0.5
     copyfiles: ^2.4.1
     cors: ^2.8.5
     dynamodb-data-types: ^4.0.1

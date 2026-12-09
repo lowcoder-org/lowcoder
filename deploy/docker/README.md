@@ -224,7 +224,7 @@ Image can be configured by setting environment variables.
 | `LOWCODER_PGID`                 | ID of group of the user running services.                           | `9001`                                                  |
 | `LOWCODER_API_SERVICE_URL`      | Lowcoder API service URL                                            | `http://localhost:8080`                                 |
 | `LOWCODER_NODE_SERVICE_SECRET`      | Secret used for encrypting communication between API service and Node service - CHANGE IT! |                                    |
-| `LOWCODER_MAX_REQUEST_SIZE` | Largest request node-service accepts, held in memory; `/runJs` and `/batchRunJs` never take a request above 5 MB before encryption | `50m` |
+| `LOWCODER_MAX_REQUEST_SIZE` | Largest request node-service accepts, held in memory; `/runJs` and `/batchRunJs` never take a request above 5 MB before encryption. node-service never decodes more than 536,870,888 bytes of one request body into text; a larger body is read to its end, discarded and answered 413, so an encrypted query above about 256 MiB is refused whatever this value | `50m` |
 | `LOWCODER_NODE_SERVICE_SALT`        | Salt used for encrypting communication between API service and Node service   - CHANGE IT! |                                    |
 
 ## Building web frontend image
