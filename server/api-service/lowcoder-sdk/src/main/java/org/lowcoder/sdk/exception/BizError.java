@@ -22,6 +22,7 @@ public enum BizError {
     REQUEST_THROTTLED(429, 5009),
     SERVER_NOT_READY(503, 5010),
     REDIRECT(302, 5011),
+    TOO_MANY_LARGE_REQUESTS(503, 5012),
 
 
     // ORG related, code range 5100 - 5149
