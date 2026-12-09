@@ -47,7 +47,7 @@ import reactor.core.publisher.Sinks;
 
 /**
  * {@link RequestBytesInFlightFilter} in front of the production {@link QueryController} and codecs, with the query
- * services mocked: a held 2 MiB query fills the budget, and the answers of the next ones are read from the wire.
+ * services mocked: a held 2 MiB query fills the budget, and the answers of the next ones are read from the Spring test client (status, headers and body of the response, not the socket).
  * Limit: the security chain is absent; the CORS case stands in for it at its order.
  */
 class RequestBytesInFlightContractTest {

@@ -115,4 +115,20 @@ class EncryptionServiceImplTest {
         assertThrows(IllegalArgumentException.class, () -> EncryptionServiceImpl.hexLength(fits + 1L));
         assertThrows(IllegalArgumentException.class, () -> EncryptionServiceImpl.hexLength(Integer.MAX_VALUE));
     }
+
+    @Test
+    void encryptedLengthIsTheLengthOfTheHexThatEncryptionGives() {
+        for (int plain : new int[] {1, 15, 16, 17, 31, 32, 1000}) {
+            long bytes = encryptionService.encryptBytesForNodeServer(new byte[plain]).length / 2L;
+            System.out.println("[EncryptionServiceImplTest] plain=" + plain + " encrypted bytes=" + bytes
+                    + " encryptedLength=" + EncryptionServiceImpl.encryptedLength(plain));
+            assertEquals(bytes, EncryptionServiceImpl.encryptedLength(plain));
+        }
+    }
+
+    @Test
+    void anOversizedPlaintextIsRefusedBeforeAnythingIsAllocated() {
+        long tooLong = EncryptionServiceImpl.MAX_HEX_BYTES / 2L;
+        assertThrows(IllegalArgumentException.class, () -> EncryptionServiceImpl.hexLength(EncryptionServiceImpl.encryptedLength(tooLong)));
+    }
 }

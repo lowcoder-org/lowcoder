@@ -22,6 +22,7 @@ public class EncryptionServiceImpl implements EncryptionService {
     /** The digits of {@link #lowerCaseHex}, as Spring's {@code Hex} writes them. */
     private static final byte[] HEX_DIGITS = "0123456789abcdef".getBytes(US_ASCII);
     private static final int HEX_DIGITS_PER_BYTE = 2;
+    private static final int AES_BLOCK_BYTES = 16;
     private static final int NIBBLE_BITS = 4;
     private static final int NIBBLE_MASK = 0xF;
     /** The largest array a JVM reliably allocates. */
@@ -61,7 +62,14 @@ public class EncryptionServiceImpl implements EncryptionService {
         if (bytesEncryptorForNodeServer == null) {
             throw new IllegalStateException("the node-service encryption key is not configured");
         }
+        // refuse before Spring allocates the ciphertext and the array that joins it to the IV
+        hexLength(encryptedLength(plaintext.length));
         return lowerCaseHex(bytesEncryptorForNodeServer.encrypt(plaintext));
+    }
+
+    /** The bytes of IV followed by AES-CBC ciphertext with PKCS#5 padding (one to sixteen padding bytes) for {@code plaintextBytes}. */
+    static long encryptedLength(long plaintextBytes) {
+        return AES_BLOCK_BYTES + (plaintextBytes / AES_BLOCK_BYTES + 1) * AES_BLOCK_BYTES;
     }
 
     /** The length of the hex of {@code bytes} bytes; computed in {@code long}, as twice an {@code int} can overflow. */
