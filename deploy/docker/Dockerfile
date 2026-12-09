@@ -17,7 +17,6 @@ COPY server/api-service/lowcoder-server/src/main/resources/application.yaml /low
 # Add bootstrapfile
 COPY deploy/docker/api-service/entrypoint.sh /lowcoder/api-service/entrypoint.sh
 COPY deploy/docker/api-service/init.sh /lowcoder/api-service/init.sh
-ENV JAVA_OPTS="-Xmx2G -Xms512M"
 RUN chmod +x /lowcoder/api-service/*.sh
 
 ##
@@ -436,6 +435,9 @@ RUN mkdir -p /lowcoder/assets/ && chown lowcoder:lowcoder /lowcoder/assets/
 
 # Add lowcoder api-service
 COPY --chown=lowcoder:lowcoder --from=lowcoder-ce-api-service /lowcoder/api-service /lowcoder/api-service
+# The all-in-one container shares its memory with the other services: the api-service JVM takes a quarter of it.
+# Not a LOWCODER_* name, so the entrypoint loader never touches it; LOWCODER_API_SERVICE_HEAP_PERCENTAGE overrides it.
+ENV API_SERVICE_DEFAULT_HEAP_PERCENTAGE=25
 RUN mkdir -p /lowcoder/plugins/ && chown lowcoder:lowcoder /lowcoder/plugins/
 
 # Add lowcoder node-service
