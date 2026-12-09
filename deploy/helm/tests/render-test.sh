@@ -400,6 +400,28 @@ test_urls_and_resources() {
         "$(field "$out" Deployment "${RELEASE}-proxy-service" '.spec.template.spec.containers[0].resources.limits.memory')"
 }
 
+test_heap_percentage() {
+    log "api-service heap percentage"
+    local out="${WORK_DIR}/heap.yaml"
+    check_eq "no heap percentage by default" "" \
+        "$(env_value "${WORK_DIR}/default.yaml" "${RELEASE}-api-service" LOWCODER_API_SERVICE_HEAP_PERCENTAGE)"
+    check_render "render with a heap percentage" "$out" --set apiService.heapPercentage=70
+    check_eq "heap percentage reaches api-service" "70" \
+        "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_API_SERVICE_HEAP_PERCENTAGE)"
+
+    check_render "render with heap percentage 0" "$out" --set apiService.heapPercentage=0
+    check_eq "a 0 reaches api-service, whose start script refuses it" "0" \
+        "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_API_SERVICE_HEAP_PERCENTAGE)"
+    check_render "render with an empty heap percentage" "$out" --set-string apiService.heapPercentage=
+    check_eq "an empty heap percentage is not rendered" "" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_API_SERVICE_HEAP_PERCENTAGE)"
+
+    local values="${WORK_DIR}/numeric-heap.yaml"
+    printf 'apiService:\n  heapPercentage: 70\n' > "$values"
+    check_render "render with a heap percentage from a values file" "$out" --values "$values"
+    check_eq "heap percentage from a values file is a whole number" "70" \
+        "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_API_SERVICE_HEAP_PERCENTAGE)"
+}
+
 require_commands helm kubeconform yq
 
 prepare_chart
@@ -412,6 +434,7 @@ test_redis
 test_mongodb
 test_false_and_zero
 test_size_settings
+test_heap_percentage
 test_urls_and_resources
 
 print_result
