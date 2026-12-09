@@ -1,6 +1,5 @@
 package org.lowcoder.domain.plugin.client;
 import tools.jackson.databind.json.JsonMapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.collections4.MapUtils;
@@ -17,8 +16,11 @@ import org.lowcoder.sdk.exception.ServerException;
 import org.lowcoder.sdk.models.DatasourceTestResult;
 import org.lowcoder.sdk.models.QueryExecutionResult;
 import org.lowcoder.sdk.webclient.JacksonClientCodecs;
+import org.lowcoder.sdk.webclient.RequestBodyReleasingFilter;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.client.reactive.ClientHttpConnector;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.ExchangeStrategies;
@@ -38,7 +40,6 @@ import static org.lowcoder.sdk.constants.GlobalContext.REQUEST;
 import tools.jackson.databind.ObjectMapper;
 
 @Slf4j
-@RequiredArgsConstructor
 @Component
 public class DatasourcePluginClient implements NodeServerClient {
 
@@ -50,14 +51,44 @@ public class DatasourcePluginClient implements NodeServerClient {
             })
             .build();
 
-    private static final WebClient WEB_CLIENT = WebClient.builder()
-            .exchangeStrategies(EXCHANGE_STRATEGIES)
-            .build();
+    /** The client of production: the default connector, so the pool shared by the process's default WebClients. */
+    private static final WebClient WEB_CLIENT = nodeServiceWebClient(null);
 
     private final CommonConfigHelper commonConfigHelper;
     private final CommonConfig commonConfig;
     private final NodeServerHelper nodeServerHelper;
     private final EncryptionService encryptionService;
+    private final WebClient webClient;
+
+    @Autowired
+    public DatasourcePluginClient(CommonConfigHelper commonConfigHelper, CommonConfig commonConfig,
+            NodeServerHelper nodeServerHelper, EncryptionService encryptionService) {
+        this(commonConfigHelper, commonConfig, nodeServerHelper, encryptionService, WEB_CLIENT);
+    }
+
+    /** For tests that need the client's own connection pool (see {@link #nodeServiceWebClient}). */
+    DatasourcePluginClient(CommonConfigHelper commonConfigHelper, CommonConfig commonConfig,
+            NodeServerHelper nodeServerHelper, EncryptionService encryptionService, WebClient webClient) {
+        this.commonConfigHelper = commonConfigHelper;
+        this.commonConfig = commonConfig;
+        this.nodeServerHelper = nodeServerHelper;
+        this.encryptionService = encryptionService;
+        this.webClient = webClient;
+    }
+
+    /**
+     * The WebClient of every call to node-service: the exchange strategies of this class and the
+     * {@link RequestBodyReleasingFilter}. A {@code null} {@code connector} keeps the default one (and its shared pool).
+     */
+    static WebClient nodeServiceWebClient(ClientHttpConnector connector) {
+        WebClient.Builder builder = WebClient.builder()
+                .exchangeStrategies(EXCHANGE_STRATEGIES)
+                .filter(RequestBodyReleasingFilter.INSTANCE);
+        if (connector != null) {
+            builder.clientConnector(connector);
+        }
+        return builder.build();
+    }
 
     private static final String PLUGINS_PATH = "plugins";
     private static final String RUN_PLUGIN_QUERY = "runPluginQuery";
@@ -80,7 +111,7 @@ public class DatasourcePluginClient implements NodeServerClient {
             return Mono.just(Collections.emptyList());
         }
         return getAcceptLanguage()
-                .flatMap(language -> WEB_CLIENT
+                .flatMap(language -> webClient
                         .post()
                         .uri(nodeServerHelper.createUri(GET_PLUGIN_DYNAMIC_CONFIG))
                         .header(HttpHeaders.ACCEPT_LANGUAGE, language)
@@ -120,7 +151,7 @@ public class DatasourcePluginClient implements NodeServerClient {
             return Flux.empty();
         }
         return getAcceptLanguage()
-                .flatMap(language -> WEB_CLIENT
+                .flatMap(language -> webClient
                         .get()
                         .uri(nodeServerHelper.createUri(PLUGINS_PATH))
                         .header(HttpHeaders.ACCEPT_LANGUAGE, language)
@@ -157,7 +188,7 @@ public class DatasourcePluginClient implements NodeServerClient {
 
                         boolean encryptionEnabled = !(commonConfig.getJsExecutor().getPassword().isEmpty() || commonConfig.getJsExecutor().getSalt().isEmpty());
                         Object payload;
-                        WebClient.RequestBodySpec requestSpec = WEB_CLIENT
+                        WebClient.RequestBodySpec requestSpec = webClient
                                 .post()
                                 .uri(nodeServerHelper.createUri(RUN_PLUGIN_QUERY))
                                 .header(HttpHeaders.ACCEPT_LANGUAGE, language);
@@ -191,7 +222,7 @@ public class DatasourcePluginClient implements NodeServerClient {
     @SuppressWarnings("unchecked")
     public Mono<DatasourceTestResult> test(String pluginName, Object datasourceConfig) {
         return getAcceptLanguage()
-                .flatMap(language -> WEB_CLIENT
+                .flatMap(language -> webClient
                         .post()
                         .uri(nodeServerHelper.createUri(VALIDATE_PLUGIN_DATA_SOURCE_CONFIG))
                         .header(HttpHeaders.ACCEPT_LANGUAGE, language)
