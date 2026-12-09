@@ -1,4 +1,5 @@
 import http from "http";
+import { constants as bufferConstants } from "buffer";
 import "./common/logger";
 import "express-async-errors";
 import express, { Response, Request, NextFunction, RequestHandler } from "express";
@@ -10,6 +11,7 @@ import apiRouter from "./routes/apiRouter";
 import systemRouter from "./routes/systemRouter";
 import cors, { CorsOptions } from "cors";
 import bodyParser from "body-parser";
+import contentType from "content-type";
 import { createMarketplaceRenderHandler } from "./services/marketplacePreview";
 collectDefaultMetrics();
 
@@ -49,15 +51,60 @@ function encryptedLimit(limit: number): number {
   return ENCRYPTED_HEX_FACTOR * limit + ENCRYPTED_OVERHEAD_BYTES;
 }
 
+// Every parser joins the body into one string as it arrives. A string longer than V8 allows throws inside a stream
+// handler and ends the process, so no parser may take more bytes than one string can hold. That bounds the string only
+// for charsets that never decode a byte to more than one UTF-16 unit: the JSON and urlencoded parsers accept only such
+// charsets, and the encrypted text parser is held to UTF-8 below.
+const MAX_TEXT_BODY_BYTES = bufferConstants.MAX_STRING_LENGTH;
+// what bodyParser.text decodes with when a request names no charset (its defaultCharset)
+const TEXT_DEFAULT_CHARSET = "utf-8";
+// api-service sends `text/plain;charset=UTF-8`; only these spellings of UTF-8 are taken for an encrypted body
+const ENCRYPTED_BODY_CHARSETS = ["utf-8", "utf8"];
+const UNSUPPORTED_CHARSET_STATUS = 415;
+// the largest JSON an encrypted request is certain to fit under the cap: the inverse of encryptedLimit's worst case
+const ENCRYPTED_JSON_SAFE_BYTES = Math.floor((MAX_TEXT_BODY_BYTES - ENCRYPTED_OVERHEAD_BYTES) / ENCRYPTED_HEX_FACTOR);
+
+/** `limit`, but never more than one string can hold. */
+function textBodyLimit(limit: number): number {
+  return Math.min(limit, MAX_TEXT_BODY_BYTES);
+}
+
+/**
+ * The charset bodyParser.text decodes `req` with: body-parser's own rule (lib/types/text.js getCharset), the charset
+ * parameter as content-type parses it, lower case, or the default when there is none or the header does not parse.
+ */
+function textBodyCharset(req: Request): string {
+  try {
+    return (contentType.parse(req).parameters.charset || "").toLowerCase() || TEXT_DEFAULT_CHARSET;
+  } catch {
+    return TEXT_DEFAULT_CHARSET;
+  }
+}
+
+/** body-parser's own test for a request that has a body (type-is hasBody): it skips a request without one. */
+function hasBody(req: Request): boolean {
+  return req.headers["transfer-encoding"] !== undefined || !isNaN(Number(req.headers["content-length"]));
+}
+
 function requestBodyParsers(limit: number): RequestHandler[] {
   return [
-    express.urlencoded({ extended: false, limit }),
+    express.urlencoded({ extended: false, limit: textBodyLimit(limit) }),
     /** Custom middleware: use raw body for encrypted requests */
     (req, res, next) => {
       if (req.headers["x-encrypted"]) {
-        bodyParser.text({ type: "*/*", limit: encryptedLimit(limit) })(req, res, next);
+        const charset = textBodyCharset(req);
+        if (hasBody(req) && !ENCRYPTED_BODY_CHARSETS.includes(charset)) {
+          // the shape body-parser uses for its own 415, so exposedClientErrorStatus passes it through
+          return next(
+            Object.assign(new Error(`unsupported charset "${charset.toUpperCase()}"`), {
+              status: UNSUPPORTED_CHARSET_STATUS,
+              expose: true,
+            })
+          );
+        }
+        bodyParser.text({ type: "*/*", limit: textBodyLimit(encryptedLimit(limit)) })(req, res, next);
       } else {
-        bodyParser.json({ limit })(req, res, next);
+        bodyParser.json({ limit: textBodyLimit(limit) })(req, res, next);
       }
     },
   ];
@@ -68,7 +115,7 @@ router.post(RUN_JS_ROUTES, ...requestBodyParsers(Math.min(RUN_JS_MAX_REQUEST_SIZ
 router.use(...requestBodyParsers(MAX_REQUEST_SIZE_BYTES));
 
 /** Takes care of JSON data */
-router.use(express.json({ limit: MAX_REQUEST_SIZE_BYTES }));
+router.use(express.json({ limit: textBodyLimit(MAX_REQUEST_SIZE_BYTES) }));
 
 /** RULES OF OUR API */
 
@@ -141,6 +188,13 @@ router.use((req, res, next) => {
 /** Server */
 const httpServer = http.createServer(router);
 const PORT = process.env.NODE_SERVICE_PORT ?? 6060;
+if (encryptedLimit(MAX_REQUEST_SIZE_BYTES) > MAX_TEXT_BODY_BYTES) {
+  logger.warn(
+    `LOWCODER_MAX_REQUEST_SIZE allows an encrypted body above ${MAX_TEXT_BODY_BYTES} bytes, the longest string V8 holds: ` +
+      `bodies are cut there and refused with 413. A query with at least ${ENCRYPTED_JSON_SAFE_BYTES.toLocaleString("en-US")} bytes ` +
+      `of JSON is certain to fit.`
+  );
+}
 httpServer.listen(PORT, () => logger.info(`The server is running on port: ${PORT}`));
 
 /**

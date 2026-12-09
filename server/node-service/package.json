@@ -55,6 +55,7 @@
     "axios": "^1.22.0",
     "base64-arraybuffer": "^1.0.2",
     "bluebird": "^3.7.2",
+    "content-type": "~1.0.5",
     "cors": "^2.8.5",
     "dynamodb-data-types": "^4.0.1",
     "express": "^4.22.3",
