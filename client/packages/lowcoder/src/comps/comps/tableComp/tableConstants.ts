@@ -11,3 +11,10 @@ export const EMPTY_ROW_KEY = 'empty_row';
  * an expression first reads it, and until then any caller could write into the object every column shares.
  */
 export const EMPTY_ROW: Readonly<Record<string, never>> = Object.freeze({});
+
+/** The "configure expanded view" modal is at least this share of the viewport wide: it holds a whole canvas to edit. */
+export const EXPAND_MODAL_MIN_VIEWPORT_WIDTH = "75vw";
+
+/** Width of the "configure expanded view" modal: 75% of the viewport, or the table's own width when that is larger. */
+export const expandModalWidth = (tableWidth?: number): string =>
+  tableWidth ? `max(${EXPAND_MODAL_MIN_VIEWPORT_WIDTH}, ${tableWidth}px)` : EXPAND_MODAL_MIN_VIEWPORT_WIDTH;
