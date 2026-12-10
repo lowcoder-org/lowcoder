@@ -129,6 +129,21 @@ export class EditorPage {
   }
 
   /**
+   * Like `dragFromInsertPanel`, but drops onto `target` (a grid other than the canvas, e.g. the one inside a modal) at
+   * `position` relative to it. The same retry applies.
+   */
+  async dragFromInsertPanelTo(compType: string, searchText: string, target: Locator, position: { x: number; y: number }): Promise<void> {
+    await this.page.getByRole("tab", { name: "Insert" }).click();
+    const source = this.page.getByTestId(`insert-comp-${compType}`).first();
+    await expect(target).toBeVisible();
+    await expect(async () => {
+      await this.page.getByRole("textbox", { name: "Search Components or Modules" }).fill(searchText);
+      await expect(source).toBeVisible({ timeout: INSERT_PANEL_ATTEMPT_TIMEOUT_MS });
+      await source.dragTo(target, { targetPosition: position, timeout: INSERT_PANEL_ATTEMPT_TIMEOUT_MS });
+    }).toPass({ timeout: INSERT_PANEL_TIMEOUT_MS });
+  }
+
+  /**
    * Selects a component through the "Active Components" list on the left (the tree item named like the component),
    * then waits until the right panel shows that name. Clicking the component on the canvas does not work for module
    * instances: `canvasItemNamed` and `canvasItems("module")` both timed out on a click. Pressing Escape first is not
