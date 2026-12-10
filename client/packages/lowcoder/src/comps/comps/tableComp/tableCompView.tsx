@@ -28,7 +28,7 @@ import { TableSummary } from "./tableSummaryComp";
 import { ThemeContext } from "@lowcoder-ee/comps/utils/themeContext";
 import { useUpdateEffect } from "react-use";
 import { ResizeableTable } from "./ResizeableTable";
-import { EMPTY_ROW_KEY } from "./tableConstants";
+import { EMPTY_ROW_KEY, expandModalWidth } from "./tableConstants";
 import { BackgroundWrapper, TableWrapper } from "./tableStyles";
 import {
   useTableMode,
@@ -436,7 +436,7 @@ export const TableCompView = React.memo((props: {
               scroll={scrollConfig.scroll}
               virtual={scrollConfig.virtual}
             />
-            <SlotConfigContext.Provider value={{ modalWidth: width && Math.max(width, 300) }}>
+            <SlotConfigContext.Provider value={{ modalWidth: expandModalWidth(width) }}>
               {expansion.expandModalView}
             </SlotConfigContext.Provider>
           </TableWrapper>
