@@ -8,7 +8,9 @@ import { PropertyPanel } from "../../src/pages/PropertyPanel";
 
 /**
  * Issue #2219: the "Configure Expanded View" modal of a table closed whenever a component was added to it, removed from it
- * or one of its properties was changed, and it was as narrow as the table. The modal is `ModalConfigView`
+ * or one of its properties was changed, and its width did not fit the editor: it was as wide as the table, then 75% of the window,
+ * which is wider than the space between the side panels, so the modal was cut off at the edges of the canvas container
+ * (`CanvasContainer` has `contain: paint`). It fills the container. The modal is `ModalConfigView`
  * (`client/packages/lowcoder/src/comps/controls/slotControl.tsx`); its open state lives in the slot's per-row instance, which
  * `withMultiContext` replaced by the template on every edit of the expanded view.
  */
@@ -18,9 +20,9 @@ const SEEDED_TEXT_NAME = "expandedText";
 const SEEDED_TEXT_ID = "e2e-expanded-text";
 const SEEDED_TEXT = "before";
 const EDITED_TEXT = "after";
-/** The modal is at least this share of the viewport wide (the issue asks for 75%). */
-const MODAL_MIN_VIEWPORT_SHARE = 0.75;
-/** Pixels the measured width may fall short of the share: the box is rounded to whole pixels. */
+/** The container the editor draws overlays into (`CanvasContainerID`, client/packages/lowcoder/src/constants/domLocators.ts). */
+const CANVAS_CONTAINER = "#__canvas_container__";
+/** Pixels the measured boxes may differ: they are rounded to whole pixels. */
 const WIDTH_ROUNDING_PX = 2;
 /** Where in the modal's grid a component is dropped. */
 const DROP_IN_MODAL = { x: 60, y: 120 } as const;
@@ -50,18 +52,27 @@ async function openConfigureModal(page: Page, appId: string): Promise<EditorPage
   return editor;
 }
 
-test("the expanded view modal is at least 75% of the screen wide (#2219)", async ({ page, apiUser }) => {
+test("the expanded view modal fills the canvas container and fits between the side panels (#2219)", async ({ page, apiUser }) => {
   const { appId } = await createApp(page.request, { orgId: apiUser.orgId, name: "e2e-expanded-width", dsl: appDsl([expandableTable([])]) });
   await openConfigureModal(page, appId);
-
-  const viewportWidth = page.viewportSize()!.width;
+  const container = page.locator(CANVAS_CONTAINER);
+  const modal = page.locator(`${MODAL} .ant-modal-content`);
+  /** left and right edge of the modal and of the container, and the width of the container */
+  const measure = async () => {
+    const [m, c] = await Promise.all([modal.boundingBox(), container.boundingBox()]);
+    return { m: m!, c: c! };
+  };
 
   // antd scales the modal up from a small size when it opens; a box measured during that animation is smaller than the final one
   await expect
-    .poll(async () => (await page.locator(`${MODAL} .ant-modal-content`).boundingBox())?.width ?? 0, {
-      message: "the modal's width in pixels once it has opened",
-    })
-    .toBeGreaterThanOrEqual(viewportWidth * MODAL_MIN_VIEWPORT_SHARE - WIDTH_ROUNDING_PX);
+    .poll(async () => {
+      const { m, c } = await measure();
+      return c.width - m.width;
+    }, { message: "the container's width minus the modal's width, in pixels, once the modal has opened" })
+    .toBeLessThanOrEqual(WIDTH_ROUNDING_PX);
+  const { m, c } = await measure();
+  expect(m.x, "the modal starts at or after the container's left edge").toBeGreaterThanOrEqual(c.x - WIDTH_ROUNDING_PX);
+  expect(m.x + m.width, "the modal ends at or before the container's right edge").toBeLessThanOrEqual(c.x + c.width + WIDTH_ROUNDING_PX);
 });
 
 test("the expanded view modal stays open while a component is added to it (#2219)", async ({ page, apiUser }) => {

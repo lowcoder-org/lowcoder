@@ -12,9 +12,9 @@ export const EMPTY_ROW_KEY = 'empty_row';
  */
 export const EMPTY_ROW: Readonly<Record<string, never>> = Object.freeze({});
 
-/** The "configure expanded view" modal is at least this share of the viewport wide: it holds a whole canvas to edit. */
-export const EXPAND_MODAL_MIN_VIEWPORT_WIDTH = "75vw";
-
-/** Width of the "configure expanded view" modal: 75% of the viewport, or the table's own width when that is larger. */
-export const expandModalWidth = (tableWidth?: number): string =>
-  tableWidth ? `max(${EXPAND_MODAL_MIN_VIEWPORT_WIDTH}, ${tableWidth}px)` : EXPAND_MODAL_MIN_VIEWPORT_WIDTH;
+/**
+ * Width of the "configure expanded view" modal: the whole canvas container. The container has `contain: paint`
+ * (`CanvasContainer` in gridLayoutComp/canvasView.tsx), so the modal's wrap is sized to it, not to the window: a width in
+ * `vw` is wider than the space between the side panels of the editor and is cut off at the container's edges.
+ */
+export const EXPAND_MODAL_WIDTH = "100%";

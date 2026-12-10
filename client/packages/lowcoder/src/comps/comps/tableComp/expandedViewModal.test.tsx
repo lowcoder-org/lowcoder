@@ -3,7 +3,6 @@ import { evalAndReduce } from "comps/utils";
 import { addMapChildAction } from "comps/generators/sameTypeMap";
 import { changeValueAction, multiChangeAction } from "lowcoder-core";
 import { TableComp } from "./tableComp";
-import { expandModalWidth } from "./tableConstants";
 
 // Issue #2219: the "configure expanded view" modal of a table closed on every edit made inside it.
 
@@ -96,14 +95,5 @@ describe("component properties edited inside the expanded view modal (#2219)", (
     // the property change landed, so an open modal is not a result of the edit being dropped
     expect(table.itemChild(ITEM_KEY, "text").toJsonValue()).toEqual(EDITED_TEXT);
     expect(table.isModalOpen()).toBe(true);
-  });
-});
-
-describe("expandModalWidth", () => {
-  test("is 75% of the viewport, or the table width when that is larger", () => {
-    expect(expandModalWidth(undefined)).toBe("75vw");
-    expect(expandModalWidth(0)).toBe("75vw");
-    expect(expandModalWidth(300)).toBe("max(75vw, 300px)");
-    expect(expandModalWidth(2400)).toBe("max(75vw, 2400px)");
   });
 });
