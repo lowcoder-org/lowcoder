@@ -93,6 +93,28 @@ export class PropertyPanel {
   }
 
   /**
+   * Opens the settings popover of a column of the selected table by its entry in the Columns list of the right panel. The
+   * entry has no role or test id and its title can occur in the Data field too (`name: 'first'`), so the last exact match,
+   * which is the list entry because the list comes after the Data field, is clicked.
+   */
+  async openColumnSettings(title: string): Promise<void> {
+    await this.page.locator(".cypress-right-content").getByText(title, { exact: true }).last().click();
+    await expect(this.page.getByText("Column Type", { exact: true }), "the column's settings are open").toBeVisible();
+  }
+
+  /** Picks a type in the "Column Type" select of the open column settings, and waits until the select shows it. */
+  async chooseColumnType(typeLabel: string): Promise<void> {
+    const select = this.page
+      .locator("div")
+      .filter({ has: this.page.getByText("Column Type", { exact: true }) })
+      .locator(".ant-select")
+      .last();
+    await select.click();
+    await this.visibleDropdown.getByText(typeLabel, { exact: true }).click();
+    await expect(select, `the column type is now ${typeLabel}`).toContainText(typeLabel);
+  }
+
+  /**
    * Opens the select of the property with this label and returns the texts of its options, in order. The select and its
    * options are found by antd's classes: its `option` roles are an accessibility shim that holds only the options around
    * the active one, and the property row has no role or test id. The row is the innermost `div` that holds both the label

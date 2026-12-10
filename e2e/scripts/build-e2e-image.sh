@@ -13,9 +13,15 @@
 ## Environment:
 ##   BASE_IMAGE   image to start from (default lowcoderorg/lowcoder-ce:3.0.0)
 ##   TARGET_IMAGE image to create (default lowcoderorg/lowcoder-ce:3.0.0-e2e, the default of run-in-docker.sh)
-##   CLIENT_REF   git ref whose client/ is built (default 3.0.0, the release tag; it must exist locally)
+##   CLIENT_REF   git ref whose client/ is built (default 3.0.0, the release tag; it must exist locally). A ref is a commit:
+##                for a working tree with uncommitted changes, `git stash create` prints a commit of it without touching the tree.
+##   APPLY_HOOKS_PATCH  1 (default) applies e2e/client-hooks.patch to the exported client; 0 skips it, for a ref that holds the
+##                testability hooks itself (the dev branch does: the patch no longer applies to it). With 0 the script checks
+##                that the hooks are there and stops when they are not. For such a ref also give BASE_IMAGE a server of the
+##                same branch, e.g. the newest dev e2e image, because the default base is the 3.0.0 server.
 ##
-## Steps: export client/ of CLIENT_REF with `git archive` to a temporary directory, apply e2e/client-hooks.patch, run
+## Steps: export client/ of CLIENT_REF with `git archive` to a temporary directory, apply e2e/client-hooks.patch (unless
+## APPLY_HOOKS_PATCH=0), run
 ## `yarn --immutable && yarn build` there in a node container (the Dockerfile's client build stage, same node image
 ## and build arguments), then `docker build` a layer that replaces /lowcoder/client of the base image with the built
 ## client. Takes several minutes.
@@ -48,6 +54,12 @@ readonly CLIENT_BUILD_SUBDIR="packages/lowcoder/build"
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPO_DIR="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
 readonly HOOKS_PATCH="$SCRIPT_DIR/../client-hooks.patch"
+readonly APPLY_HOOKS_PATCH="${APPLY_HOOKS_PATCH:-1}"
+# Where the hooks of the patch are in the client; a ref that skips the patch must hold them (client-hooks.patch)
+readonly HOOK_MARKERS=(
+    "client/packages/lowcoder/src/pages/editor/appEditorInternal.tsx:data-editor-ready"
+    "client/packages/lowcoder/src/layout/gridItem.tsx:data-comp-name"
+)
 readonly WORK_DIR="$(mktemp -d)"
 readonly BUILD_CONTAINER="lowcoder-e2e-image-$$"
 
@@ -63,9 +75,24 @@ cleanup() {
 }
 trap cleanup EXIT
 
-log "Exporting client/ of $CLIENT_REF and applying $HOOKS_PATCH"
+case "$APPLY_HOOKS_PATCH" in
+    1) log "Exporting client/ of $CLIENT_REF and applying $HOOKS_PATCH" ;;
+    0) log "Exporting client/ of $CLIENT_REF (APPLY_HOOKS_PATCH=0: the hooks patch is not applied)" ;;
+    *) echo "ERROR: APPLY_HOOKS_PATCH must be 1 or 0, not '$APPLY_HOOKS_PATCH'" >&2; exit 1 ;;
+esac
 git -C "$REPO_DIR" archive "$CLIENT_REF" client | tar -C "$WORK_DIR" -xf -
-patch -p1 -d "$WORK_DIR" < "$HOOKS_PATCH"
+if [ "$APPLY_HOOKS_PATCH" = "1" ]; then
+    patch -p1 -d "$WORK_DIR" < "$HOOKS_PATCH"
+else
+    for entry in "${HOOK_MARKERS[@]}"; do
+        file="${entry%%:*}"
+        marker="${entry#*:}"
+        grep -q -- "$marker" "$WORK_DIR/$file" || {
+            echo "ERROR: $CLIENT_REF has no testability hook '$marker' in $file: run with APPLY_HOOKS_PATCH=1, or use a ref that holds the hooks" >&2
+            exit 1
+        }
+    done
+fi
 
 log "Building the client with $NODE_IMAGE (several minutes)"
 docker run --rm --name "$BUILD_CONTAINER" -v "$WORK_DIR/client":/lowcoder-client -w /lowcoder-client \

@@ -367,6 +367,8 @@ Evidence of the bug-fix branch (2026-11-29, one machine, no result files committ
 | File | Proves | Tags | Tests |
 |---|---|---|---|
 | editor/edit-property.spec.ts | a property edit is shown, saved, survives a reload | @core | 1 |
+| editor/table-expanded-view.spec.ts | #2219: the "Configure Expanded View" modal is at least 75% of the viewport wide and stays open while a component is added to it or a property of one in it is changed | none | 3 |
+| editor/table-column-type.spec.ts | a column's new type reaches the row whose cell was edited before | none | 1 |
 | editor/rename-component.spec.ts | rename on canvas, in the saved app, after reload | @core | 1 |
 | editor/move-resize.spec.ts | drag and resize handle are saved | @core | 2 |
 | editor/js-query.spec.ts | a JS query written in the editor runs | @core | 1 |
@@ -445,6 +447,7 @@ Evidence of the bug-fix branch (2026-11-29, one machine, no result files committ
 | components/overlays.spec.ts | S9 modal, drawer, toast, tour; the toast's notification id in its close event and from `show()`, one close event per `close(id)`, the six placements of the property panel (D-125, fixed on this branch); the Markdown text format, sanitised, and its select (D-126, fixed on this branch) | none (the seven carry the `defect` annotation) | 13 |
 | components/forms.spec.ts | S10 form, jsonSchemaForm | none | 3 |
 | components/rich-inputs.spec.ts | S11 file, signature, richTextEditor, custom | none | 6 |
+| components/file-multiple.spec.ts | #2220: Upload Type Multiple keeps every file selected together, in the button and drag area modes; Single keeps one | none | 4 |
 | components/media.spec.ts | S12 image, carousel, avatarGroup, comment, card, audio, video, fileViewer | none | 8 |
 | components/lists.spec.ts | S13 listView and grid rows | none | 5 |
 | components/timer.spec.ts | S14 display and bound values follow the running timer and hold after Pause; `start`, `pause`, `resume` events and `timerState` (CD-3) | none | 1 |
