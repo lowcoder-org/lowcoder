@@ -1,17 +1,12 @@
 import { default as AntdUpload } from "antd/es/upload";
 import { default as Button } from "antd/es/button";
-import { UploadFile, UploadChangeParam, UploadFileStatus, RcFile } from "antd/es/upload/interface";
-import { useState, useMemo } from "react";
+import { UploadFile, UploadFileStatus, RcFile } from "antd/es/upload/interface";
+import { useState } from "react";
 import styled, { css } from "styled-components";
 import { trans } from "i18n";
-import _ from "lodash";
-import {
-  changeValueAction,
-  CompAction,
-  multiChangeAction,
-} from "lowcoder-core";
+import { CompAction } from "lowcoder-core";
 import { hasIcon } from "comps/utils";
-import { resolveValue, resolveParsedValue, commonProps, validateFile, CaptureResolution } from "./fileComp";
+import { useUploadFiles, commonProps, validateFile, CaptureResolution } from "./fileComp";
 import { FileStyleType, AnimationStyleType, heightCalculator, widthCalculator } from "comps/controls/styleControlConstants";
 import { ImageCaptureModal } from "./ImageCaptureModal";
 import { v4 as uuidv4 } from "uuid";
@@ -162,88 +157,10 @@ interface DraggerUploadProps {
 }
 
 export const DraggerUpload = (props: DraggerUploadProps) => {
-  const { dispatch, files, style, autoHeight, animationStyle } = props;
-  // Track only files currently being uploaded (not yet in props.files)
-  const [uploadingFiles, setUploadingFiles] = useState<UploadFile[]>([]);
+  const { style, autoHeight, animationStyle } = props;
+  const { fileList, handleOnChange, addFile } = useUploadFiles(props);
   const [showModal, setShowModal] = useState(false);
   const isMobile = checkIsMobile(window.innerWidth);
-
-  // Derive fileList from props.files (source of truth) + currently uploading files
-  const fileList = useMemo<UploadFile[]>(() => [
-    ...(files.map((f) => ({ ...f, status: "done" as const })) as UploadFile[]),
-    ...uploadingFiles,
-  ], [files, uploadingFiles]);
-
-  const handleOnChange = (param: UploadChangeParam) => {
-    const currentlyUploading = param.fileList.filter((f) => f.status === "uploading");
-    if (currentlyUploading.length !== 0) {
-      setUploadingFiles(currentlyUploading);
-      return;
-    }
-
-    // Clear uploading state when all uploads complete
-    setUploadingFiles([]);
-
-    let maxFiles = props.maxFiles;
-    if (props.uploadType === "single") {
-      maxFiles = 1;
-    } else if (props.maxFiles <= 0) {
-      maxFiles = 100;
-    }
-
-    const uploadedFiles = param.fileList.filter((f) => f.status === "done");
-
-    if (param.file.status === "removed") {
-      const index = props.files.findIndex((f) => f.uid === param.file.uid);
-      dispatch(
-        multiChangeAction({
-          value: changeValueAction(
-            [...props.value.slice(0, index), ...props.value.slice(index + 1)],
-            false
-          ),
-          files: changeValueAction(
-            [...props.files.slice(0, index), ...props.files.slice(index + 1)],
-            false
-          ),
-          parsedValue: changeValueAction(
-            [...props.parsedValue.slice(0, index), ...props.parsedValue.slice(index + 1)],
-            false
-          ),
-        })
-      );
-      props.onEvent("change");
-    } else {
-      const unresolvedValueIdx = Math.min(props.value.length, uploadedFiles.length);
-      const unresolvedParsedValueIdx = Math.min(props.parsedValue.length, uploadedFiles.length);
-
-      Promise.all([
-        resolveValue(uploadedFiles.slice(unresolvedValueIdx)),
-        resolveParsedValue(uploadedFiles.slice(unresolvedParsedValueIdx)),
-      ]).then(([value, parsedValue]) => {
-        dispatch(
-          multiChangeAction({
-            value: changeValueAction([...props.value, ...value].slice(-maxFiles), false),
-            files: changeValueAction(
-              uploadedFiles
-                .map((file) => _.pick(file, ["uid", "name", "type", "size", "lastModified"]))
-                .slice(-maxFiles),
-              false
-            ),
-            ...(props.parseFiles
-              ? {
-                  parsedValue: changeValueAction(
-                    [...props.parsedValue, ...parsedValue].slice(-maxFiles),
-                    false
-                  ),
-                }
-              : {}),
-          })
-        );
-        props.onEvent("change");
-        props.onEvent("parse");
-      });
-    }
-  };
 
   return (
       <>
@@ -310,7 +227,7 @@ export const DraggerUpload = (props: DraggerUploadProps) => {
             status: "done" as UploadFileStatus,
             originFileObj: file as RcFile,
           };
-          handleOnChange({ file: uploadFile, fileList: [...fileList, uploadFile] });
+          addFile(uploadFile);
         }}
       />
       </>
