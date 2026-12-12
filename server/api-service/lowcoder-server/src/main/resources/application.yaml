@@ -138,3 +138,15 @@ management:
       enabled: true
     diskspace:
       enabled: false
+
+# These third-party loggers print datasource credentials at DEBUG: the Hikari data-source properties and JDBC URL, the
+# MongoDB command documents (stored datasource configs), and the Apache HTTP client headers and wire
+# (Authorization: Basic). They stay at INFO in every profile, including the `debug` profile whose `root: debug` would
+# otherwise enable them. Setting one of these names to DEBUG explicitly brings its output back.
+logging:
+  level:
+    com.zaxxer.hikari.HikariConfig: INFO
+    com.zaxxer.hikari.util.DriverDataSource: INFO
+    org.mongodb.driver.protocol.command: INFO
+    org.apache.http.headers: INFO
+    org.apache.http.wire: INFO
