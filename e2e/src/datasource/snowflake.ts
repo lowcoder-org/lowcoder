@@ -116,5 +116,5 @@ export const SNOWFLAKE_KEY_MESSAGES = {
 /** A text that is no key, no PEM and no base64 (the `!` is not a base64 character), so the server answers `NOT_PEM`. */
 export const NOT_A_KEY_TEXT = "this is not a private key!";
 
-/** The `Accept-Language` the Chinese messages are asked with. */
+/** The value of the `lang` query parameter the Chinese messages are asked with (the server ignores `Accept-Language` for a 4xx answer). */
 export const CHINESE_LANGUAGE = "zh";
