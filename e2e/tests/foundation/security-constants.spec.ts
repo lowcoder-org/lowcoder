@@ -197,6 +197,7 @@ test.describe("security constants", () => {
     expect(datasourceInfoPath(API_ROUTE_PREFIXES.V1)).toBe("/api/v1/datasources/info");
     expect(DATASOURCE_INFO_PARAM).toBe("datasourceId");
     expect(datasourcesByAppPath()).toBe("/api/datasources/listByApp");
+    expect(datasourcesByAppPath(API_ROUTE_PREFIXES.V1)).toBe("/api/v1/datasources/listByApp");
     expect(APPLICATION_HOME_PATH).toBe("/api/applications/home");
     expect(Object.values(API_ROUTE_PREFIXES), "the two families").toEqual(["/api", "/api/v1"]);
   });

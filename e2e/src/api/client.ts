@@ -1228,9 +1228,12 @@ export async function listDatasourcesRaw(request: APIRequestContext, orgId: stri
   return apiRaw(request, "GET", datasourcesByOrgPath(), { params: { orgId } });
 }
 
-/** `GET /api/datasources/listByApp?appId=`: the data sources of the app's workspace the caller may USE. Raw answer. */
-export async function listAppDatasourcesRaw(request: APIRequestContext, appId: string): Promise<RawAnswer> {
-  return apiRaw(request, "GET", datasourcesByAppPath(), { params: { appId } });
+/**
+ * `GET <prefix>/datasources/listByApp?appId=`: the data sources of the app's workspace the caller may USE (an empty list for a
+ * signed-in non-member). Raw answer.
+ */
+export async function listAppDatasourcesRaw(request: APIRequestContext, appId: string, prefix: ApiRoutePrefix = API_ROUTE_PREFIXES.CURRENT): Promise<RawAnswer> {
+  return apiRaw(request, "GET", datasourcesByAppPath(prefix), { params: { appId } });
 }
 
 /**
