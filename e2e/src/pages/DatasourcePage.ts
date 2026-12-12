@@ -111,4 +111,35 @@ export class DatasourcePage {
     await this.page.getByText("Access Control", { exact: true }).click();
     await this.page.locator(".ant-modal", { hasText: "Access Control" }).first().waitFor();
   }
+
+  /** A field of the open form by its field name (the form's field ids are its field names: `#host`, `#privateKey`, `#password`). */
+  field(name: string): Locator {
+    return this.page.locator(`#${name}`);
+  }
+
+  /** The Save button of the open create or edit form. */
+  get saveButton(): Locator {
+    return this.page.getByRole("button", { name: "Save" });
+  }
+
+  /** The "Test Connection" link-button of the open create or edit form (`datasourceEditPage.tsx`). */
+  get testConnectionButton(): Locator {
+    return this.page.getByRole("button", { name: "Test Connection" });
+  }
+
+  /**
+   * The notifications the page shows (`messageInstance` of the design system is antd's `message`, which gives its notices no role),
+   * one element per notice, each holding its text.
+   */
+  get notices(): Locator {
+    return this.page.locator(".ant-message-notice-content");
+  }
+
+  /** Fills the fields every Snowflake form has (`snowflakeDatasourceForm.tsx`: name, account identifier, database, user name). */
+  async fillSnowflakeCommon(values: { name: string; host: string; database: string; username: string }): Promise<void> {
+    await this.nameInput.fill(values.name);
+    await this.field("host").fill(values.host);
+    await this.field("database").fill(values.database);
+    await this.field("username").fill(values.username);
+  }
 }

@@ -255,4 +255,16 @@ test.describe("lifecycle page objects", () => {
 
     await expect(appList.tourDialog, "tourClose closes it").toHaveCount(0);
   });
+  test("ProfileModal.setPasswordButton and fillFirstPassword reach the two fields of a first password", async ({ page }) => {
+    await page.setContent('<span>Set Password</span><input type="password" id="new"><input type="password" id="confirm">');
+    const modal = new ProfileModal(page);
+
+    await expect(modal.setPasswordButton).toHaveText("Set Password");
+    await modal.fillFirstPassword("Pass-1-word", "Other-1-word");
+
+    await expect(page.locator("#new"), "the new password").toHaveValue("Pass-1-word");
+    await expect(page.locator("#confirm"), "its confirmation, which may differ").toHaveValue("Other-1-word");
+    await modal.fillFirstPassword("Same-1-word");
+    await expect(page.locator("#confirm"), "the confirmation defaults to the password").toHaveValue("Same-1-word");
+  });
 });

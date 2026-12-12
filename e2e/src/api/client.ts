@@ -56,6 +56,21 @@ import {
   type OrgRole,
 } from "../constants";
 import type { MysqlConnection } from "../datasource/mysql";
+import {
+  API_ROUTE_PREFIXES,
+  APPLICATION_HOME_PATH,
+  DATASOURCE_INFO_PARAM,
+  datasourceInfoPath,
+  datasourcePath,
+  datasourcesByAppPath,
+  datasourcesByOrgPath,
+  USER_SET_PASSWORD_BODY_FIELD,
+  USER_SET_PASSWORD_PARAM,
+  type ApiRoutePrefix,
+} from "../constants";
+
+/** Type id of the REST API data source (`datasourceFormRegistry.tsx`, `restApi`). */
+const REST_API_DATASOURCE_TYPE = "restApi";
 
 /** A Lowcoder API call that did not answer with `code === API_OK`. The message carries the response body. */
 export class LowcoderApiError extends Error {
@@ -388,10 +403,10 @@ export interface PostgresConnection {
   password: string;
 }
 
-/** Creates a PostgreSQL data source in the workspace; returns its id. */
+/** Creates a PostgreSQL data source in the workspace; returns its id. `extParams` (default none) are the form's "Extra parameters". */
 export async function createPostgresDatasource(
   request: APIRequestContext,
-  params: { orgId: string; name: string; connection: PostgresConnection },
+  params: { orgId: string; name: string; connection: PostgresConnection; extParams?: Record<string, string> },
 ): Promise<string> {
   const data = await unwrap<{ id: string }>(
     `create datasource ${params.name}`,
@@ -401,7 +416,7 @@ export async function createPostgresDatasource(
         type: "postgres",
         organizationId: params.orgId,
         // extParams is a map; a list is rejected as an illegal configuration
-        datasourceConfig: { ...params.connection, usingSsl: false, extParams: {} },
+        datasourceConfig: { ...params.connection, usingSsl: false, extParams: params.extParams ?? {} },
       },
     }),
   );
@@ -1173,4 +1188,80 @@ export async function testDatasourceRaw(request: APIRequestContext, body: object
 /** `POST /api/datasources/getPluginDynamicConfig` with the list of requests (`GetPluginDynamicConfigRequestDTO`). Raw answer. */
 export async function pluginDynamicConfigRaw(request: APIRequestContext, dtos: object[]): Promise<RawAnswer> {
   return apiRaw(request, "POST", API_PATHS.PLUGIN_DYNAMIC_CONFIG, { data: dtos });
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Data source secret helpers (tests/security/datasource-*.spec.ts, datasource/snowflake-form.spec.ts, account/password-set.spec.ts)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The `POST /api/datasources` body of a REST API data source: `config` is the form's `datasourceConfig` (`url`, `headers`, `params`, `body`, `bodyFormData`). */
+export function restDatasourceBody(params: { orgId: string; name: string; config: Record<string, unknown> }): object {
+  return { name: params.name, type: REST_API_DATASOURCE_TYPE, organizationId: params.orgId, datasourceConfig: params.config };
+}
+
+/** Creates a REST API data source in the workspace; returns its id. */
+export async function createRestDatasource(
+  request: APIRequestContext,
+  params: { orgId: string; name: string; config: Record<string, unknown> },
+): Promise<string> {
+  const data = await unwrap<{ id: string }>(`create datasource ${params.name}`, await request.post(API_PATHS.DATASOURCES, { data: restDatasourceBody(params) }));
+  return data.id;
+}
+
+/** `POST /api/datasources` with a body as it is, as the raw answer (the create under test of a form or a validation). */
+export async function createDatasourceRaw(request: APIRequestContext, body: object, headers?: Record<string, string>): Promise<RawAnswer> {
+  return apiRaw(request, "POST", API_PATHS.DATASOURCES, { data: body, headers });
+}
+
+/** `PUT /api/datasources/{id}` with a body as it is, as the raw answer. */
+export async function updateDatasourceRaw(request: APIRequestContext, datasourceId: string, body: object): Promise<RawAnswer> {
+  return apiRaw(request, "PUT", datasourcePath(datasourceId), { data: body });
+}
+
+/** `GET /api/datasources/{id}`: the data source as a manager reads it (a visitor who may only use it is `NOT_AUTHORIZED`). Raw answer. */
+export async function datasourceDetailRaw(request: APIRequestContext, datasourceId: string): Promise<RawAnswer> {
+  return apiRaw(request, "GET", datasourcePath(datasourceId));
+}
+
+/** `GET /api/datasources/listByOrg?orgId=`: the data sources of the workspace the caller may USE. Raw answer. */
+export async function listDatasourcesRaw(request: APIRequestContext, orgId: string): Promise<RawAnswer> {
+  return apiRaw(request, "GET", datasourcesByOrgPath(), { params: { orgId } });
+}
+
+/** `GET /api/datasources/listByApp?appId=`: the data sources of the app's workspace the caller may USE. Raw answer. */
+export async function listAppDatasourcesRaw(request: APIRequestContext, appId: string): Promise<RawAnswer> {
+  return apiRaw(request, "GET", datasourcesByAppPath(), { params: { appId } });
+}
+
+/**
+ * `GET <prefix>/datasources/info`: the pool statistics of one data source. `datasourceId` is sent as given (an object id or a
+ * gid); `undefined` sends no parameter at all, to see the answer for a missing one. Raw answer.
+ */
+export async function datasourceInfoRaw(
+  request: APIRequestContext,
+  datasourceId: string | undefined,
+  prefix: ApiRoutePrefix = API_ROUTE_PREFIXES.CURRENT,
+): Promise<RawAnswer> {
+  return apiRaw(request, "GET", datasourceInfoPath(prefix), { params: datasourceId === undefined ? undefined : { [DATASOURCE_INFO_PARAM]: datasourceId } });
+}
+
+/**
+ * `POST /api/users/password`, the route that sets a first password. `password` goes in the JSON body (`body`), in the deprecated
+ * query parameter (`query`), or in neither when both are left out. Raw answer, so that a refusal is the subject.
+ */
+export async function setPasswordRaw(request: APIRequestContext, options: { body?: string; query?: string }): Promise<RawAnswer> {
+  return apiRaw(request, "POST", API_PATHS.USER_PASSWORD, {
+    data: options.body === undefined ? undefined : { [USER_SET_PASSWORD_BODY_FIELD]: options.body },
+    params: options.query === undefined ? undefined : { [USER_SET_PASSWORD_PARAM]: options.query },
+  });
+}
+
+/** `GET /api/applications/home` of the visitor's current workspace. Raw answer. */
+export async function applicationHomeRaw(request: APIRequestContext): Promise<RawAnswer> {
+  return apiRaw(request, "GET", APPLICATION_HOME_PATH);
+}
+
+/** `GET /api/organizations/{orgId}/common-settings`: the workspace's settings as the caller may read them. Raw answer. */
+export async function orgCommonSettingsRaw(request: APIRequestContext, orgId: string): Promise<RawAnswer> {
+  return apiRaw(request, "GET", orgCommonSettingsPath(orgId));
 }
