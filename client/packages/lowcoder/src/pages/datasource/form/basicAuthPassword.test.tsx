@@ -1,0 +1,126 @@
+import "@testing-library/jest-dom";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import React from "react";
+import { Datasource } from "constants/datasourceConstants";
+import { DatasourceType } from "constants/queryConstants";
+import { DatasourceFormProps } from "./datasourceFormRegistry";
+import { EsDatasourceForm } from "./esDatasourceForm";
+import { GraphqlDatasourceForm } from "./graphqlDatasourceForm";
+import { HttpDatasourceForm } from "./httpDatasourceForm";
+import { PluginDataSourceForm } from "./pluginDataSourceForm";
+import { useDatasourceForm } from "./useDatasourceForm";
+
+/** The basic-auth password input of the REST, GraphQL and plugin forms is masked; the Elasticsearch form does not invite credentials in the URL. */
+jest.mock("react-redux", () => ({
+  useSelector: () => ({ currentOrgId: "org", connections: [] }),
+  useDispatch: () => () => undefined,
+}));
+
+// antd's grid asks the window for media queries, which jsdom lacks
+beforeAll(() => {
+  // plain functions: the jest configuration resets mock implementations before each test
+  const nothing = () => undefined;
+  window.matchMedia = (() => ({ matches: false, addListener: nothing, removeListener: nothing, addEventListener: nothing, removeEventListener: nothing })) as unknown as typeof window.matchMedia;
+});
+
+const TYPED_PASSWORD = "A-MARK";
+const BASIC_AUTH = "BASIC_AUTH";
+const PASSWORD_LABEL = "Password";
+const CONNECTION_STRING_HELP = "Put the username and password in the fields below, not in the URL.";
+const NEW_DATASOURCE_ID = "duckdb";
+
+let form: ReturnType<typeof useDatasourceForm>;
+
+/** A data source that is being created has none: the form's prop type does not allow for it. */
+const NO_DATASOURCE_YET = undefined as unknown as Datasource;
+const NOTHING_CHANGES = () => undefined;
+
+function formProps(datasource: Partial<Datasource>): DatasourceFormProps {
+  form = useDatasourceForm();
+  return { form: form.form, datasource: datasource as Datasource, onFormReadyStatusChange: NOTHING_CHANGES } as DatasourceFormProps;
+}
+
+function RestHarness() {
+  return <HttpDatasourceForm {...formProps({ name: "d", datasourceConfig: { url: "https://example.com", authConfig: { type: BASIC_AUTH, username: "u" } } as never })} />;
+}
+
+function GraphqlHarness() {
+  return <GraphqlDatasourceForm {...formProps({ name: "d", datasourceConfig: { url: "https://example.com", authConfig: { type: BASIC_AUTH, username: "u" } } as never })} />;
+}
+
+function PluginHarness() {
+  form = useDatasourceForm();
+  const pluginDefinition = {
+    id: NEW_DATASOURCE_ID,
+    dataSourceConfig: { type: "dataSource", params: [], authConfig: { type: BASIC_AUTH } },
+  };
+  return (
+    <PluginDataSourceForm
+      form={form.form}
+      datasource={NO_DATASOURCE_YET}
+      dataSourceTypeInfo={{ id: NEW_DATASOURCE_ID, definition: pluginDefinition } as never}
+      onFormReadyStatusChange={NOTHING_CHANGES}
+    />
+  );
+}
+
+function EsHarness() {
+  return <EsDatasourceForm {...formProps({ name: "d", datasourceConfig: { connectionString: "https://es.example.com:9200" } as never })} />;
+}
+
+const passwordInput = (container: HTMLElement) => {
+  const input = container.querySelector<HTMLInputElement>("input#password");
+  if (!input) {
+    throw new Error("no input with id=password rendered");
+  }
+  return input;
+};
+
+const sentConfig = (type: DatasourceType) => form.genRequest({ datasourceType: type }).datasourceConfig as Record<string, any>;
+
+describe("basic-auth password inputs", () => {
+  test("REST: masked, and still sends what was typed", () => {
+    const { container } = render(<RestHarness />);
+    const input = passwordInput(container);
+    console.log("[basicAuthPassword] REST input type", input.type, "label shown", !!screen.queryByText(PASSWORD_LABEL));
+    expect(input).toHaveAttribute("type", "password");
+    fireEvent.change(input, { target: { value: TYPED_PASSWORD } });
+    expect(sentConfig("restApi").authConfig.password).toBe(TYPED_PASSWORD);
+  });
+
+  test("GraphQL: masked, and still sends what was typed", () => {
+    const { container } = render(<GraphqlHarness />);
+    const input = passwordInput(container);
+    console.log("[basicAuthPassword] GraphQL input type", input.type);
+    expect(input).toHaveAttribute("type", "password");
+    fireEvent.change(input, { target: { value: TYPED_PASSWORD } });
+    expect(sentConfig("graphql").password).toBe(TYPED_PASSWORD);
+  });
+
+  test("plugin: masked, and still sends what was typed", () => {
+    const { container } = render(<PluginHarness />);
+    const input = passwordInput(container);
+    console.log("[basicAuthPassword] plugin input type", input.type);
+    expect(input).toHaveAttribute("type", "password");
+    fireEvent.change(input, { target: { value: TYPED_PASSWORD } });
+    expect(sentConfig(NEW_DATASOURCE_ID as DatasourceType).password).toBe(TYPED_PASSWORD);
+  });
+});
+
+describe("Elasticsearch connection string", () => {
+  test("the placeholder carries no credentials", () => {
+    const { container } = render(<EsHarness />);
+    const input = container.querySelector<HTMLInputElement>("input#connectionString")!;
+    console.log("[basicAuthPassword] ES placeholder", input.placeholder);
+    expect(input.placeholder).not.toContain("@");
+    expect(input.placeholder).toMatch(/^https?:\/\//);
+  });
+
+  test("the label's help says to use the username and password fields", async () => {
+    render(<EsHarness />);
+    await act(async () => {
+      fireEvent.mouseEnter(screen.getByText("Host"));
+    });
+    expect(await screen.findByText(CONNECTION_STRING_HELP)).toBeInTheDocument();
+  });
+});

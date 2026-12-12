@@ -230,7 +230,7 @@ export const PluginDataSourceForm = (props: DatasourceFormProps) => {
   );
 
   const PasswordFormItem = (
-    <FormInputItem
+    <FormInputPasswordItem
       name={"password"}
       label="Password"
       initialValue={(dataSourceConfig?.authConfig as any)?.password}
