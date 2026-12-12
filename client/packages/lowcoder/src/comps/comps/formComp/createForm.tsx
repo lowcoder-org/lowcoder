@@ -379,6 +379,21 @@ function onSubmit(
   }).then((error) => onFinish(error));
 }
 
+type ValidationFailure = { errorFields?: { errors?: unknown[] }[] };
+
+/**
+ * The text of a failed attempt to generate the form: the first validation message of antd, the form fallback when antd
+ * reports invalid fields without a message, else the message of the failure itself (its text only, never the object).
+ */
+export function getFormErrorMessage(error: unknown): string {
+  const { errorFields } = (error ?? {}) as ValidationFailure;
+  if (!Array.isArray(errorFields)) {
+    return getSafeErrorMessage(error);
+  }
+  const first = errorFields[0]?.errors?.[0];
+  return typeof first === "string" && first !== "" ? first : trans("formComp.notValidForm");
+}
+
 function onClick(
   form: FormInstance,
   dataSourceTypeConfig: DataSourceTypeConfig | undefined,
@@ -397,7 +412,7 @@ function onClick(
       });
     })
     .catch((e) => {
-      messageInstance.error(getSafeErrorMessage(e));
+      messageInstance.error(getFormErrorMessage(e));
     });
 }
 

@@ -828,7 +828,6 @@ class QueryListComp extends QueryListTmpComp implements BottomResListComp {
     const compType = extraInfo?.compType || "js";
     const dataSourceId = extraInfo?.dataSourceId;
     const curlData = extraInfo?.curlData;
-    console.log("CURL DATA", curlData);
 
     // Build the basic payload
     let payload: any = {

@@ -5,7 +5,7 @@ import { GenericApiResponse } from "api/apiResponses";
 import { HomeData } from "api/applicationApi";
 import { Datasource } from "constants/datasourceConstants";
 import { ReduxAction } from "constants/reduxActionConstants";
-import { ApiKey, defaultUser, User, UserConnection } from "constants/userConstants";
+import { ApiKey, CurrentUser, defaultCurrentUser, defaultUser, User, UserConnection } from "constants/userConstants";
 import { Environment } from "pages/setting/environments/types/environment.types";
 import { appReducer, AppState } from "redux/reducers";
 import { NpmRegistryConfigEntry } from "redux/reducers/uiReducers/commonSettingsReducer";
@@ -23,11 +23,15 @@ export const NEW_NPM_URL = "https://REC-NPM-NEW.example";
 export const HOME_ORG_ID = "REC-ORG-1";
 export const HOME_USER_ID = "REC-HOME-USER-1";
 export const PROFILE_USER_ID = "REC-USER-1";
+export const CURRENT_USER_ID = "REC-CURRENT-USER-1";
+export const CURRENT_USER_PROVIDER = "GITHUB";
 export const API_KEY_IDS = ["REC-KEY-1", "REC-KEY-2"] as const;
 
 /** What `AdvancedSetting` and the server hold: the second registry has no `auth.credentials`. */
 export type NpmSettings = { npmRegistries: NpmRegistryConfigEntry[] };
 type SettingsWithNpm = CommonSettingResponseData & NpmSettings;
+/** `/users/currentUser`: `UserDetail` of the server adds `userAuth`, which `CurrentUser` does not declare; `jwt` is the OAuth access token. */
+export type CurrentUserAnswer = CurrentUser & { userAuth: { jwt: string; provider: string } };
 /** The `user` part of the `/applications/home` answer: shape of `UserHomepageView.S1.json`, values synthetic. */
 export type ConnectionWithTokens = UserConnection & { tokens: string[] };
 type HomeUserView = {
@@ -141,6 +145,16 @@ export function profileUser(): User {
   return { ...defaultUser, id: PROFILE_USER_ID, username: "profile", connections: connections("PROFILE") };
 }
 
+/** The current-user answer of an OAuth sign-in, as `getCurrentUserSaga` puts it into FETCH_CURRENT_USER_SUCCESS. */
+export function currentUserAnswer(): CurrentUserAnswer {
+  return {
+    ...defaultCurrentUser,
+    id: CURRENT_USER_ID,
+    name: "current",
+    userAuth: { jwt: `${DEV_TOOLS_SECRET}-jwt`, provider: CURRENT_USER_PROVIDER },
+  };
+}
+
 export function homeAnswer(): HomeAnswer {
   return {
     homeApplicationViews: [],
@@ -177,7 +191,7 @@ export function initialAppState(): AppState {
   return _.cloneDeep(appReducer(undefined, { type: "@@DEV_TOOLS_FIXTURE_INIT" } as unknown as ReduxAction<undefined>));
 }
 
-/** An `AppState` with every one of the six credential leaves filled, unfrozen. */
+/** An `AppState` with every one of the seven credential leaves filled, unfrozen. */
 export function appStateWithCredentials(): AppState {
   const initial = initialAppState();
   const home = homeAnswer();
@@ -189,17 +203,18 @@ export function appStateWithCredentials(): AppState {
       enterprise: { ...initial.ui.enterprise, environments: environments() },
       commonSettings: { ...initial.ui.commonSettings, settings: { npmRegistries: npmRegistries() } },
       application: { ...initial.ui.application, homeOrg: home.organization },
-      users: { ...initial.ui.users, user: profileUser(), apiKeys: apiKeys() },
+      users: { ...initial.ui.users, user: profileUser(), currentUser: currentUserAnswer(), apiKeys: apiKeys() },
     },
   };
 }
 
-/** The lodash paths of the six credential leaves of `appStateWithCredentials`, one per element. */
+/** The lodash paths of the seven credential leaves of `appStateWithCredentials`, one per element. */
 export const APP_STATE_CREDENTIAL_PATHS: readonly string[] = [
   ...DATASOURCE_IDS.map((_id, i) => `entities.datasource.data[${i}].datasource.datasourceConfig`),
   ...ENVIRONMENT_IDS.map((_id, i) => `ui.enterprise.environments[${i}].environmentApikey`),
   "ui.commonSettings.settings.npmRegistries[0].registry.auth.credentials",
   "ui.application.homeOrg.commonSettings.npmRegistries[0].registry.auth.credentials",
   ...[0, 1].map((i) => `ui.users.user.connections[${i}].tokens`),
+  "ui.users.currentUser.userAuth.jwt",
   ...API_KEY_IDS.map((_id, i) => `ui.users.apiKeys[${i}].token`),
 ];

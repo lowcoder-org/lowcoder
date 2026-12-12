@@ -5,7 +5,7 @@ import {
   ReduxActionWithCallbacks,
 } from "constants/reduxActionConstants";
 import { GenericApiResponse } from "api/apiResponses";
-import { all, put, takeEvery } from "redux-saga/effects";
+import { all, put, takeEvery, takeLatest } from "redux-saga/effects";
 import { AxiosResponse } from "axios";
 import { DatasourceApi, DatasourceInfo, DatasourceStructure } from "api/datasourceApi";
 import {
@@ -152,7 +152,8 @@ export function* deleteDatasourceSaga(
 export function* datasourceSagas() {
   yield all([
     takeEvery(ReduxActionTypes.FETCH_DATASOURCE_INIT, fetchDatasourceSaga),
-    takeEvery(ReduxActionTypes.FETCH_DATASOURCE_BY_APP_INIT, fetchDatasourceByAppSaga),
+    // the success and the error action carry no application id: only the newest request may answer
+    takeLatest(ReduxActionTypes.FETCH_DATASOURCE_BY_APP_INIT, fetchDatasourceByAppSaga),
     takeEvery(ReduxActionTypes.FETCH_DATASOURCE_STRUCTURE_INIT, fetchDatasourceStructureSaga),
     takeEvery(ReduxActionTypes.CREATE_DATASOURCE_INIT, createDatasourceSaga),
     takeEvery(ReduxActionTypes.UPDATE_DATASOURCE_INIT, updateDatasourceSaga),

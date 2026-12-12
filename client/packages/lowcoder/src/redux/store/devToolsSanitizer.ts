@@ -16,6 +16,8 @@ const API_KEY_TOKEN_PATH: RedactionPath = [EACH, "token"];
 const CONNECTION_TOKENS_PATH: RedactionPath = ["connections", EACH, "tokens"];
 const DATASOURCE_INFO_CONFIG_PATH: RedactionPath = [EACH, "datasource", DATASOURCE_CONFIG];
 const ENVIRONMENT_KEY_PATH: RedactionPath = [EACH, "environmentApikey"];
+/** `/users/currentUser` answers `userAuth: { jwt, provider }`; `jwt` is the access token of the active OAuth connection. */
+const USER_AUTH_JWT_PATH: RedactionPath = ["userAuth", "jwt"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -61,8 +63,8 @@ const redactingSettingRequest: PayloadRedaction = (payload) =>
     : payload;
 
 /**
- * The credential-carrying actions and the payload leaves the DevTools copy redacts. The twelve types are the two
- * datasource `*_INIT` requests and the ten `*_SUCCESS` answers that put a credential into the payload.
+ * The credential-carrying actions and the payload leaves the DevTools copy redacts. The thirteen types are the two
+ * datasource `*_INIT` requests and the eleven `*_SUCCESS` answers that put a credential into the payload.
  */
 export const DEV_TOOLS_REDACTIONS: Readonly<Record<string, PayloadRedaction>> = {
   [ReduxActionTypes.CREATE_DATASOURCE_INIT]: redacting([DATASOURCE_CONFIG]),
@@ -82,6 +84,7 @@ export const DEV_TOOLS_REDACTIONS: Readonly<Record<string, PayloadRedaction>> = 
     ["organization", "commonSettings", NPM_REGISTRIES, ...NPM_CREDENTIALS_PATH]
   ),
   [ReduxActionTypes.FETCH_USER_DETAILS_SUCCESS]: redacting(CONNECTION_TOKENS_PATH),
+  [ReduxActionTypes.FETCH_CURRENT_USER_SUCCESS]: redacting(USER_AUTH_JWT_PATH),
   [ReduxActionTypes.FETCH_API_KEYS_SUCCESS]: redacting(API_KEY_TOKEN_PATH),
 };
 
@@ -92,15 +95,19 @@ const STATE_REDACTION_PATHS: ReadonlyArray<RedactionPath> = [
   ["ui", "commonSettings", "settings", NPM_REGISTRIES, ...NPM_CREDENTIALS_PATH],
   ["ui", "application", "homeOrg", "commonSettings", NPM_REGISTRIES, ...NPM_CREDENTIALS_PATH],
   ["ui", "users", "user", ...CONNECTION_TOKENS_PATH],
+  ["ui", "users", "currentUser", ...USER_AUTH_JWT_PATH],
   ["ui", "users", "apiKeys", ...API_KEY_TOKEN_PATH],
 ];
 
 /**
- * The Redux DevTools `actionSanitizer`: for the twelve types of DEV_TOOLS_REDACTIONS it returns a copy whose payload
+ * The Redux DevTools `actionSanitizer`: for the thirteen types of DEV_TOOLS_REDACTIONS it returns a copy whose payload
  * has the credential leaves replaced by REDACTED_VALUE; any other action, and an action without a credential at the
  * path, is returned as is. Siblings, ids and the callbacks of the `*_INIT` actions stay. It never mutates the action,
  * which the sagas and reducers receive.
- * Limits: query and app DSL slices, React component/context state and the browser's Network tab are not covered; the
+ * Limits: the return type is the input's type for the callers' convenience, but a redacted copy holds the string
+ * REDACTED_VALUE where an object or array was (`datasourceConfig`, `connections[].tokens`); only the DevTools receives it,
+ * so do not hand it to code that reads those members. The raw current user (`FETCH_RAW_CURRENT_USER_SUCCESS`) is not covered:
+ * no server endpoint answers it; query and app DSL slices, React component/context state and the browser's Network tab are not covered; the
  * sanitizers travel inside `connect(config)`, so what the extension itself receives in production log-only mode is
  * checked by hand (C7), not by tests.
  */
@@ -114,9 +121,10 @@ export function sanitizeDevToolsAction<A extends Action>(action: A): A {
 }
 
 /**
- * The Redux DevTools `stateSanitizer`: a copy of the state with the six credential leaves of STATE_REDACTION_PATHS set
+ * The Redux DevTools `stateSanitizer`: a copy of the state with the seven credential leaves of STATE_REDACTION_PATHS set
  * to REDACTED_VALUE; slices without such a leaf are returned by identity. It never mutates the state, which the
  * store and the components read.
+ * Limits: as for the action sanitizer, the return type is the input's, while a redacted leaf is the string REDACTED_VALUE.
  */
 export function sanitizeDevToolsState<S>(state: S): S {
   return redactPaths(state, STATE_REDACTION_PATHS) as S;

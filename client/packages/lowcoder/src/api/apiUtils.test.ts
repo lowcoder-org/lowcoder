@@ -23,6 +23,7 @@ import { API_STATUS_CODES, ERROR_CODES } from "../constants/apiConstants";
 import {
   badGatewayAxiosError,
   DATASOURCE_TEST_PATH,
+  DATASOURCE_TEST_URL,
   NETWORK_ERROR_CODE,
   NETWORK_ERROR_MESSAGE,
   noResponseAxiosError,
@@ -217,6 +218,32 @@ test("doValidResponse", () => {
   ).toEqual(true);
 });
 
+describe("apiFailureResponseInterceptor logging", () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  test("an online failure without a response logs neither the request nor the config", async () => {
+    const debugSpy = jest.spyOn(log, "debug").mockImplementation(() => {});
+    const errorSpy = jest.spyOn(log, "error").mockImplementation(() => {});
+    const failure = noResponseAxiosError();
+    const { rejected, value } = await outcomeOfInterceptor(failure);
+    console.log("[apiFailureResponseInterceptor] debug calls", JSON.stringify(debugSpy.mock.calls), "error calls", JSON.stringify(errorSpy.mock.calls));
+    // the object the callers receive is unchanged
+    expect(rejected).toBe(false);
+    expect(value).toBe(failure);
+    expect(errorSpy).toHaveBeenCalledWith({ message: NETWORK_ERROR_MESSAGE, code: NETWORK_ERROR_CODE, method: "post", path: DATASOURCE_TEST_PATH });
+    expect(JSON.stringify(debugSpy.mock.calls)).not.toContain(SECRET_MARKER);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(SECRET_MARKER);
+  });
+
+  test("a failure that is not an axios error with timer logs only the allow-listed facts", async () => {
+    const debugSpy = jest.spyOn(log, "debug").mockImplementation(() => {});
+    const failure = { message: "odd", config: { url: DATASOURCE_TEST_URL, data: SECRET_MARKER } };
+    await expect(apiFailureResponseInterceptor(failure)).resolves.toBe(failure);
+    expect(debugSpy).toHaveBeenCalledWith({ message: "odd", path: DATASOURCE_TEST_PATH });
+    expect(JSON.stringify(debugSpy.mock.calls)).not.toContain(SECRET_MARKER);
+  });
+});
+
 describe("toLoggableApiError", () => {
   const POST = "post";
 
@@ -282,6 +309,22 @@ describe("toLoggableApiError", () => {
     const loggable = toLoggableApiError(rejection);
     expect(loggable).toEqual({ message: createMessage(ERROR_0) });
     expect(JSON.stringify(loggable)).not.toContain(SECRET_MARKER);
+  });
+
+  test.each([
+    ["a relative URL keeps its path and loses query and fragment", `${DATASOURCE_TEST_PATH}?x=${SECRET_MARKER}#${SECRET_MARKER}`, DATASOURCE_TEST_PATH],
+    ["an absolute URL keeps only its pathname", `https://user:${SECRET_MARKER}@host.example:8443/svc/run?token=${SECRET_MARKER}#${SECRET_MARKER}`, "/svc/run"],
+    ["a protocol-relative URL keeps only its pathname", `//user:${SECRET_MARKER}@host.example/svc/run?q=1`, "/svc/run"],
+  ])("%s", (_name, url, expectedPath) => {
+    const loggable = toLoggableApiError({ message: "failed", config: { url } });
+    console.log("[toLoggableApiError] url", JSON.stringify(loggable));
+    expect(loggable).toEqual({ message: "failed", path: expectedPath });
+    expect(JSON.stringify(loggable)).not.toContain(SECRET_MARKER);
+  });
+
+  test("an absolute URL that cannot be parsed gives no path", () => {
+    const loggable = toLoggableApiError({ message: "failed", config: { url: `http://user:${SECRET_MARKER}@[` } });
+    expect(loggable).toEqual({ message: "failed" });
   });
 
   test("an unresolved network error keeps its message only", async () => {

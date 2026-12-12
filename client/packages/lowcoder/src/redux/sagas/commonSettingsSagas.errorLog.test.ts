@@ -10,6 +10,7 @@ import {
   SECRET_MARKER,
   timeoutAxiosError,
 } from "api/datasourceFailureFixtures";
+import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 import { fetchCommonSettingsSaga, setCommonSettingsSaga } from "./commonSettingsSagas";
 
 jest.mock("lowcoder-design/src/components/GlobalInstances", () => ({
@@ -41,7 +42,7 @@ describe.each([
   { name: "fetch", saga: fetchCommonSettingsSaga, api: "fetchCommonSetting" as const },
   { name: "set", saga: setCommonSettingsSaga, api: "setCommonSetting" as const },
 ])("$name common settings failure", ({ saga, api }) => {
-  test("the debug log carries the loggable object, never the settings body", async () => {
+  test("the notification shows the message of the rejection, and the debug log carries the loggable object, never the settings body", async () => {
     const { value: rejection } = await outcomeOfInterceptor(timeoutAxiosError());
     jest.spyOn(CommonSettingApi, api).mockRejectedValue(rejection);
 
@@ -52,6 +53,11 @@ describe.each([
     ).toPromise();
 
     console.log("[commonSettingsSagas.errorLog] logged", JSON.stringify(logDebug.mock.calls));
+    console.log("[commonSettingsSagas.errorLog] notification", JSON.stringify((messageInstance.error as jest.Mock).mock.calls));
+    // the rejection of the shared interceptor is a plain object that holds the request: only its text is shown
+    expect(messageInstance.error).toHaveBeenCalledTimes(1);
+    expect(messageInstance.error).toHaveBeenCalledWith(createMessage(SERVER_API_TIMEOUT_ERROR));
+    expect(JSON.stringify((messageInstance.error as jest.Mock).mock.calls)).not.toContain(SECRET_MARKER);
     expect(logDebug).toHaveBeenCalledTimes(1);
     expect(logDebug).toHaveBeenCalledWith(LABEL, LOGGABLE);
     expect(JSON.stringify(logDebug.mock.calls)).not.toContain(SECRET_MARKER);

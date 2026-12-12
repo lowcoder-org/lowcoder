@@ -9,6 +9,8 @@ import { setCommonSettings } from "redux/reduxActions/commonSettingsActions";
 import {
   API_KEY_IDS,
   APP_STATE_CREDENTIAL_PATHS,
+  CURRENT_USER_ID,
+  CURRENT_USER_PROVIDER,
   DATASOURCE_IDS,
   DEV_TOOLS_SECRET,
   ENVIRONMENT_IDS,
@@ -20,6 +22,7 @@ import {
   SAVED_DATASOURCE_ID,
   appStateWithCredentials,
   apiKeys,
+  currentUserAnswer,
   datasourceInfos,
   deepFreeze,
   environments,
@@ -56,7 +59,7 @@ describe.each([
   test.each(Object.entries(CONFIGS))("redacts a %s config and leaves the original unchanged", (_name, config) => {
     const onSuccess = jest.fn();
     const onError = jest.fn();
-    const action = make(datasourceRequest(config), onSuccess, onError);
+    const action = deepFreeze(make(datasourceRequest(config), onSuccess, onError));
     const before = { ...action, payload: _.cloneDeep(action.payload) };
 
     const sanitized = sanitizeDevToolsAction(action);
@@ -111,10 +114,11 @@ const REDACTED_ACTION_TYPES = [
   ReduxActionTypes.SET_COMMON_SETTING_SUCCESS,
   ReduxActionTypes.FETCH_HOME_DATA_SUCCESS,
   ReduxActionTypes.FETCH_USER_DETAILS_SUCCESS,
+  ReduxActionTypes.FETCH_CURRENT_USER_SUCCESS,
   ReduxActionTypes.FETCH_API_KEYS_SUCCESS,
 ];
 
-test("the options hand both sanitizers to the DevTools, and the table enumerates the twelve credential action types", () => {
+test("the options hand both sanitizers to the DevTools, and the table enumerates the thirteen credential action types", () => {
   expect(DEV_TOOLS_OPTIONS.actionSanitizer).toBe(sanitizeDevToolsAction);
   expect(DEV_TOOLS_OPTIONS.stateSanitizer).toBe(sanitizeDevToolsState);
   expect(Object.keys(DEV_TOOLS_REDACTIONS).sort()).toEqual([...REDACTED_ACTION_TYPES].sort());
@@ -202,6 +206,13 @@ const SUCCESS_CASES: SuccessCase[] = [
     ids: [PROFILE_USER_ID],
   },
   {
+    name: "FETCH_CURRENT_USER_SUCCESS (the OAuth access token in userAuth.jwt)",
+    type: ReduxActionTypes.FETCH_CURRENT_USER_SUCCESS,
+    makePayload: currentUserAnswer,
+    redactedPaths: ["userAuth.jwt"],
+    ids: [CURRENT_USER_ID, CURRENT_USER_PROVIDER],
+  },
+  {
     name: "FETCH_API_KEYS_SUCCESS (masked tokens)",
     type: ReduxActionTypes.FETCH_API_KEYS_SUCCESS,
     makePayload: () => fetchApiKeysSuccess(apiKeys()).payload,
@@ -279,7 +290,7 @@ describe("sanitizeDevToolsAction on the success and setting actions", () => {
 });
 
 describe("sanitizeDevToolsState", () => {
-  test("redacts the six credential leaves of a full state, keeps ids and siblings, returns untouched slices by identity", () => {
+  test("redacts the seven credential leaves of a full state, keeps ids and siblings, returns untouched slices by identity", () => {
     const state = deepFreeze(appStateWithCredentials());
     const before = _.cloneDeep(state);
     const expected = _.cloneDeep(state);
@@ -291,7 +302,7 @@ describe("sanitizeDevToolsState", () => {
     expect(sanitized).toEqual(expected);
     APP_STATE_CREDENTIAL_PATHS.forEach((path) => expect(_.get(sanitized, path)).toBe(REDACTED_VALUE));
     const serialized = JSON.stringify(sanitized);
-    [...DATASOURCE_IDS, ...ENVIRONMENT_IDS, ...API_KEY_IDS, ...NPM_URLS, HOME_ORG_ID, PROFILE_USER_ID].forEach((id) =>
+    [...DATASOURCE_IDS, ...ENVIRONMENT_IDS, ...API_KEY_IDS, ...NPM_URLS, HOME_ORG_ID, PROFILE_USER_ID, CURRENT_USER_ID, CURRENT_USER_PROVIDER].forEach((id) =>
       expect(serialized).toContain(id)
     );
     expect(serialized).not.toContain(DEV_TOOLS_SECRET);

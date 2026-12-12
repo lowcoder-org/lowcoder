@@ -20,6 +20,9 @@ import {
 } from "constants/applicationConstants";
 import { HomeData, HomeOrgMeta } from "api/applicationApi";
 import { CommonSettingResponseData } from "api/commonSettingApi";
+import { GenericApiResponse } from "api/apiResponses";
+import { omit, pick } from "lodash";
+import { WITHHELD_SETTING_KEYS } from "redux/reducers/uiReducers/commonSettingsReducer";
 
 const initialState: ApplicationReduxState = {
   applicationList: [],
@@ -68,6 +71,21 @@ const usersReducer = createReducer(initialState, {
       commonSettings: {
         ...state.homeOrg?.commonSettings,
         ...action.payload,
+      },
+    },
+  }),
+  // like the settings of commonSettingsReducer, the copy in homeOrg follows a fetch for the withheld settings: a sanitized
+  // member answer removes the registries that an earlier save put there
+  [ReduxActionTypes.FETCH_COMMON_SETTING_SUCCESS]: (
+    state: ApplicationReduxState,
+    action: ReduxAction<GenericApiResponse<CommonSettingResponseData>>
+  ): ApplicationReduxState => ({
+    ...state,
+    homeOrg: state.homeOrg && {
+      ...state.homeOrg,
+      commonSettings: {
+        ...omit(state.homeOrg.commonSettings, WITHHELD_SETTING_KEYS),
+        ...pick(action.payload.data, WITHHELD_SETTING_KEYS),
       },
     },
   }),

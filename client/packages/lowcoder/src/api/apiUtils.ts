@@ -205,12 +205,14 @@ export const apiFailureResponseInterceptor = (error: any) => {
 
       return Promise.resolve(error.response);
     } else if (error.request) {
-      log.error(error.request);
+      // the request object holds the body and the headers: only the allow-listed facts are logged
+      log.error(toLoggableApiError(error));
     } else {
       log.error("Error", error.message);
     }
   }
-  log.debug(error.config);
+  // the config holds the body and the headers: only the allow-listed facts are logged
+  log.debug(toLoggableApiError(error));
   return Promise.resolve(error);
 };
 
@@ -249,8 +251,25 @@ export interface LoggableApiError {
   path?: string;
 }
 
+const ABSOLUTE_URL = /^([a-z][a-z0-9+.-]*:)?\/\//i;
+
 /**
- * Reduces a failure to `message`, `code`, `response.status`, `config.method` and `config.url` without its query string.
+ * The path of a request URL, without scheme, user-info, host, query string and fragment. A relative URL keeps its path as written;
+ * an absolute URL that cannot be parsed gives no path.
+ */
+function pathOfRequestUrl(url: string): string | undefined {
+  if (!ABSOLUTE_URL.test(url)) {
+    return url.split(/[?#]/)[0];
+  }
+  try {
+    return new URL(url, window.location.origin).pathname;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Reduces a failure to `message`, `code`, `response.status`, `config.method` and the path of `config.url` (no scheme, user-info, host, query or fragment).
  * An object without a string `message` gives the ERROR_0 text. Limit: `message` passes through verbatim, so a server message that quotes a secret is still logged.
  */
 export function toLoggableApiError(error: unknown): LoggableApiError {
@@ -272,7 +291,10 @@ export function toLoggableApiError(error: unknown): LoggableApiError {
     loggable.method = config.method;
   }
   if (typeof config?.url === "string") {
-    loggable.path = config.url.split("?")[0];
+    const path = pathOfRequestUrl(config.url);
+    if (path !== undefined) {
+      loggable.path = path;
+    }
   }
   return loggable;
 }
