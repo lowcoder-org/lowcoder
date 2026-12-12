@@ -8,6 +8,7 @@ import org.lowcoder.api.usermanagement.UserEndpoints.LostPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.MarkUserStatusRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.ResetLostPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.ResetPasswordRequest;
+import org.lowcoder.api.usermanagement.UserEndpoints.SetPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.UpdatePasswordRequest;
 import org.lowcoder.api.usermanagement.view.AddMemberRequest;
 import org.lowcoder.api.usermanagement.view.CreateGroupRequest;
@@ -88,6 +89,10 @@ public final class UserManagementSamples {
 
     public static ResetPasswordRequest resetPasswordRequest() {
         return new ResetPasswordRequest("ResetPasswordRequest.userId");
+    }
+
+    public static SetPasswordRequest setPasswordRequest() {
+        return new SetPasswordRequest("SetPasswordRequest.password1");
     }
 
     public static UpdatePasswordRequest updatePasswordRequest() {

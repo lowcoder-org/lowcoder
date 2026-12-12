@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import reactor.core.publisher.Mono;
 
 @RestController
@@ -201,10 +202,13 @@ public interface UserEndpoints
 			tags = TAG_USER_PASSWORD_MANAGEMENT,
 		    operationId = "setPassword",
 		    summary = "Set User Password",
-		    description = "Set a new Password for the User within Lowcoder, ensuring secure access to their account."
+		    description = "Set a new Password for the User within Lowcoder, ensuring secure access to their account. "
+		    		+ "Send the password in the request body. The password query parameter is deprecated: "
+		    		+ "it is used only when the body has no password, and it is removed in the next release."
 	)
     @PostMapping("/password")
-    public Mono<ResponseView<Boolean>> setPassword(@RequestParam String password);
+    public Mono<ResponseView<Boolean>> setPassword(@RequestBody(required = false) SetPasswordRequest request,
+            @Parameter(deprecated = true) @RequestParam(required = false) String password);
 
 	@Operation(
 			tags = TAG_USER_MANAGEMENT,
@@ -232,6 +236,9 @@ public interface UserEndpoints
 
 	public record ResetLostPasswordRequest(String token, String userEmail, String newPassword) {
 	}
+
+    public record SetPasswordRequest(String password) {
+    }
 
     public record UpdatePasswordRequest(String oldPassword, String newPassword) {
     }

@@ -69,6 +69,7 @@ import org.lowcoder.api.usermanagement.UserEndpoints.LostPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.MarkUserStatusRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.ResetLostPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.ResetPasswordRequest;
+import org.lowcoder.api.usermanagement.UserEndpoints.SetPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.UpdatePasswordRequest;
 import org.lowcoder.api.usermanagement.view.APIKeyVO;
 import org.lowcoder.api.usermanagement.view.AddMemberRequest;
@@ -264,6 +265,7 @@ public final class PayloadSamples {
                 sample(MarkUserStatusRequest.class, UserManagementSamples.markUserStatusRequest(), REQUEST),
                 sample(ResetLostPasswordRequest.class, UserManagementSamples.resetLostPasswordRequest(), REQUEST),
                 sample(ResetPasswordRequest.class, UserManagementSamples.resetPasswordRequest(), REQUEST),
+                sample(SetPasswordRequest.class, UserManagementSamples.setPasswordRequest(), REQUEST),
                 sample(UpdatePasswordRequest.class, UserManagementSamples.updatePasswordRequest(), REQUEST),
                 sample(UpdateUserRequest.class, UserManagementSamples.updateUserRequest(), REQUEST),
                 sample(UserProfileView.class, UserManagementSamples.userProfileView(), RESPONSE),
