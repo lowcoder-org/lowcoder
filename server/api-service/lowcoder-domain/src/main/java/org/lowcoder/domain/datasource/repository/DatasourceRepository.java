@@ -20,7 +20,6 @@ import org.lowcoder.infra.mongo.MongoUpsertHelper;
 import org.lowcoder.sdk.constants.FieldName;
 import org.lowcoder.sdk.models.DatasourceConnectionConfig;
 import org.lowcoder.sdk.models.JsDatasourceConnectionConfig;
-import org.lowcoder.sdk.util.JsonUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Repository;
 
@@ -35,6 +34,9 @@ import reactor.core.publisher.Mono;
 @Slf4j
 @Repository
 public class DatasourceRepository {
+
+    /** Names the datasource and the failure class only: the stored config and the exception message can hold credentials. */
+    static final String RESOLVE_ERROR_LOG = "resolve detail config error. id={}, type={}, error={}";
 
     @Autowired
     private DatasourceDORepository repository;
@@ -190,8 +192,8 @@ public class DatasourceRepository {
                     // override
                     datasource.setDetailConfig(decryptedDetailConfig);
                 })
-                .doOnError(throwable -> log.error("resolve detail config error.{},{}", datasourceDO.getType(),
-                        JsonUtils.toJson(datasourceDO.getDetailConfig()), throwable))
+                .doOnError(throwable -> log.error(RESOLVE_ERROR_LOG, datasourceDO.getId(), datasourceDO.getType(),
+                        throwable.getClass().getName()))
                 .onErrorResume(__ -> datasourceMono);
     }
 
