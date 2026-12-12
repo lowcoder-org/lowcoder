@@ -127,6 +127,22 @@ public class GraphQLDatasourceConfig implements DatasourceConnectionConfig {
         return updatedApiConfig;
     }
 
+    /**
+     * Withheld: {@code params}, {@code bodyFormData} and {@code headers} (they read as empty lists) and {@code body} (null).
+     * Kept: {@code url}, the cookie settings and {@code authConfig} (its secrets are {@code JsonViews.Internal} members).
+     * Limits: the kept {@code authConfig} object is shared with this config, not copied; {@code url} is kept as it is, so
+     * credentials written into it stay visible.
+     */
+    @Override
+    public DatasourceConnectionConfig withoutManagerOnlyValues() {
+        return GraphQLDatasourceConfig.builder()
+                .url(url)
+                .forwardCookies(forwardCookies)
+                .forwardAllCookies(forwardAllCookies)
+                .authConfig(authConfig)
+                .build();
+    }
+
     @Override
     public DatasourceConnectionConfig doEncrypt(Function<String, String> encryptFunc) {
         if (this.authConfig != null) {

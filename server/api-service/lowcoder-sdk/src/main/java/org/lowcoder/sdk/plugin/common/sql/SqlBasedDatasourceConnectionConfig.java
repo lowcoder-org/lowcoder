@@ -131,6 +131,18 @@ public abstract class SqlBasedDatasourceConnectionConfig implements DatasourceCo
         );
     }
 
+    /**
+     * Withheld: {@code extParams} (an empty map) and the password (null; it is a {@code JsonViews.Internal} member anyway).
+     * Kept: every other field. Built through the public constructor, as {@link #mergeWithUpdatedConfig} builds the merged
+     * config. Limits: a config class without a public constructor of the ten SQL fields (or whose constructor takes other
+     * arguments) fails here with a runtime exception and overrides this method; so do the classes with secrets of their own.
+     */
+    @Override
+    public DatasourceConnectionConfig withoutManagerOnlyValues() {
+        return createMergedConnectionConfig(getDatabase(), getUsername(), null, getHost(), getPort(), isUsingSsl(),
+                getServerTimezone(), isReadonly(), isEnableTurnOffPreparedStatement(), Map.of());
+    }
+
     /** The updated config as an SQL config; any other config is {@code INVALID_DATASOURCE_CONFIG_TYPE}. */
     protected static SqlBasedDatasourceConnectionConfig requireSqlBasedConfig(DatasourceConnectionConfig updatedDatasourceConnectionConfig) {
         if (!(updatedDatasourceConnectionConfig instanceof SqlBasedDatasourceConnectionConfig updatedConfig)) {

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -23,8 +24,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -55,21 +60,31 @@ import org.lowcoder.domain.permission.model.ResourceRole;
 import org.lowcoder.domain.permission.model.ResourceType;
 import org.lowcoder.domain.permission.service.ResourcePermissionService;
 import org.lowcoder.domain.plugin.client.DatasourcePluginClient;
+import org.lowcoder.domain.plugin.client.dto.DatasourcePluginDefinition;
 import org.lowcoder.domain.plugin.client.dto.GetPluginDynamicConfigRequestDTO;
 import org.lowcoder.domain.plugin.service.DatasourceMetaInfoService;
 import org.lowcoder.domain.user.model.User;
 import org.lowcoder.domain.user.service.UserService;
 import org.lowcoder.sdk.constants.FieldName;
+import org.lowcoder.sdk.config.JsonViews;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
 import org.lowcoder.sdk.exception.ServerException;
 import org.lowcoder.sdk.models.DatasourceConnectionConfig;
 import org.lowcoder.sdk.models.DatasourceTestResult;
 import org.lowcoder.sdk.models.JsDatasourceConnectionConfig;
+import org.lowcoder.sdk.models.Property;
+import org.lowcoder.sdk.plugin.graphql.GraphQLDatasourceConfig;
+import org.lowcoder.sdk.plugin.mysql.MysqlDatasourceConfig;
+import org.lowcoder.sdk.plugin.restapi.RestApiDatasourceConfig;
+import org.lowcoder.sdk.util.JsonUtils;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
+
+import tools.jackson.databind.JsonNode;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -376,7 +391,7 @@ class DatasourceApiServiceImplTest {
 
     // ------------------------------------------------------------------ listOrgDataSources / listAppDataSources
 
-    private Datasource listed(String id, String name, String type, DatasourceStatus status, String createdBy) {
+    private static Datasource listed(String id, String name, String type, DatasourceStatus status, String createdBy) {
         Datasource datasource = datasource(id, name, type, status);
         datasource.setCreatedBy(createdBy);
         return datasource;
@@ -513,6 +528,292 @@ class DatasourceApiServiceImplTest {
         StepVerifier.create(service.listAppDataSources("unknown", null, null)).verifyComplete();
         verify(datasourceService, times(1)).getByOrgId(any());
         say("listAppDataSources: application org listed, unknown application -> empty");
+    }
+
+    // ------------------------------------------------------------------ P4: a list answer for a visitor who may not manage
+
+    private static final String REST_TYPE = "restApi";
+    private static final String GRAPHQL_TYPE = "graphql";
+    private static final String VIEWER_REST_ID = "v-rest";
+    private static final String VIEWER_GRAPHQL_ID = "v-gql";
+    private static final String VIEWER_JS_ID = "v-js";
+    private static final String VIEWER_SQL_ID = "v-sql";
+    private static final String OWNER_REST_ID = "o-rest";
+    private static final String DOWNGRADED_CREATOR_ID = "creator-rest";
+    private static final String GROUP_OWNER_ID = "group-rest";
+    private static final String NULL_CONFIG_ID = "null-config";
+    private static final String THROWING_ID = "throwing";
+    private static final String NEIGHBOUR_ID = "neighbour";
+    private static final String OTHER_CREATOR_ID = "u-other";
+    private static final String REST_URL = "https://api.example.org/v1";
+    private static final String THROWN_MESSAGE = "V-THROW-MESSAGE";
+    private static final String OPERATION = "op-1";
+    private static final String SPEC_KEY = "spec";
+    private static final String QUERY_CONFIG_KEY = "queryConfig";
+    private static final String MEMBER_BODY = "body";
+    private static final String MEMBER_HEADERS = "headers";
+    private static final String MEMBER_URL = "url";
+
+    /** A config whose {@code withoutManagerOnlyValues()} fails, with a message that quotes a value. */
+    private static final class ThrowingConfig implements DatasourceConnectionConfig {
+        @Override
+        public DatasourceConnectionConfig mergeWithUpdatedConfig(DatasourceConnectionConfig detailConfig) {
+            return detailConfig;
+        }
+
+        @Override
+        public DatasourceConnectionConfig withoutManagerOnlyValues() {
+            throw new IllegalStateException(THROWN_MESSAGE);
+        }
+    }
+
+    private static List<Property> markedProperties(String marker) {
+        return List.of(new Property("key-" + marker, "value-" + marker));
+    }
+
+    /** Markers {@code <item>-REST-H}, {@code -P}, {@code -F} and {@code -B}. */
+    private static RestApiDatasourceConfig restConfig(String item) {
+        return RestApiDatasourceConfig.builder().url(REST_URL)
+                .params(markedProperties(item + "-REST-P")).bodyFormData(markedProperties(item + "-REST-F"))
+                .headers(markedProperties(item + "-REST-H")).body(item + "-REST-B").build();
+    }
+
+    private static List<String> restMarkers(String item) {
+        return List.of(item + "-REST-H", item + "-REST-P", item + "-REST-F", item + "-REST-B");
+    }
+
+    private static GraphQLDatasourceConfig graphQlConfig(String item) {
+        return GraphQLDatasourceConfig.builder().url(REST_URL)
+                .params(markedProperties(item + "-GQL-P")).bodyFormData(markedProperties(item + "-GQL-F"))
+                .headers(markedProperties(item + "-GQL-H")).body(item + "-GQL-B").build();
+    }
+
+    private static List<String> graphQlMarkers(String item) {
+        return List.of(item + "-GQL-H", item + "-GQL-P", item + "-GQL-F", item + "-GQL-B");
+    }
+
+    /** Markers {@code <item>-JP} (param), {@code -JH} (header), {@code -JD} (dynamic param) and {@code -JE} ({@code extra}). */
+    private static JsDatasourceConnectionConfig pluginConfig(String item) {
+        JsDatasourceConnectionConfig config = jsConfig(Map.of(SPEC_KEY, item + "-JE"));
+        config.put("host", item + "-JP");
+        config.put(JsDatasourceConnectionConfig.HEADERS_KEY, List.of(Map.of("key", "Authorization", "value", item + "-JH")));
+        config.put("dynamicParamsConfig", Map.of("token", item + "-JD"));
+        return config;
+    }
+
+    private static List<String> pluginMarkers(String item) {
+        return List.of(item + "-JP", item + "-JH", item + "-JD", item + "-JE");
+    }
+
+    private static MysqlDatasourceConfig sqlConfig(String item) {
+        return MysqlDatasourceConfig.builder().database("app").host("db.example.org").enableTurnOffPreparedStatement(true)
+                .extParams(Map.of("option", item + "-X")).build();
+    }
+
+    private static Datasource withConfig(String id, String type, String createdBy, DatasourceConnectionConfig config) {
+        Datasource datasource = listed(id, "Name " + id, type, DatasourceStatus.NORMAL, createdBy);
+        datasource.setDetailConfig(config);
+        return datasource;
+    }
+
+    /** The datasources of one answer, new objects every call as the repository converts them: the service replaces their configs. */
+    private static List<Datasource> markedDatasources() {
+        return List.of(
+                withConfig(VIEWER_REST_ID, REST_TYPE, "u1", restConfig("V")),
+                withConfig(VIEWER_GRAPHQL_ID, GRAPHQL_TYPE, "u1", graphQlConfig("V")),
+                withConfig(VIEWER_JS_ID, JS_TYPE, "u1", pluginConfig("V")),
+                withConfig(VIEWER_SQL_ID, SQL_TYPE, "u1", sqlConfig("V")),
+                withConfig(OWNER_REST_ID, REST_TYPE, "u1", restConfig("O")),
+                withConfig(DOWNGRADED_CREATOR_ID, REST_TYPE, VISITOR_ID, restConfig("C")),
+                withConfig(GROUP_OWNER_ID, REST_TYPE, OTHER_CREATOR_ID, restConfig("G")),
+                withConfig(NULL_CONFIG_ID, REST_TYPE, "u1", null),
+                withConfig(THROWING_ID, REST_TYPE, "u1", new ThrowingConfig()),
+                withConfig(NEIGHBOUR_ID, REST_TYPE, "u1", restConfig("N")));
+    }
+
+    /**
+     * The effective role of the visitor per datasource. The creator's own OWNER grant of {@link #DOWNGRADED_CREATOR_ID} was
+     * changed to VIEWER; {@link #GROUP_OWNER_ID} was created by someone else and the visitor holds OWNER through a group.
+     */
+    private static final Map<String, ResourceRole> MARKED_ROLES = Map.of(
+            VIEWER_REST_ID, ResourceRole.VIEWER, VIEWER_GRAPHQL_ID, ResourceRole.VIEWER, VIEWER_JS_ID, ResourceRole.VIEWER,
+            VIEWER_SQL_ID, ResourceRole.VIEWER, OWNER_REST_ID, ResourceRole.OWNER, DOWNGRADED_CREATOR_ID, ResourceRole.VIEWER,
+            GROUP_OWNER_ID, ResourceRole.OWNER, NULL_CONFIG_ID, ResourceRole.VIEWER, THROWING_ID, ResourceRole.VIEWER,
+            NEIGHBOUR_ID, ResourceRole.VIEWER);
+
+    /** The org (and application) listing of {@code stored}, with the visitor holding {@code roles}; each call reads new objects. */
+    private void stubMarkedListing(Supplier<List<Datasource>> stored, Map<String, ResourceRole> roles) {
+        stubOrgMembership(true);
+        lenient().when(applicationService.findById(APP_ID))
+                .thenReturn(Mono.just(Application.builder().id(APP_ID).organizationId(ORG_ID).build()));
+        lenient().when(datasourceService.getByOrgId(ORG_ID)).thenAnswer(invocation -> Flux.fromIterable(stored.get()));
+        Map<String, ResourcePermission> permissions = new HashMap<>();
+        roles.forEach((id, role) -> permissions.put(id, ResourcePermission.builder().resourceRole(role).build()));
+        lenient().when(resourcePermissionService.getMaxMatchingPermission(eq(VISITOR_ID), anyCollection(), eq(USE_DATASOURCES)))
+                .thenReturn(Mono.just(permissions));
+        User creator = new User();
+        creator.setId("u1");
+        creator.setName("Una");
+        lenient().when(userService.getByIds(anyCollection())).thenReturn(Mono.just(Map.of("u1", creator)));
+        lenient().when(datasourceService.removePasswordTypeKeysFromJsDatasourcePluginConfig(any())).thenReturn(Mono.empty());
+        lenient().when(jsDatasourceHelper.processDynamicQueryConfig(any())).thenReturn(Mono.empty());
+    }
+
+    private Flux<DatasourceView> list(String listing) {
+        return ORG_LISTING.equals(listing) ? service.listOrgDataSources(ORG_ID, null, null) : service.listAppDataSources(APP_ID, null, null);
+    }
+
+    private static Map<String, DatasourceView> byId(List<DatasourceView> views) {
+        Map<String, DatasourceView> byId = new HashMap<>();
+        views.forEach(view -> byId.put(view.datasource().getId(), view));
+        return byId;
+    }
+
+    /** The whole config as JSON (no view), so that a member of any view is found. */
+    private static String fullJson(Datasource datasource) {
+        return JsonUtils.toJson(datasource.getDetailConfig());
+    }
+
+    private static void assertNoMarker(String item, String json, List<String> markers) {
+        for (String marker : markers) {
+            assertThat(json).as(item + " must not carry " + marker).doesNotContain(marker);
+        }
+    }
+
+    private static void assertEveryMarker(String item, String json, List<String> markers) {
+        for (String marker : markers) {
+            assertThat(json).as(item + " must carry " + marker).contains(marker);
+        }
+    }
+
+    /**
+     * P4 (S2), both listings, one answer: a datasource the visitor may use but not manage (VIEWER items of REST, GraphQL, JS
+     * plugin and SQL kinds, and a creator whose own grant was downgraded to VIEWER) is listed without its manager-only values;
+     * a manager's (OWNER, and OWNER through a group) is as stored. Assertions are per item and per marker. Catches the
+     * replacement removed (the VIEWER markers appear), the manage flag read as false for every item (the OWNER markers are
+     * gone), and the creator treated as a manager.
+     */
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {ORG_LISTING, APP_LISTING})
+    void listDataSources_aVisitorWhoMayOnlyUseGetsNoManagerOnlyValues_aManagerGetsTheStoredConfig(String listing) {
+        stubMarkedListing(DatasourceApiServiceImplTest::markedDatasources, MARKED_ROLES);
+
+        StepVerifier.create(list(listing).collectList())
+                .assertNext(views -> {
+                    Map<String, DatasourceView> byId = byId(views);
+                    assertThat(byId).containsOnlyKeys(MARKED_ROLES.keySet());
+
+                    DatasourceView viewerRest = byId.get(VIEWER_REST_ID);
+                    assertThat(viewerRest.edit()).isFalse();
+                    assertNoMarker(VIEWER_REST_ID, fullJson(viewerRest.datasource()), restMarkers("V"));
+                    JsonNode restTree = JsonUtils.readTree(JsonUtils.toJsonSafely(viewerRest.datasource().getDetailConfig(), JsonViews.Public.class));
+                    say("V-REST Public config: %s", restTree);
+                    assertThat(restTree.has(MEMBER_BODY)).as("the body key stays").isTrue();
+                    assertThat(restTree.get(MEMBER_BODY).isNull()).as("the body is an explicit JSON null").isTrue();
+                    assertThat(restTree.get(MEMBER_HEADERS).isArray() && restTree.get(MEMBER_HEADERS).isEmpty()).as("headers are []").isTrue();
+                    assertThat(restTree.get(MEMBER_URL).asString()).as("the url is kept").isEqualTo(REST_URL);
+
+                    DatasourceView viewerGraphQl = byId.get(VIEWER_GRAPHQL_ID);
+                    assertThat(viewerGraphQl.edit()).isFalse();
+                    assertNoMarker(VIEWER_GRAPHQL_ID, fullJson(viewerGraphQl.datasource()), graphQlMarkers("V"));
+
+                    DatasourceView viewerJs = byId.get(VIEWER_JS_ID);
+                    assertThat(viewerJs.edit()).isFalse();
+                    assertNoMarker(VIEWER_JS_ID, fullJson(viewerJs.datasource()), pluginMarkers("V"));
+                    assertThat(JsonUtils.toJson(viewerJs.datasource().getDetailConfig())).as("the JS config is {}").isEqualTo("{}");
+
+                    DatasourceView viewerSql = byId.get(VIEWER_SQL_ID);
+                    assertThat(viewerSql.edit()).isFalse();
+                    assertNoMarker(VIEWER_SQL_ID, fullJson(viewerSql.datasource()), List.of("V-X"));
+                    assertThat(((MysqlDatasourceConfig) viewerSql.datasource().getDetailConfig()).isEnableTurnOffPreparedStatement())
+                            .as("the SQL flag is kept").isTrue();
+
+                    DatasourceView downgradedCreator = byId.get(DOWNGRADED_CREATOR_ID);
+                    assertThat(downgradedCreator.edit()).isFalse();
+                    assertNoMarker(DOWNGRADED_CREATOR_ID, fullJson(downgradedCreator.datasource()), restMarkers("C"));
+
+                    DatasourceView owner = byId.get(OWNER_REST_ID);
+                    assertThat(owner.edit()).isTrue();
+                    assertEveryMarker(OWNER_REST_ID, fullJson(owner.datasource()), restMarkers("O"));
+
+                    DatasourceView groupOwner = byId.get(GROUP_OWNER_ID);
+                    assertThat(groupOwner.edit()).isTrue();
+                    assertEveryMarker(GROUP_OWNER_ID, fullJson(groupOwner.datasource()), restMarkers("G"));
+
+                    assertThat(byId.get(NULL_CONFIG_ID).datasource().getDetailConfig()).as("a null config stays null").isNull();
+                })
+                .verifyComplete();
+        say("%s: VIEWER and downgraded creator withheld, OWNER and group OWNER as stored, null config null", listing);
+    }
+
+    /**
+     * P4: a config whose {@code withoutManagerOnlyValues()} throws is listed as null for that datasource only, its neighbour
+     * keeps the withheld config it would have had, and the log names the datasource id, its type and the exception class but
+     * not the exception's message. Catches the failure failing the whole list, or leaving the full config in the answer.
+     */
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {ORG_LISTING, APP_LISTING})
+    void listDataSources_aConfigThatCannotBeWithheldIsNullForThatDatasourceOnly_andTheLogHasNoMessage(String listing) {
+        stubMarkedListing(DatasourceApiServiceImplTest::markedDatasources, MARKED_ROLES);
+        Logger serviceLogger = (Logger) LoggerFactory.getLogger(DatasourceApiServiceImpl.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        serviceLogger.addAppender(logs);
+        try {
+            StepVerifier.create(list(listing).collectList())
+                    .assertNext(views -> {
+                        Map<String, DatasourceView> byId = byId(views);
+                        assertThat(byId.get(THROWING_ID).datasource().getDetailConfig()).as("the config of the throwing item").isNull();
+                        assertThat(byId.get(THROWING_ID).edit()).isFalse();
+                        DatasourceView neighbour = byId.get(NEIGHBOUR_ID);
+                        assertThat(neighbour.datasource().getDetailConfig()).as("the neighbour keeps a config").isNotNull();
+                        assertNoMarker(NEIGHBOUR_ID, fullJson(neighbour.datasource()), restMarkers("N"));
+                        assertThat(((RestApiDatasourceConfig) neighbour.datasource().getDetailConfig()).getUrl()).isEqualTo(REST_URL);
+                    })
+                    .verifyComplete();
+        } finally {
+            serviceLogger.detachAppender(logs);
+        }
+        List<String> messages = logs.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+        say("%s: log lines %s", listing, messages);
+        assertThat(messages).hasSize(1);
+        assertThat(messages.get(0)).contains(THROWING_ID, REST_TYPE, IllegalStateException.class.getName()).doesNotContain(THROWN_MESSAGE);
+        assertThat(logs.list.get(0).getThrowableProxy()).as("no exception, so no message, is logged").isNull();
+    }
+
+    /**
+     * P4: the visitor's view is built from the full config. {@code processDynamicQueryConfig} is stubbed with an answer that
+     * records the {@code extra.spec} it receives and then sets the plugin definition's {@code queryConfig} to an operation:
+     * the VIEWER view keeps that {@code queryConfig} (derived metadata, kept by decision), and its config is empty. Catches
+     * the replacement moved before {@code processDynamicQueryConfig}: the answer then receives no {@code extra.spec}.
+     */
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {ORG_LISTING, APP_LISTING})
+    void listDataSources_theConfigIsWithheldOnlyAfterTheDynamicQueryConfigWasComputedFromTheFullConfig(String listing) {
+        stubMarkedListing(() -> List.of(withConfig(VIEWER_JS_ID, JS_TYPE, "u1", pluginConfig("V"))), Map.of(VIEWER_JS_ID, ResourceRole.VIEWER));
+        AtomicReference<Object> receivedExtra = new AtomicReference<>();
+        doAnswer(invocation -> {
+            Datasource datasource = invocation.getArgument(0);
+            receivedExtra.set(((JsDatasourceConnectionConfig) datasource.getDetailConfig()).getExtra());
+            DatasourcePluginDefinition definition = new DatasourcePluginDefinition();
+            definition.put(QUERY_CONFIG_KEY, Map.of("operations", List.of(OPERATION)));
+            datasource.setPluginDefinition(definition);
+            return Mono.empty();
+        }).when(jsDatasourceHelper).processDynamicQueryConfig(any());
+
+        StepVerifier.create(list(listing).collectList())
+                .assertNext(views -> {
+                    assertThat(views).hasSize(1);
+                    DatasourceView viewer = views.get(0);
+                    assertThat(viewer.edit()).isFalse();
+                    say("%s: the helper received extra %s; the view keeps %s and config %s", listing, receivedExtra.get(),
+                            viewer.datasource().getPluginDefinition(), JsonUtils.toJson(viewer.datasource().getDetailConfig()));
+                    assertThat(receivedExtra.get()).as("extra received by processDynamicQueryConfig").isEqualTo(Map.of(SPEC_KEY, "V-JE"));
+                    assertThat(JsonUtils.toJson(viewer.datasource().getPluginDefinition().get(QUERY_CONFIG_KEY))).contains(OPERATION);
+                    assertThat(JsonUtils.toJson(viewer.datasource().getDetailConfig())).isEqualTo("{}");
+                })
+                .verifyComplete();
+        verify(jsDatasourceHelper, times(1)).processDynamicQueryConfig(any());
     }
 
     /** The smallest list that stalled a listing (448 items completed). */

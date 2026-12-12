@@ -201,6 +201,19 @@ public class JsDatasourceConnectionConfig extends HashMap<String, Object> implem
     }
 
     /**
+     * Withheld: every entry (the plugin's params, the headers, {@code extra}, the dynamic params), so the result is an empty
+     * map. Kept: nothing but the transient plugin {@code definition} and {@code type}, which are not part of the map and are
+     * shared with this config; the result does not depend on the definition, which may be missing.
+     */
+    @Override
+    public DatasourceConnectionConfig withoutManagerOnlyValues() {
+        JsDatasourceConnectionConfig withheld = new JsDatasourceConnectionConfig();
+        withheld.setDefinition(definition);
+        withheld.setType(type);
+        return withheld;
+    }
+
+    /**
      * encrypt all password type values
      */
     @Override

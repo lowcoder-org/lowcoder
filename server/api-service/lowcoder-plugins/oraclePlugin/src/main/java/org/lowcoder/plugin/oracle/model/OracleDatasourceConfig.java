@@ -53,6 +53,29 @@ public class OracleDatasourceConfig extends SqlBasedDatasourceConnectionConfig {
                 .build();
     }
 
+    /**
+     * Withheld: {@code extParams} (an empty map), the password (null) and the configured {@code jdbcUrl}, which may carry
+     * {@code user/password@}; the result's {@link #getJdbcUrl()} is the one computed from host, port and sid or service name.
+     * Kept: every other field, {@code sid} and {@code serviceName} included. Built by the builder, as the merge does: the
+     * creator of this class is private, so the SQL base's reflection cannot build it.
+     */
+    @Override
+    public DatasourceConnectionConfig withoutManagerOnlyValues() {
+        return OracleDatasourceConfig.builder()
+                .database(getDatabase())
+                .username(getUsername())
+                .host(getHost())
+                .port(getPort())
+                .usingSsl(isUsingSsl())
+                .serverTimezone(getServerTimezone())
+                .sid(sid)
+                .serviceName(serviceName)
+                .enableTurnOffPreparedStatement(isEnableTurnOffPreparedStatement())
+                .isReadonly(isReadonly())
+                .extParams(Map.of())
+                .build();
+    }
+
     public String getSid() {
         return sid;
     }
