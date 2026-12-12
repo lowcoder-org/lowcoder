@@ -1,7 +1,7 @@
 import { all, call, put, takeLatest } from "redux-saga/effects";
 import { ReduxAction, ReduxActionTypes } from "constants/reduxActionConstants";
 import { AxiosResponse } from "axios";
-import { validateResponse } from "api/apiUtils";
+import { toLoggableApiError, validateResponse } from "api/apiUtils";
 import log from "loglevel";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 
@@ -33,7 +33,7 @@ export function* fetchCommonSettingsSaga(action: ReduxAction<FetchCommonSettingP
         ? (error.message) as string
         : error as string
     );
-    log.debug("fetch event type error: ", error);
+    log.debug("fetch event type error: ", toLoggableApiError(error));
   }
 }
 
@@ -70,7 +70,7 @@ export function* setCommonSettingsSaga(action: ReduxAction<SetCommonSettingPaylo
         ? (error.message) as string
         : error as string
     );
-    log.debug("fetch event type error: ", error);
+    log.debug("fetch event type error: ", toLoggableApiError(error));
   }
 }
 

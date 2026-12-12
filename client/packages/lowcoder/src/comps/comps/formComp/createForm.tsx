@@ -25,6 +25,7 @@ import { CompConfig } from "./generate/comp";
 import { uiCompRegistry } from "comps/uiCompRegistry";
 import { trans } from "i18n";
 import log from "loglevel";
+import { getSafeErrorMessage } from "api/apiUtils";
 import { Datasource } from "@lowcoder-ee/constants/datasourceConstants";
 import DataSourceIcon from "components/DataSourceIcon";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
@@ -396,7 +397,7 @@ function onClick(
       });
     })
     .catch((e) => {
-      messageInstance.error(JSON.stringify(e));
+      messageInstance.error(getSafeErrorMessage(e));
     });
 }
 

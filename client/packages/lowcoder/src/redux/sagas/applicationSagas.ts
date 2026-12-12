@@ -29,7 +29,7 @@ import {
   UpdateAppMetaPayload,
   UpdateAppPermissionPayload,
 } from "redux/reduxActions/applicationActions";
-import { doValidResponse, validateResponse } from "api/apiUtils";
+import { doValidResponse, toLoggableApiError, validateResponse } from "api/apiUtils";
 import { APPLICATION_VIEW_URL, BASE_URL } from "constants/routesURL";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 
@@ -197,7 +197,7 @@ function* sendEditingDsl(payload: UpdateApplicationPayload) {
     const response: AxiosResponse<ApiResponse> = yield call(ApplicationApi.updateApplication, payload, nextEditingDslSaveMarker());
     return classifyEditingDslAnswer(response);
   } catch (error) {
-    log.error("update application error: ", error);
+    log.error("update application error: ", toLoggableApiError(error));
     return classifyEditingDslFailure(error);
   }
 }

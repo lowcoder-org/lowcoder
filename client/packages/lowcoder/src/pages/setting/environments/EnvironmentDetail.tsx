@@ -47,6 +47,7 @@ import { formatAPICalls, getAPICallsStatusColor } from "./services/license.servi
 import ErrorComponent from './components/ErrorComponent';
 import { Level1SettingPageContent } from "../styled";
 import { trans } from "i18n";
+import { toLoggableApiError } from "api/apiUtils";
 
 /**
  * Environment Detail Page Component
@@ -87,7 +88,7 @@ const EnvironmentDetail: React.FC = () => {
       // Then update the environment data
       await updateEnvironmentData(data);
     } catch (error) {
-      console.error('Failed to update environment:', error);
+      console.error('Failed to update environment:', toLoggableApiError(error));
     } finally {
       setIsUpdating(false);
     }
