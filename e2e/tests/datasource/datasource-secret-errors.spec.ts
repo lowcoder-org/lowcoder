@@ -187,11 +187,14 @@ test.describe("data source forms: password fields are masked", () => {
     await datasources.openNewForm("es");
 
     await expect(datasources.field("connectionString"), "the example address has no user or password").toHaveAttribute("placeholder", "https://my-elasticsearch.com:8082");
-    // the hint is the tooltip of the field's label (`FormItemLabel` of lowcoder-design: `ToolTipLabel`), shown on hover
+    // the hint is the `extra` of the field's Form.Item (lowcoder-design `form.tsx`), shown permanently below the input: no hover needed
     const hint = page.getByText(CREDENTIALS_HINT, { exact: true });
-    await expect(hint, "before: the hint is not shown").toHaveCount(0);
-    await page.getByText("Host", { exact: true }).first().hover();
-    await expect(hint, "after hovering the label: the form says where the credentials go").toBeVisible();
+    await expect(hint, "the hint is visible without any interaction").toBeVisible();
+    const addressBox = await datasources.field("connectionString").boundingBox();
+    const hintBox = await hint.boundingBox();
+    expect(addressBox, "the address input has a box").not.toBeNull();
+    expect(hintBox, "the hint has a box").not.toBeNull();
+    expect(hintBox!.y, "the hint sits below the address input").toBeGreaterThanOrEqual(addressBox!.y + addressBox!.height - 1);
     await expect(datasources.field("password"), "the password is masked").toHaveAttribute("type", "password");
   });
 });
