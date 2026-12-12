@@ -7,9 +7,10 @@ import { containerWithChildren } from "../../src/simple-components/seed";
 /**
  * Issue #2203: the three lists of the State view of the left panel ("Active Components", "in-App Modals", "Data Queries in
  * your App") are sorted without regard to case at every nesting level, and one search box above them narrows all three by name
- * (`client/packages/lowcoder/src/pages/editor/LeftContent.tsx`, `leftContentSearch.ts`). The queries keep their groups (queries,
- * then temporary states) and are sorted inside each group. The fixture names are chosen so that a case-sensitive sort (`ZButton`
- * before `aButton`) and a flat sort over queries and states (`aState` before `bQuery`) would give another order than the expected one.
+ * (`client/packages/lowcoder/src/pages/editor/LeftContent.tsx`, `leftContentSearch.ts`). The queries list is one flat name sort over queries
+ * and temporary states, with no grouping by type (the rows do not show the type). The fixture names are chosen so that a
+ * case-sensitive sort (`ZButton` before `aButton`) and a sort grouped by type (`bQuery` before `aState`) would give another
+ * order than the expected one.
  */
 /** `LEFT_PANEL_SEARCH_TOGGLE_TEST_ID` and `LEFT_PANEL_SEARCH_INPUT_TEST_ID` of `leftContentSearch.ts`. */
 const SEARCH_TOGGLE_TEST_ID = "left-panel-search-toggle";
@@ -33,7 +34,7 @@ const MODALS_TREE = 1;
 const SEEDED_COMPONENTS = ["aButton", "bContainer", "ZButton"];
 const CONTAINER_CHILDREN = ["cText", "YText"];
 const MODAL_NAMES = ["aModal", "toast"];
-const QUERY_NAMES = ["bQuery", "ZQuery", "aState", "yState"];
+const QUERY_NAMES = ["aState", "bQuery", "yState", "ZQuery"];
 const MATCHING_STATES = ["aState", "yState"];
 const SEARCH_IN_CONTAINER = "text";
 const SEARCH_IN_ALL_LISTS = "a";
@@ -85,7 +86,7 @@ test("the left panel lists are sorted and one search box narrows all of them", a
     "ZButton",
   ]);
   await expect(names(MODALS_TREE), "Modals: sorted, with the toast hook").toHaveText(MODAL_NAMES);
-  await expect(queries, "Queries: queries first, then states, each sorted").toHaveText(QUERY_NAMES);
+  await expect(queries, "Queries: one flat name sort over queries and states").toHaveText(QUERY_NAMES);
 
   // collapse the container again: the search must show its matches anyway, and only the selection may reopen it afterwards.
   // Wait until the expand animation of the tree has ended: a click during it did not collapse the container (8 of 10 runs)
