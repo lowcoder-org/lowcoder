@@ -56,7 +56,10 @@ export function* fetchDatasourceByAppSaga(
       onSuccess?.(response.data.data);
     }
   } catch (error: any) {
-    log.error("fetch datasource by app error: ", error);
+    log.error("fetch datasource by app error: ", toLoggableApiError(error));
+    yield put({
+      type: ReduxActionErrorTypes.FETCH_DATASOURCE_BY_APP_ERROR,
+    });
   }
 }
 

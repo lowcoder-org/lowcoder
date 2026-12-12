@@ -65,6 +65,19 @@ const datasourceReducer = createReducer(initialState, {
       },
     };
   },
+  // a refused or failed listing of the application's datasources leaves none of a previous application's
+  [ReduxActionErrorTypes.FETCH_DATASOURCE_BY_APP_ERROR]: (
+    state: DatasourceDataState,
+  ):  DatasourceDataState => {
+    return {
+      ...state,
+      data: [],
+      loadingStates: {
+        ...state.loadingStates,
+        fetchingDatasources: false,
+      },
+    };
+  },
   [ReduxActionTypes.FETCH_DATASOURCE_STRUCTURE_SUCCESS]: (
     state: DatasourceDataState,
     action: ReduxAction<Record<string, DatasourceStructure[]>>

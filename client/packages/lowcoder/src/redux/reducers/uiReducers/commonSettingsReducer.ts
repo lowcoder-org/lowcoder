@@ -2,6 +2,7 @@ import { createReducer } from "util/reducerUtils";
 import { ReduxAction, ReduxActionTypes } from "constants/reduxActionConstants";
 import { CommonSettingResponseData, ThemeType } from "api/commonSettingApi";
 import { GenericApiResponse } from "api/apiResponses";
+import { omit } from "lodash";
 
 export interface NpmRegistryConfigEntry {
   scope: {
@@ -40,6 +41,12 @@ export interface CommonSettingsState {
   saving: boolean;
 }
 
+/**
+ * The settings the server withholds from a sanitized answer (the server's `OrganizationCommonSettings.excludedKeys`
+ * that this client keeps). A fetch is authoritative for them: an answer without one removes it from the state.
+ */
+const WITHHELD_SETTING_KEYS = ["npmRegistries"] as const;
+
 const initialState: CommonSettingsState = {
   settings: {},
   setResult: false,
@@ -62,7 +69,7 @@ const commonSettingsReducer = createReducer(initialState, {
     return {
       ...state,
       settings: {
-        ...state.settings,
+        ...omit(state.settings, WITHHELD_SETTING_KEYS),
         ...action.payload.data,
         themeList: action.payload.data.themeList || [],
         defaultTheme: action.payload.data.defaultTheme || null,
