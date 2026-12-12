@@ -49,9 +49,16 @@ export interface OracleConfig extends SQLConfig {
   usingSid: boolean;
 }
 
+/** The values of the Snowflake data source's `authType` (the server's `SnowflakeAuthType`). */
+export type SnowflakeAuthType = "PASSWORD" | "KEY_PAIR";
+
+/** The server returns the effective `authType`; it never returns the private key or its passphrase. */
 export interface SnowflakeConfig extends Omit<SQLConfig, "port"> {
   schema: string;
   extParams: Record<string, any>;
+  authType?: SnowflakeAuthType;
+  privateKey?: string;
+  privateKeyPassphrase?: string;
 }
 
 export interface EsConfig {

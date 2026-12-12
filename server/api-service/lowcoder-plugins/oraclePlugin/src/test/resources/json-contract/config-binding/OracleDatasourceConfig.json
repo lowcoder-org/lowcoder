@@ -23,7 +23,8 @@
           "nested" : {
             "list" : [ 1, 2.5, null ]
           }
-        }
+        },
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.oracle.model.OracleDatasourceConfig",
@@ -47,7 +48,8 @@
         "/extParams/nested/list" : "java.util.ArrayList",
         "/extParams/nested/list/0" : "java.lang.Integer",
         "/extParams/nested/list/1" : "java.lang.Double",
-        "/extParams/nested/list/2" : "null"
+        "/extParams/nested/list/2" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
       "noView" : {"username":"system","password":"s3crét","host":"ora.example.com","port":1521,"sid":null,"serviceName":"ORCLPDB1","jdbcUrl":"jdbc:oracle:thin:@//ora.example.com:1521/ORCLPDB1","enableTurnOffPreparedStatement":true,"extParams":{"connectTimeout":5000,"allowPublicKeyRetrieval":"true","useCursorFetch":false,"nested":{"list":[1,2.5,null]}},"database":"ignored by the creator","usingSsl":true,"serverTimezone":null,"readonly":true},
       "Public" : {"username":"system","host":"ora.example.com","port":1521,"sid":null,"serviceName":"ORCLPDB1","jdbcUrl":"jdbc:oracle:thin:@//ora.example.com:1521/ORCLPDB1","enableTurnOffPreparedStatement":true,"extParams":{"connectTimeout":5000,"allowPublicKeyRetrieval":"true","useCursorFetch":false,"nested":{"list":[1,2.5,null]}},"database":"ignored by the creator","usingSsl":true,"serverTimezone":null,"readonly":true},
@@ -69,7 +71,8 @@
         "serverTimezone" : null,
         "isReadonly" : false,
         "enableTurnOffPreparedStatement" : false,
-        "extParams" : null
+        "extParams" : null,
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.oracle.model.OracleDatasourceConfig",
@@ -85,7 +88,8 @@
         "/serverTimezone" : "null",
         "/isReadonly" : "java.lang.Boolean",
         "/enableTurnOffPreparedStatement" : "java.lang.Boolean",
-        "/extParams" : "null"
+        "/extParams" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
       "noView" : {"username":"","password":null,"host":"ora.example.com","port":1522,"sid":"ORCL","serviceName":null,"jdbcUrl":"jdbc:oracle:thin:@ora.example.com:1522:ORCL","enableTurnOffPreparedStatement":false,"extParams":{},"database":"","usingSsl":false,"serverTimezone":null,"readonly":false},
       "Public" : {"username":"","host":"ora.example.com","port":1522,"sid":"ORCL","serviceName":null,"jdbcUrl":"jdbc:oracle:thin:@ora.example.com:1522:ORCL","enableTurnOffPreparedStatement":false,"extParams":{},"database":"","usingSsl":false,"serverTimezone":null,"readonly":false},
@@ -107,7 +111,8 @@
         "serverTimezone" : null,
         "isReadonly" : false,
         "enableTurnOffPreparedStatement" : false,
-        "extParams" : null
+        "extParams" : null,
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.oracle.model.OracleDatasourceConfig",
@@ -123,7 +128,8 @@
         "/serverTimezone" : "null",
         "/isReadonly" : "java.lang.Boolean",
         "/enableTurnOffPreparedStatement" : "java.lang.Boolean",
-        "/extParams" : "null"
+        "/extParams" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
       "noView" : {"username":"","password":null,"host":"","port":1521,"sid":null,"serviceName":null,"jdbcUrl":"jdbc:oracle:thin:@//ora.example.com:1521/X","enableTurnOffPreparedStatement":false,"extParams":{},"database":"","usingSsl":false,"serverTimezone":null,"readonly":false},
       "Public" : {"username":"","host":"","port":1521,"sid":null,"serviceName":null,"jdbcUrl":"jdbc:oracle:thin:@//ora.example.com:1521/X","enableTurnOffPreparedStatement":false,"extParams":{},"database":"","usingSsl":false,"serverTimezone":null,"readonly":false},
@@ -145,7 +151,8 @@
         "serverTimezone" : null,
         "isReadonly" : false,
         "enableTurnOffPreparedStatement" : false,
-        "extParams" : null
+        "extParams" : null,
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.oracle.model.OracleDatasourceConfig",
@@ -161,7 +168,8 @@
         "/serverTimezone" : "null",
         "/isReadonly" : "java.lang.Boolean",
         "/enableTurnOffPreparedStatement" : "java.lang.Boolean",
-        "/extParams" : "null"
+        "/extParams" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
       "noView" : {"username":"","password":null,"host":"","port":1521,"sid":null,"serviceName":null,"jdbcUrl":"jdbc:oracle:thin:@//:1521/null","enableTurnOffPreparedStatement":false,"extParams":{},"database":"","usingSsl":false,"serverTimezone":null,"readonly":false},
       "Public" : {"username":"","host":"","port":1521,"sid":null,"serviceName":null,"jdbcUrl":"jdbc:oracle:thin:@//:1521/null","enableTurnOffPreparedStatement":false,"extParams":{},"database":"","usingSsl":false,"serverTimezone":null,"readonly":false},

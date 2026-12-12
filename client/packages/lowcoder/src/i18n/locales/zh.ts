@@ -1361,6 +1361,13 @@ export const zh = {
 
   "accountIdentifierTooltip": "请参考",
   "extParamsTooltip": "配置更多连接参数",
+  "authType": "认证方式",
+  "authTypePassword": "密码",
+  "authTypeKeyPair": "密钥对",
+  "privateKey": "私钥",
+  "privateKeyRequireMsg": "请输入私钥",
+  "privateKeyPassphrase": "私钥密码",
+  "userNameRequireMsg": "请输入用户名",
   },
   "lowcoderQuery": {
     ...en.lowcoderQuery,

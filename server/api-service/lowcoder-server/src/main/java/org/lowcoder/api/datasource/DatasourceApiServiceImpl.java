@@ -223,9 +223,18 @@ public class DatasourceApiServiceImpl implements DatasourceApiService {
                 .then(datasourceService.delete(datasourceId));
     }
 
+    /**
+     * The pool statistics of the datasource, after the visitor's manage permission ({@link #checkCurrentUserManageDatasourcePermission})
+     * for exactly this id. A null or blank id is {@code INVALID_PARAMETER}, so that no call lists every pool. What a pool tells
+     * about its connection is limited by {@code ClientBasedConnectionPool#info}.
+     */
     @Override
-    public Object info(@Nullable String datasourceId) {
-        return datasourceConnectionPool.info(datasourceId);
+    public Mono<Object> info(@Nullable String datasourceId) {
+        if (StringUtils.isBlank(datasourceId)) {
+            return Mono.error(new BizException(BizError.INVALID_PARAMETER, "INVALID_PARAMETER", FieldName.ID));
+        }
+        return checkCurrentUserManageDatasourcePermission(datasourceId)
+                .then(Mono.fromSupplier(() -> datasourceConnectionPool.info(datasourceId)));
     }
 
     /**

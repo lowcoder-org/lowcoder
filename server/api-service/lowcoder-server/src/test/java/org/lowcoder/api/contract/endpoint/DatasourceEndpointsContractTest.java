@@ -34,6 +34,7 @@ import org.lowcoder.domain.plugin.service.DatasourceMetaInfoService;
 import org.lowcoder.infra.perf.PerfHelper;
 import org.lowcoder.sdk.contract.GoldenJson;
 import org.lowcoder.sdk.exception.BizError;
+import org.lowcoder.sdk.constants.FieldName;
 import org.lowcoder.sdk.exception.BizException;
 import org.lowcoder.sdk.models.DatasourceStructure;
 import org.lowcoder.sdk.models.DatasourceTestResult;
@@ -122,8 +123,9 @@ class DatasourceEndpointsContractTest {
     static final int IDLE_CONNECTIONS = 40_602;
     static final int ACTIVE_CONNECTIONS = 40_603;
     static final int WAITING_CONNECTIONS = 40_604;
+    /** The pool's data-source properties: {@code info} tells only {@code db} of them (P4), not the URL or the pool size. */
     static final Map<String, String> DATASOURCE_PROPERTIES = Map.of("jdbcUrl", "DatasourceEndpointsContractTest.jdbcUrl",
-            "maximumPoolSize", "40605");
+            "maximumPoolSize", "40605", "db", "DatasourceEndpointsContractTest.db");
     static final Map<String, String> HEALTH_CHECK_PROPERTIES = Map.of("connectivityCheckTimeoutMs", "40606",
             "expected99thPercentileMs", "DatasourceEndpointsContractTest.expected99thPercentileMs");
     static final String HIKARI_PERF_WRAPPER_MAP = "HIKARI_PERF_WRAPPER_MAP";
@@ -471,16 +473,18 @@ class DatasourceEndpointsContractTest {
     }
 
     /**
-     * {@code datasourceId} is optional, and {@code ClientBasedConnectionPool#info} answers every pool for a blank one,
-     * but {@code GidService#convertDatasourceIdToObjectId} makes {@code Mono.just(null)} of a missing id, so the request
-     * fails before: the global handler's 500 (plan §9 O40).
+     * {@code datasourceId} is optional in the endpoint, but the service refuses a missing one with {@code INVALID_PARAMETER} (P4 of
+     * the Snowflake key-pair plan: there is no listing of every pool). The controller does not hand the missing id to
+     * {@code GidService#convertDatasourceIdToObjectId}, which makes {@code Mono.just(null)} of it (plan §9 O40: it was a 500).
      */
     @Test
     void infoWithoutDatasourceId() {
+        Mockito.when(datasourceApiService.info(isNull()))
+                .thenReturn(Mono.error(new BizException(BizError.INVALID_PARAMETER, BizError.INVALID_PARAMETER.name(), FieldName.ID)));
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "info", Map.of(), null);
-            EndpointContract.assertBizError(result, BizError.INTERNAL_SERVER_ERROR, BizError.INTERNAL_SERVER_ERROR.name());
-            Mockito.verify(datasourceApiService, Mockito.never()).info(isNull());
+            EndpointContract.assertBizError(result, BizError.INVALID_PARAMETER, BizError.INVALID_PARAMETER.name(), FieldName.ID);
+            Mockito.verify(datasourceApiService).info(isNull());
         }
     }
 
@@ -493,7 +497,7 @@ class DatasourceEndpointsContractTest {
         ClientBasedConnectionPool pool = new ClientBasedConnectionPool(Mockito.mock(DatasourceMetaInfoService.class), Mockito.mock(PerfHelper.class));
         DatasourceConnectionPoolFacade facade = new DatasourceConnectionPoolFacade(List.of(pool), Mockito.mock(DatasourceMetaInfoService.class));
         facade.init();
-        Mockito.when(datasourceApiService.info(anyString())).thenAnswer(invocation -> facade.info(invocation.getArgument(0)));
+        Mockito.when(datasourceApiService.info(anyString())).thenAnswer(invocation -> Mono.just(facade.info(invocation.getArgument(0))));
         Map<ClientBasedDatasourceCacheKey, HikariPerfWrapper> wrappers = hikariPerfWrappers();
         Datasource datasource = DatasourceSamples.datasource();
         ClientBasedDatasourceCacheKey key = new ClientBasedDatasourceCacheKey(DATASOURCE_ID, Instant.EPOCH, datasource);

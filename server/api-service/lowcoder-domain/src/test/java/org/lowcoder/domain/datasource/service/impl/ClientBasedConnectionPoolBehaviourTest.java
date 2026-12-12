@@ -128,13 +128,18 @@ class ClientBasedConnectionPoolBehaviourTest {
     }
 
     private static HikariPerfWrapper wrapper(int active, int idle, int waiting, int total) {
+        Properties datasourceProperties = new Properties();
+        datasourceProperties.setProperty("jdbcUrl", "jdbc:test");
+        datasourceProperties.setProperty("db", "ANALYTICS");
+        return wrapper(active, idle, waiting, total, datasourceProperties);
+    }
+
+    private static HikariPerfWrapper wrapper(int active, int idle, int waiting, int total, Properties datasourceProperties) {
         HikariPerfWrapper wrapper = mock(HikariPerfWrapper.class);
         when(wrapper.getActiveConnections()).thenReturn(active);
         when(wrapper.getIdleConnections()).thenReturn(idle);
         when(wrapper.getWaitingConnections()).thenReturn(waiting);
         when(wrapper.getTotalConnections()).thenReturn(total);
-        Properties datasourceProperties = new Properties();
-        datasourceProperties.setProperty("jdbcUrl", "jdbc:test");
         when(wrapper.getDatasourceProperties()).thenReturn(datasourceProperties);
         when(wrapper.getHealthCheckProperties()).thenReturn(new Properties());
         return wrapper;
@@ -285,8 +290,8 @@ class ClientBasedConnectionPoolBehaviourTest {
         assertThat(forA).hasSize(1);
         Map<String, Integer> connections = (Map<String, Integer>) forA.get(0).get("connections");
         assertThat(connections).containsOnly(Map.entry("total", 11), Map.entry("idle", 2), Map.entry("active", 1), Map.entry("waiting", 3));
-        assertThat((Properties) forA.get(0).get("datasource")).containsEntry("jdbcUrl", "jdbc:test");
-        assertThat(forA.get(0)).containsKeys("healthCheck");
+        assertThat((Map<String, String>) forA.get(0).get("datasource")).as("only the allow-listed properties").containsOnly(Map.entry("db", "ANALYTICS"));
+        assertThat(forA.get(0)).as("the health-check properties are not told").containsOnlyKeys("connections", "datasource");
 
         for (String blank : new String[] {null, "", "  "}) {
             assertThat((List<?>) pool.info(blank)).as("all wrappers for blank id '" + blank + "'").hasSizeGreaterThanOrEqualTo(2);
@@ -303,6 +308,83 @@ class ClientBasedConnectionPoolBehaviourTest {
         }
         assertThat((List<?>) pool.info(null)).as("never more than 100 entries").hasSize(100);
         System.out.println("[ClientBasedConnectionPoolBehaviourTest] info: filtered by id, limit 100, replaced versions removed");
+    }
+
+
+    private static final String SECRET_MARKER = "must-never-be-told";
+    private static final List<String> SECRET_PROPERTY_NAMES = List.of("user", "password", "authenticator", "oauthClientSecret", "proxyPassword",
+            "private_key_base64", "private_key_pwd", "private_key_file_pwd", "passcode", "token", "id_token_password", "privateKey", "jdbcUrl");
+
+    private static Properties propertiesOf(boolean keyPair) throws java.security.NoSuchAlgorithmException {
+        Properties properties = new Properties();
+        properties.setProperty("db", "ANALYTICS");
+        properties.setProperty("schema", "PUBLIC");
+        properties.setProperty("warehouse", "WH");
+        properties.setProperty("role", "ANALYST");
+        properties.setProperty("user", "LOADER");
+        properties.setProperty("authenticator", keyPair ? "SNOWFLAKE_JWT" : "snowflake");
+        if (keyPair) {
+            java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("RSA");
+            generator.initialize(2048);
+            properties.put("privateKey", generator.generateKeyPair().getPrivate());
+        } else {
+            properties.setProperty("password", SECRET_MARKER + "-password");
+        }
+        for (String name : List.of("oauthClientSecret", "proxyPassword", "private_key_base64", "private_key_pwd", "private_key_file_pwd", "passcode",
+                "token", "id_token_password")) {
+            properties.setProperty(name, SECRET_MARKER + "-" + name);
+        }
+        properties.setProperty("jdbcUrl", "jdbc:snowflake://" + SECRET_MARKER);
+        return properties;
+    }
+
+    /**
+     * P4 of the Snowflake key-pair plan (defect N-2): {@code info} tells the connection counts and, of the data-source properties of
+     * the pool, only {@code db}, {@code schema}, {@code warehouse} and {@code role} as strings. A password pool, a key-pair pool (a
+     * {@code PrivateKey} object, which a plain mapper cannot even write) and a pool whose extra parameters carry the driver's other
+     * secrets are serialised with the production mapper, as the response encoder does, and the pool's own properties are left
+     * unchanged.
+     */
+    @Test
+    void info_tellsOnlyCountsAndTheAllowListedProperties_forPasswordKeyPairAndSecretExtraParameters() throws Exception {
+        for (boolean keyPair : new boolean[] {false, true}) {
+            String id = "info-secrets-" + keyPair;
+            Properties live = propertiesOf(keyPair);
+            Properties before = new Properties();
+            before.putAll(live);
+            when(connector.doCreateConnection(any())).thenAnswer(invocation -> Mono.just(wrapper(1, 2, 3, 11, live)));
+            connection(datasource(id, TYPE_A, V1));
+
+            Object info = pool.info(ID_PREFIX + id);
+            String json = org.lowcoder.sdk.util.JsonUtils.getObjectMapper().writeValueAsString(info);
+
+            System.out.println("[ClientBasedConnectionPoolBehaviourTest] info of a " + (keyPair ? "key-pair" : "password") + " pool: " + json);
+            assertThat(json).doesNotContain(SECRET_MARKER, "LOADER", "SNOWFLAKE_JWT", "RSAPrivateCrtKey", "jdbc:snowflake");
+            for (String name : SECRET_PROPERTY_NAMES) {
+                assertThat(json).as("property name " + name).doesNotContain("\"" + name + "\"");
+            }
+            Map<String, Object> entry = ((List<Map<String, Object>>) info).get(0);
+            assertThat(entry).containsOnlyKeys("connections", "datasource");
+            assertThat((Map<String, String>) entry.get("datasource")).containsOnly(Map.entry("db", "ANALYTICS"), Map.entry("schema", "PUBLIC"),
+                    Map.entry("warehouse", "WH"), Map.entry("role", "ANALYST"));
+            assertThat(live).as("the pool's live properties are untouched").isEqualTo(before);
+            assertThat(((Map<String, Integer>) entry.get("connections"))).containsOnly(Map.entry("total", 11), Map.entry("idle", 2),
+                    Map.entry("active", 1), Map.entry("waiting", 3));
+        }
+    }
+
+    @Test
+    void info_dropsAllowListedPropertiesThatAreNotStringsOrAreAbsent() {
+        Properties live = new Properties();
+        live.put("db", 42);
+        live.put("role", new Object());
+        live.setProperty("warehouse", "WH");
+        when(connector.doCreateConnection(any())).thenAnswer(invocation -> Mono.just(wrapper(0, 0, 0, 0, live)));
+        connection(datasource("info-types", TYPE_A, V1));
+
+        List<Map<String, Object>> info = (List<Map<String, Object>>) pool.info(ID_PREFIX + "info-types");
+
+        assertThat((Map<String, String>) info.get(0).get("datasource")).containsOnly(Map.entry("warehouse", "WH"));
     }
 
     // ---------------------------------------------------------------- cache key

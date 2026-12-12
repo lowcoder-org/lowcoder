@@ -90,6 +90,8 @@ export const HostFormInputItem = (props: HostProps) => {
 
 interface UserNameProps {
   initialValue: string | undefined;
+  /** Set where the data source cannot connect without a user name. */
+  requiredMessage?: string;
 }
 
 export const UserNameFormInputItem = (props: UserNameProps) => {
@@ -99,6 +101,8 @@ export const UserNameFormInputItem = (props: UserNameProps) => {
       label={trans("query.userName")}
       placeholder="user"
       initialValue={props.initialValue}
+      required={!!props.requiredMessage}
+      rules={props.requiredMessage ? [{ required: true, message: props.requiredMessage }] : undefined}
     />
   );
 };

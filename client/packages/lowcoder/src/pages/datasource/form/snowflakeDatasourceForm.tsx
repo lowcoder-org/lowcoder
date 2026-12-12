@@ -1,10 +1,19 @@
-import React from "react";
-import { DatasourceForm, FormInputItem, FormKeyValueItem, FormSection } from "lowcoder-design";
-import { SnowflakeConfig } from "api/datasourceApi";
+import React, { useState } from "react";
+import {
+  DatasourceForm,
+  FormInputItem,
+  FormInputPasswordItem,
+  FormKeyValueItem,
+  FormSection,
+  FormSelectItem,
+  FormTextAreaItem,
+} from "lowcoder-design";
+import { SnowflakeAuthType, SnowflakeConfig } from "api/datasourceApi";
 import { DatasourceFormProps } from "./datasourceFormRegistry";
 import {
   DatabaseFormInputItem,
   DatasourceNameFormInputItem,
+  encryptedPlaceholder,
   GeneralSettingFormSectionLabel,
   HostFormInputItem,
   PasswordFormInputItem,
@@ -16,9 +25,25 @@ import { trans } from "i18n";
 
 const OUTSIDE_EXT_FIELDS = ["schema", "warehouse", "role"];
 
+/** The mode of a data source that names none (the server's default). */
+const DEFAULT_AUTH_TYPE: SnowflakeAuthType = "PASSWORD";
+const KEY_PAIR_AUTH_TYPE: SnowflakeAuthType = "KEY_PAIR";
+const PRIVATE_KEY_PLACEHOLDER = "-----BEGIN PRIVATE KEY-----\nYOUR PRIVATE KEY\n-----END PRIVATE KEY-----";
+
+const snowflakeAuthTypeOptions = () =>
+  [
+    { label: trans("snowflake.authTypePassword"), value: DEFAULT_AUTH_TYPE },
+    { label: trans("snowflake.authTypeKeyPair"), value: KEY_PAIR_AUTH_TYPE },
+  ] as const;
+
 export const SnowflakeDatasourceForm = (props: DatasourceFormProps) => {
   const { form, datasource } = props;
   const datasourceConfig = datasource?.datasourceConfig as SnowflakeConfig;
+  const storedAuthType = datasourceConfig?.authType ?? DEFAULT_AUTH_TYPE;
+  const [authType, setAuthType] = useState<SnowflakeAuthType>(storedAuthType);
+  const usesKeyPair = authType === KEY_PAIR_AUTH_TYPE;
+  // a stored key is kept when the field stays empty, so only a data source without one needs it
+  const storesKey = storedAuthType === KEY_PAIR_AUTH_TYPE;
 
   return (
     <DatasourceForm form={form} preserve={false}>
@@ -73,8 +98,36 @@ export const SnowflakeDatasourceForm = (props: DatasourceFormProps) => {
           placeholder={"PUBLIC"}
           initialValue={datasourceConfig?.extParams?.["role"]}
         />
-        <UserNameFormInputItem initialValue={datasourceConfig?.username} />
-        <PasswordFormInputItem datasource={datasource} />
+        <FormSelectItem
+          name={"authType"}
+          label={trans("snowflake.authType")}
+          options={snowflakeAuthTypeOptions()}
+          initialValue={storedAuthType}
+          afterChange={(value) => setAuthType(value)}
+        />
+        <UserNameFormInputItem
+          initialValue={datasourceConfig?.username}
+          requiredMessage={usesKeyPair ? trans("snowflake.userNameRequireMsg") : undefined}
+        />
+        {usesKeyPair ? (
+          <>
+            <FormTextAreaItem
+              name={"privateKey"}
+              label={trans("snowflake.privateKey")}
+              required={!storesKey}
+              placeholder={storesKey ? encryptedPlaceholder : PRIVATE_KEY_PLACEHOLDER}
+              rules={[{ required: !storesKey, message: trans("snowflake.privateKeyRequireMsg") }]}
+              autoSize={{ minRows: 2, maxRows: 6 }}
+            />
+            <FormInputPasswordItem
+              name={"privateKeyPassphrase"}
+              label={trans("snowflake.privateKeyPassphrase")}
+              placeholder={storesKey ? encryptedPlaceholder : ""}
+            />
+          </>
+        ) : (
+          <PasswordFormInputItem datasource={datasource} />
+        )}
         <FormKeyValueItem
           name={"extParams"}
           label={<span style={{ whiteSpace: "nowrap" }}>Extra parameters</span>}

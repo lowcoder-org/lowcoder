@@ -1442,7 +1442,14 @@ export const en = {
   },
   "snowflake": {
     "accountIdentifierTooltip": "See ",
-    "extParamsTooltip": "Configure Additional Connection Parameters"
+    "extParamsTooltip": "Configure Additional Connection Parameters",
+    "authType": "Authentication",
+    "authTypePassword": "Password",
+    "authTypeKeyPair": "Key pair",
+    "privateKey": "Private key",
+    "privateKeyRequireMsg": "Please Enter the Private Key",
+    "privateKeyPassphrase": "Passphrase",
+    "userNameRequireMsg": "Please Enter a User Name"
   },
   "lowcoderQuery": {
     "queryOrgUsers": "Query Workspace Users"

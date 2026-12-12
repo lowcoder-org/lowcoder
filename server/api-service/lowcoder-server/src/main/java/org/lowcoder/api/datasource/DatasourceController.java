@@ -34,6 +34,7 @@ import java.util.Locale;
 import static org.lowcoder.api.util.Pagination.fluxToPageResponseView;
 import static org.lowcoder.plugin.api.event.LowcoderEvent.EventType.*;
 import static org.lowcoder.sdk.exception.BizError.INVALID_PARAMETER;
+import static org.lowcoder.sdk.util.ExceptionUtils.deferredError;
 import static org.lowcoder.sdk.util.ExceptionUtils.ofError;
 import static org.lowcoder.sdk.util.LocaleUtils.getLocale;
 
@@ -223,8 +224,16 @@ public class DatasourceController implements DatasourceEndpoints
 
     @Override
     public Mono<ResponseView<Object>> info(@RequestParam(required = false) String datasourceId) {
-        return gidService.convertDatasourceIdToObjectId(datasourceId).flatMap(objectId ->
-            Mono.just(ResponseView.success(datasourceApiService.info(objectId))));
+        if (StringUtils.isBlank(datasourceId)) {
+            // the conversion cannot carry a missing id; the service answers INVALID_PARAMETER for it
+            return datasourceApiService.info(datasourceId).map(ResponseView::success);
+        }
+        // a gid that names no datasource completes the conversion empty: it is answered as a datasource the visitor may not
+        // manage, so that it is told apart from none by nothing the visitor can see
+        return gidService.convertDatasourceIdToObjectId(datasourceId)
+                .switchIfEmpty(deferredError(BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED"))
+                .flatMap(datasourceApiService::info)
+                .map(ResponseView::success);
     }
 
 }

@@ -33,7 +33,11 @@ public interface DatasourceApiService {
 
     Mono<Boolean> delete(String datasourceId);
 
-    Object info(@Nullable String datasourceId);
+    /**
+     * The pool statistics of one datasource, for a visitor who may manage it. A missing or blank id is {@code INVALID_PARAMETER}:
+     * there is no listing of every pool.
+     */
+    Mono<Object> info(@Nullable String datasourceId);
 
     Mono<List<Object>> getPluginDynamicConfig(List<GetPluginDynamicConfigRequestDTO> getPluginDynamicConfigRequestDTOS);
 

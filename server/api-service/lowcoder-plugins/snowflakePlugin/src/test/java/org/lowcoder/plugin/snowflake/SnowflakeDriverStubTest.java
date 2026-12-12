@@ -156,6 +156,15 @@ public class SnowflakeDriverStubTest {
         return SnowflakeDatasourceConfig.builder().host(HOST).database(DATABASE).username(USER).password(password).extParams(extParams).build();
     }
 
+    /** A key-pair datasource of the stand-in: the proxy properties of {@link #datasource}, no password, the given key and extra parameters. */
+    private static SnowflakeDatasourceConfig keyPairDatasource(RecordingHttpServer server, String keyText, String passphrase, Map<String, Object> more) {
+        SnowflakeDatasourceConfig base = datasource(server, null);
+        Map<String, Object> extParams = new LinkedHashMap<>(base.getExtParams());
+        extParams.putAll(more);
+        return SnowflakeDatasourceConfig.builder().host(HOST).database(DATABASE).username(USER).authType(SnowflakeAuthType.KEY_PAIR)
+                .privateKey(keyText).privateKeyPassphrase(passphrase).extParams(extParams).build();
+    }
+
     private static String pathOf(Request request) {
         return request.pathAndQuery().split("\\?")[0];
     }
@@ -307,6 +316,96 @@ public class SnowflakeDriverStubTest {
             } finally {
                 connector.destroyConnection(pool).block(TIMEOUT);
             }
+        }
+    }
+
+    // ---- key-pair login (plan P3)
+
+    /**
+     * A key-pair login: the plugin hands the driver the parsed key as its {@code privateKey} object, and the driver signs a JWT
+     * with it. The login request carries the {@code SNOWFLAKE_JWT} authenticator and the token, which verifies RS256 with the
+     * test public key, no password, and no key material, whatever the form the key was pasted in.
+     */
+    @Test
+    public void aKeyPairLoginSendsAJwtThatVerifiesAndNoPasswordAndNoKeyMaterial() {
+        String pastedOnOneLine = SnowflakeTestKeys.pkcs1Pem().replace("\n", " ").trim();
+        String keyMarker = SnowflakeTestKeys.bareBase64Of(SnowflakeTestKeys.pkcs1Pem()).substring(60, 100);
+        try (RecordingHttpServer server = standIn(loginAccepted(), selectAnswered())) {
+            DatasourceTestResult result = new SnowflakeConnector().testConnection(keyPairDatasource(server, pastedOnOneLine, null, Map.of())).block(TIMEOUT);
+            printRequests(server);
+            assertNotNull(result);
+            assertTrue(result.isSuccess(), "the stand-in accepted the key-pair login");
+
+            Request login = requestsTo(server, LOGIN_PATH).get(0);
+            JsonNode data = bodyOf(login).path("data");
+            System.out.println(TAG + "key-pair login body fields " + data.propertyNames());
+            assertEquals("SNOWFLAKE_JWT", data.path("AUTHENTICATOR").asString(), "the authenticator is SNOWFLAKE_JWT");
+            assertEquals(USER, data.path("LOGIN_NAME").asString());
+            assertTrue(DriverJwt.verifies(data.path("TOKEN").asString(), SnowflakeTestKeys.RSA_PAIR.getPublic()),
+                    "TOKEN is an RS256 JWT that verifies with the test public key");
+            assertFalse(data.has("PASSWORD"), "no PASSWORD field in key-pair mode");
+            assertFalse(login.bodyText().contains(keyMarker), "no key material in the request body");
+            assertFalse(login.bodyText().contains("PRIVATE KEY"), "no PEM text in the request body");
+        }
+    }
+
+    @Test
+    public void anEncryptedKeyIsDecryptedByThePluginAndOnlyTheJwtIsSent() {
+        try (RecordingHttpServer server = standIn(loginAccepted(), selectAnswered())) {
+            SnowflakeDatasourceConfig config = keyPairDatasource(server, SnowflakeTestKeys.fixture("encrypted-pbes2-aes256.pem"), SnowflakeTestKeys.PASSPHRASE, Map.of());
+            DatasourceTestResult result = new SnowflakeConnector().testConnection(config).block(TIMEOUT);
+            assertNotNull(result);
+            assertTrue(result.isSuccess());
+
+            Request login = requestsTo(server, LOGIN_PATH).get(0);
+            assertTrue(DriverJwt.verifies(bodyOf(login).path("data").path("TOKEN").asString(), SnowflakeTestKeys.fixturePublicKey()));
+            assertFalse(login.bodyText().contains(SnowflakeTestKeys.PASSPHRASE), "the passphrase never leaves the plugin");
+        }
+    }
+
+    /** The documented JDBC names stay allowed in password mode and reach the driver as they are (read from the real pool's properties). */
+    @Test
+    public void inPasswordModeTheInlineKeyExtraParameterIsForwardedToTheDriverAsGiven() {
+        String base64Key = SnowflakeTestKeys.base64(SnowflakeTestKeys.pkcs8Pem().getBytes(StandardCharsets.US_ASCII));
+        try (RecordingHttpServer server = standIn(loginAccepted(), selectAnswered())) {
+            SnowflakeDatasourceConfig keyed = datasource(server, null);
+            Map<String, Object> extParams = new LinkedHashMap<>(keyed.getExtParams());
+            extParams.put("authenticator", "snowflake_jwt");
+            extParams.put("private_key_base64", base64Key);
+            SnowflakeDatasourceConfig config = SnowflakeDatasourceConfig.builder().host(HOST).database(DATABASE).username(USER).extParams(extParams).build();
+            SnowflakeConnector connector = new SnowflakeConnector();
+            HikariPerfWrapper pool = connector.createConnection(config).block(TIMEOUT);
+            try {
+                HikariDataSource dataSource = (HikariDataSource) pool.getHikariDataSource();
+                assertEquals(base64Key, dataSource.getDataSourceProperties().get("private_key_base64"), "forwarded unchanged");
+                assertEquals("snowflake_jwt", dataSource.getDataSourceProperties().get("authenticator"));
+                assertFalse(dataSource.getDataSourceProperties().containsKey("privateKey"), "no key object in password mode");
+            } finally {
+                connector.destroyConnection(pool).block(TIMEOUT);
+            }
+        }
+    }
+
+    @Test
+    public void aKeyPairWithAPasswordExtraParameterFailsBeforeAnyRequest() {
+        try (RecordingHttpServer server = standIn(loginAccepted(), selectAnswered())) {
+            SnowflakeDatasourceConfig config = keyPairDatasource(server, SnowflakeTestKeys.pkcs8Pem(), null, Map.of("password", "sneaky"));
+            PluginException failure = assertThrows(PluginException.class, () -> new SnowflakeConnector().createConnection(config).block(TIMEOUT));
+            System.out.println(TAG + "refused: " + failure.getMessageKey());
+            assertEquals("SNOWFLAKE_PRIVATE_KEY_CONFLICT", failure.getMessageKey());
+            assertTrue(server.requests().isEmpty(), "no request reached the stand-in: " + server.requests().stream().map(Request::pathAndQuery).toList());
+        }
+    }
+
+    @Test
+    public void aMalformedKeyFailsBeforeAnyRequestAndTheMessageHoldsNoKeyText() {
+        try (RecordingHttpServer server = standIn(loginAccepted(), selectAnswered())) {
+            String broken = SnowflakeTestKeys.pkcs8Pem().substring(0, 400) + "\n-----END PRIVATE KEY-----";
+            SnowflakeDatasourceConfig config = keyPairDatasource(server, broken, null, Map.of());
+            PluginException failure = assertThrows(PluginException.class, () -> new SnowflakeConnector().testConnection(config).block(TIMEOUT));
+            assertEquals("SNOWFLAKE_PRIVATE_KEY_MALFORMED", failure.getMessageKey());
+            assertFalse(failure.getMessage().contains(broken.substring(40, 120)));
+            assertTrue(server.requests().isEmpty(), "no request reached the stand-in");
         }
     }
 }

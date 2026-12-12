@@ -29,10 +29,12 @@ import reactor.util.retry.Retry;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
+import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -53,6 +55,8 @@ public class ClientBasedConnectionPool implements DatasourceConnectionPool {
 
     private static final int DEFAULT_RETRIEVE_CONNECTION_TIMES = 5;
     private static final String STALE_DATASOURCE = "stale datasource";
+    /** The only data-source properties {@link #info} tells: the target of the connection, never a credential. */
+    static final List<String> INFO_DATASOURCE_PROPERTIES = List.of("db", "schema", "warehouse", "role");
     private static final String PLUGIN_CREATE_CONNECTION_FAILED_KEY = "PLUGIN_CREATE_CONNECTION_FAILED";
     /** The error message argument of a creation that completed without a connection (BF-081). */
     static final String NO_CONNECTION_CREATED = "the data source connector returned no connection";
@@ -192,6 +196,17 @@ public class ClientBasedConnectionPool implements DatasourceConnectionPool {
                 .subscribeOn(QueryExecutionUtils.querySharedScheduler());
     }
 
+    /**
+     * The pool statistics of the cached Hikari pools: of every pool for a blank {@code datasourceId} (at most 100), else of
+     * the pools of that datasource. Each entry holds the connection counts and, as {@code datasource}, only the
+     * {@link #INFO_DATASOURCE_PROPERTIES} of the pool's data-source properties, as strings. Everything else is dropped,
+     * including the health-check properties: the properties are the connection's, and carry the secrets of the login (the
+     * password, a private key, an OAuth secret or a proxy password among the driver's own settings), which an allow-list keeps
+     * out whatever the driver adds.
+     * <p>
+     * The answer is built as a new map and never exposes or changes the pool's live properties object. Who may ask is decided by
+     * the caller ({@code DatasourceApiService#info}).
+     */
     @Override
     public Object info(@Nullable String datasourceId) {
         return HIKARI_PERF_WRAPPER_MAP.entrySet()
@@ -210,10 +225,24 @@ public class ClientBasedConnectionPool implements DatasourceConnectionPool {
                             "active", wrapper.getActiveConnections(),
                             "waiting", wrapper.getWaitingConnections());
                     return Map.of("connections", connections,
-                            "datasource", wrapper.getDatasourceProperties(),
-                            "healthCheck", wrapper.getHealthCheckProperties());
+                            "datasource", allowListedProperties(wrapper.getDatasourceProperties()));
                 })
                 .collect(Collectors.toList());
+    }
+
+    /** A copy of the {@link #INFO_DATASOURCE_PROPERTIES} that {@code properties} holds as strings; nothing else is read. */
+    private static Map<String, String> allowListedProperties(@Nullable Properties properties) {
+        Map<String, String> allowed = new LinkedHashMap<>();
+        if (properties == null) {
+            return allowed;
+        }
+        for (String name : INFO_DATASOURCE_PROPERTIES) {
+            Object value = properties.get(name);
+            if (value instanceof String text) {
+                allowed.put(name, text);
+            }
+        }
+        return allowed;
     }
 
     /**

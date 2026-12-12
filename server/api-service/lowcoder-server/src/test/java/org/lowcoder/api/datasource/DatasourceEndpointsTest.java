@@ -32,6 +32,7 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import org.lowcoder.api.datasource.DatasourceView;
 
@@ -522,7 +523,7 @@ class DatasourceEndpointsTest {
     void testInfo_Success() {
         // Arrange
         Object mockInfo = new HashMap<>();
-        when(datasourceApiService.info(TEST_DATASOURCE_ID)).thenReturn(mockInfo);
+        when(datasourceApiService.info(TEST_DATASOURCE_ID)).thenReturn(Mono.just(mockInfo));
 
         // Act
         Mono<ResponseView<Object>> result = controller.info(TEST_DATASOURCE_ID);
@@ -538,17 +539,19 @@ class DatasourceEndpointsTest {
 
     @Test
     void testInfo_WithoutDatasourceId() {
-        // Arrange
-        Object mockInfo = new HashMap<>();
-        when(datasourceApiService.info(null)).thenReturn(mockInfo);
-        when(gidService.convertDatasourceIdToObjectId(null)).thenReturn(Mono.empty());
+        // Arrange: the service refuses a missing or blank id; the controller does not convert it to an object id first
+        for (String missing : new String[] {null, "", "   "}) {
+            when(datasourceApiService.info(missing)).thenReturn(Mono.error(new BizException(BizError.INVALID_PARAMETER, "INVALID_PARAMETER", "id")));
 
-        // Act
-        Mono<ResponseView<Object>> result = controller.info(null);
+            // Act
+            Mono<ResponseView<Object>> result = controller.info(missing);
 
-        // Assert
-        StepVerifier.create(result)
-                .verifyComplete();
+            // Assert
+            StepVerifier.create(result)
+                    .expectErrorSatisfies(error -> assertEquals(BizError.INVALID_PARAMETER, ((BizException) error).getError()))
+                    .verify();
+        }
+        verifyNoInteractions(gidService);
     }
 
     // Helper methods
