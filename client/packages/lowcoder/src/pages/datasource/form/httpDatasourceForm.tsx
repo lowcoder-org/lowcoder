@@ -3,6 +3,7 @@ import { HttpConfig, OAuthConfig } from "api/datasourceApi";
 import {
   DatasourceForm,
   FormInputItem,
+  FormInputPasswordItem,
   FormKeyValueItem,
   FormSection,
   FormSectionLabel,
@@ -90,7 +91,7 @@ export const HttpDatasourceForm = (props: DatasourceFormProps) => {
   );
 
   const PasswordFormItem = (
-    <FormInputItem
+    <FormInputPasswordItem
       name={"password"}
       label="Password"
       initialValue={(datasourceConfig?.authConfig as any)?.password}

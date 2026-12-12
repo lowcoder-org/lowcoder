@@ -1301,6 +1301,7 @@ export const en = {
     "password": "Password",
     "encryptedServer": "-------- Encrypted on the Server Side --------",
     "uriRequiredMessage": "Please Enter a URI",
+    "connectionStringCredentialsHint": "Put the username and password in the fields below, not in the URL.",
     "urlRequiredMessage": "Please Enter a URL",
     "uriErrorMessage": "Please Enter a Correct URI",
     "urlErrorMessage": "Please Enter a Correct URL",

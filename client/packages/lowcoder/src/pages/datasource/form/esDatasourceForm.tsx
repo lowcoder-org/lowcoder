@@ -29,7 +29,8 @@ export const EsDatasourceForm = (props: DatasourceFormProps) => {
           name={"connectionString"}
           label={trans("query.host")}
           initialValue={datasourceConfig?.connectionString}
-          placeholder={"https://username:password@my-elasticsearch.com:8082"}
+          placeholder={"https://my-elasticsearch.com:8082"}
+          help={trans("query.connectionStringCredentialsHint")}
           required={true}
           rules={[
             {

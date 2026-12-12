@@ -1213,6 +1213,7 @@ export const zh = {
   "password": "密码",
   "encryptedServer": "-------- 服务器端加密 --------",
   "uriRequiredMessage": "请输入URL链接",
+  "connectionStringCredentialsHint": "请在下方的用户名和密码字段中填写，不要写在URL中。",
   "urlRequiredMessage": "请输入URL链接",
   "uriErrorMessage": "请输入正确的URL链接",
   "urlErrorMessage": "请输入正确的URL链接",

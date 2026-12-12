@@ -3,6 +3,7 @@ import { HttpConfig } from "api/datasourceApi";
 import {
   DatasourceForm,
   FormInputItem,
+  FormInputPasswordItem,
   FormKeyValueItem,
   FormSection,
   FormSectionLabel,
@@ -62,7 +63,7 @@ export const GraphqlDatasourceForm = (props: DatasourceFormProps) => {
   );
 
   const PasswordFormItem = (
-    <FormInputItem
+    <FormInputPasswordItem
       name={"password"}
       label="Password"
       initialValue={(datasourceConfig?.authConfig as any)?.password}
