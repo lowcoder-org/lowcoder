@@ -25,6 +25,8 @@ const QUERIES_HEADER = "Data Queries in your App";
  * so neither one's text is the name. antd gives the tree no role-based name for this.
  */
 const TREE_NODE_NAME = ".ant-tree-title > span > span > span";
+/** The rows rc-tree adds while a branch expands or collapses (`MotionTreeNode`); none is left when the animation has ended. */
+const TREE_MOTION_NODE = ".ant-tree-treenode-motion";
 const COMPONENTS_TREE = 0;
 const MODALS_TREE = 1;
 
@@ -85,7 +87,9 @@ test("the left panel lists are sorted and one search box narrows all of them", a
   await expect(names(MODALS_TREE), "Modals: sorted, with the toast hook").toHaveText(MODAL_NAMES);
   await expect(queries, "Queries: queries first, then states, each sorted").toHaveText(QUERY_NAMES);
 
-  // collapse the container again: the search must show its matches anyway, and only the selection may reopen it afterwards
+  // collapse the container again: the search must show its matches anyway, and only the selection may reopen it afterwards.
+  // Wait until the expand animation of the tree has ended: a click during it did not collapse the container (8 of 10 runs)
+  await expect(left.locator(TREE_MOTION_NODE), "Components: the expand animation has ended").toHaveCount(0);
   await containerSwitcher.click();
   await expect(names(COMPONENTS_TREE), "Components: the container is collapsed before the search").toHaveText(SEEDED_COMPONENTS);
 
