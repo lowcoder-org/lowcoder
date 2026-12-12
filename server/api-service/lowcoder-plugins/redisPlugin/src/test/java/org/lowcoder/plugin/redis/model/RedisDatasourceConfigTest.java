@@ -3,6 +3,7 @@ package org.lowcoder.plugin.redis.model;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.lowcoder.sdk.exception.BizException;
@@ -142,6 +143,13 @@ public class RedisDatasourceConfigTest {
         }
     }
 
+    private static final String QUOTING_PREFIX = "cannot process ";
+
+    /** Fails like a cipher whose exception message quotes its input. */
+    private static final Function<String, String> QUOTING_FAILURE = s -> {
+        throw new IllegalStateException(QUOTING_PREFIX + s);
+    };
+
     private static final Function<String, String> FAILING = s -> {
         throw new IllegalStateException("cipher unavailable");
     };
@@ -163,22 +171,33 @@ public class RedisDatasourceConfigTest {
 
     /**
      * Defect D8 fixed, Redis half (BF-026 a): when encrypting or decrypting fails, the log line names the failure and carries
-     * the exception, but neither the password nor the URI (which can hold the password too).
+     * the failure's class, but neither the password nor the URI (which can hold the password too) and no exception, whose
+     * message may quote the value the function was given.
      */
     @Test
     public void aFailedEncryptOrDecryptLogsNeitherThePasswordNorTheUriBF026() {
         ListAppender<ILoggingEvent> appender = capture();
         try {
             RedisDatasourceConfig built = config(Map.of("host", HOST, "password", SECRET_IN_FAILURE, "uri", URI_IN_FAILURE));
-            built.doEncrypt(FAILING);
-            built.doDecrypt(FAILING);
+            built.doEncrypt(QUOTING_FAILURE);
+            built.doDecrypt(QUOTING_FAILURE);
+            RedisDatasourceConfig uriFails = config(Map.of("host", HOST, "password", "fine", "uri", URI_IN_FAILURE));
+            uriFails.doEncrypt(s -> {
+                if (s.startsWith("redis://")) {
+                    throw new IllegalStateException(QUOTING_PREFIX + s);
+                }
+                return s;
+            });
+            assertEquals(3, appender.list.size());
             List<String> lines = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
             System.out.println(TAG + "log lines: " + lines);
-            assertEquals(2, lines.size());
-            assertEquals(List.of("fail to encrypt password and uri", "fail to decrypt password and uri"), lines);
+            String failureClass = ": " + IllegalStateException.class.getName();
+            assertEquals(List.of("fail to encrypt password and uri" + failureClass, "fail to decrypt password and uri" + failureClass,
+                    "fail to encrypt password and uri" + failureClass), lines);
             for (ILoggingEvent event : appender.list) {
-                assertNotNull(event.getThrowableProxy(), "the exception is still logged");
-                assertFalse(event.getFormattedMessage().contains(SECRET_IN_FAILURE) || event.getFormattedMessage().contains(URI_IN_FAILURE));
+                assertNull(event.getThrowableProxy(), "the exception, whose message quotes the value, is not logged");
+                String rendered = event.getFormattedMessage() + ThrowableProxyUtil.asString(event.getThrowableProxy());
+                assertFalse(rendered.contains(SECRET_IN_FAILURE) || rendered.contains("uri-secret-do-not-log"), "no secret in " + rendered);
             }
         } finally {
             release(appender);

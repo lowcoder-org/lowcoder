@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 import java.util.ArrayList;
 import java.util.List;
@@ -58,6 +59,13 @@ class SqlBasedConfigMergeTest {
 
     private static MysqlDatasourceConfig update(String password, Long port) {
         return new MysqlDatasourceConfig("db2", "user2", password, "host2", port, true, "UTC", true, true, Map.of("updated", "2"));
+    }
+
+    /** Fails like a cipher whose exception message quotes the value it was given. */
+    private static Function<String, String> quotingFailure(String message) {
+        return s -> {
+            throw new IllegalStateException(message + " " + s);
+        };
     }
 
     @Test
@@ -154,12 +162,11 @@ class SqlBasedConfigMergeTest {
 
     /**
      * BF-026 a (plan section 9 row "password logged when encryption fails"): the error log of a failed encryption names the
-     * failure and carries the exception, but not the password. Limit: the exception is logged as thrown, so a function
-     * whose exception message quotes its input would still write it.
+     * failure's class, but neither the password nor the exception, whose message may quote its input.
      */
     @Test
     void encryptFailureLogsWithoutThePasswordBF026() {
-        stored("super-secret-pw").doEncrypt(failing(ENCRYPT_FAILURE));
+        stored("super-secret-pw").doEncrypt(quotingFailure(ENCRYPT_FAILURE));
 
         assertErrorLogWithoutPassword("super-secret-pw", "fail to encrypt password", ENCRYPT_FAILURE);
     }
@@ -167,7 +174,7 @@ class SqlBasedConfigMergeTest {
     /** Same for the decrypt branch, which was given the stored (encrypted) value. */
     @Test
     void decryptFailureLogsWithoutThePasswordValueBF026() {
-        stored("cipher-or-secret-value").doDecrypt(failing(DECRYPT_FAILURE));
+        stored("cipher-or-secret-value").doDecrypt(quotingFailure(DECRYPT_FAILURE));
 
         assertErrorLogWithoutPassword("cipher-or-secret-value", "fail to decrypt password", DECRYPT_FAILURE);
     }
@@ -175,10 +182,11 @@ class SqlBasedConfigMergeTest {
     private void assertErrorLogWithoutPassword(String password, String expectedLine, String failureMessage) {
         assertThat(appender.list).hasSize(1);
         ILoggingEvent event = appender.list.get(0);
-        System.out.println("[SqlBasedConfigMergeTest] error log: " + event.getFormattedMessage() + " / " + event.getThrowableProxy().getMessage());
+        System.out.println("[SqlBasedConfigMergeTest] error log: " + event.getFormattedMessage() + " / throwable=" + event.getThrowableProxy());
         assertThat(event.getLevel()).isEqualTo(Level.ERROR);
-        assertThat(event.getFormattedMessage()).isEqualTo(expectedLine).doesNotContain(password);
-        assertThat(event.getThrowableProxy().getMessage()).isEqualTo(failureMessage);
+        assertThat(event.getFormattedMessage()).isEqualTo(expectedLine + ": " + IllegalStateException.class.getName()).doesNotContain(password);
+        assertThat(event.getThrowableProxy()).as("no exception, whose message quotes the password, is logged").isNull();
+        assertThat(ThrowableProxyUtil.asString(event.getThrowableProxy())).doesNotContain(password).doesNotContain(failureMessage);
     }
 
     // ---- additional secrets (P2): atomic encrypt/decrypt, the undecryptable flag, the log
@@ -339,7 +347,7 @@ class SqlBasedConfigMergeTest {
         assertThat(config.getPassword()).isEqualTo("pw");
         assertThat(config.isSecretsUndecryptable()).as("no flag without additional secrets").isFalse();
         assertThat(appender.list).hasSize(2);
-        assertThat(appender.list.get(1).getFormattedMessage()).isEqualTo("fail to decrypt password");
+        assertThat(appender.list.get(1).getFormattedMessage()).isEqualTo("fail to decrypt password: " + IllegalStateException.class.getName());
     }
 
     @Test

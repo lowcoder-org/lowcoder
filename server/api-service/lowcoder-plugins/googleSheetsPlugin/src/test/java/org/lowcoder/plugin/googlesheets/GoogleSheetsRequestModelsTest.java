@@ -3,6 +3,7 @@ package org.lowcoder.plugin.googlesheets;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -31,6 +32,7 @@ import org.slf4j.LoggerFactory;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 
 /**
@@ -201,13 +203,14 @@ public class GoogleSheetsRequestModelsTest {
 
     /**
      * Defect D8 fixed, Google Sheets half (BF-026 a): when the function throws, {@code GoogleSheetsDatasourceConfig} logs
-     * {@code "fail to encrypt service account"} (:51) or {@code "fail to decrypt service account"} (:62) at ERROR with the
-     * exception but without the service-account JSON, and returns the object unchanged.
+     * {@code "fail to encrypt service account: <exception class>"} or {@code "fail to decrypt service account: <exception
+     * class>"} at ERROR, with neither the service-account JSON nor the exception (whose message may quote it), and returns the
+     * object unchanged.
      */
     @Test
     public void whenTheFunctionThrowsTheServiceAccountJsonIsNotLoggedBF026() {
         Function<String, String> failing = text -> {
-            throw new IllegalStateException("key unavailable");
+            throw new IllegalStateException("cannot process " + text);
         };
         GoogleSheetsDatasourceConfig forEncrypt = GoogleSheetsDatasourceConfig.buildFrom(Map.of("serviceAccount", SERVICE_ACCOUNT));
         GoogleSheetsDatasourceConfig forDecrypt = GoogleSheetsDatasourceConfig.buildFrom(Map.of("serviceAccount", SERVICE_ACCOUNT));
@@ -225,9 +228,12 @@ public class GoogleSheetsRequestModelsTest {
             assertEquals(Level.ERROR, event.getLevel());
             assertFalse(event.getFormattedMessage().contains(ServiceAccountTestKeys.keyMarker()), "no private key in the log");
             assertFalse(event.getFormattedMessage().contains(ServiceAccountTestKeys.CLIENT_EMAIL), "no part of the JSON in the log");
-            assertTrue(event.getThrowableProxy().getMessage().contains("key unavailable"));
+            assertNull(event.getThrowableProxy(), "the exception, whose message quotes the JSON, is not logged");
+            String rendered = event.getFormattedMessage() + ThrowableProxyUtil.asString(event.getThrowableProxy());
+            assertFalse(rendered.contains(ServiceAccountTestKeys.keyMarker()), "no private key in the rendered event");
+            assertFalse(rendered.contains(ServiceAccountTestKeys.CLIENT_EMAIL), "no part of the JSON in the rendered event");
         }
-        assertEquals("fail to encrypt service account", logs.list.get(0).getFormattedMessage());
-        assertEquals("fail to decrypt service account", logs.list.get(1).getFormattedMessage());
+        assertEquals("fail to encrypt service account: java.lang.IllegalStateException", logs.list.get(0).getFormattedMessage());
+        assertEquals("fail to decrypt service account: java.lang.IllegalStateException", logs.list.get(1).getFormattedMessage());
     }
 }

@@ -3,6 +3,7 @@ package org.lowcoder.plugin.es;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13,6 +14,7 @@ import java.util.function.Function;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,7 +30,7 @@ import org.slf4j.LoggerFactory;
  */
 public class EsDatasourceConfigTest {
 
-    private static final String PASSWORD = "plain-secret";
+    private static final String PASSWORD = "ES-MARK-plain-secret";
 
     private final Logger configLogger = (Logger) LoggerFactory.getLogger(EsDatasourceConfig.class);
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
@@ -91,14 +93,14 @@ public class EsDatasourceConfigTest {
 
     /**
      * Defect D8 fixed (BF-026 a): when the encryption or decryption function throws, {@code EsDatasourceConfig} logs
-     * {@code "fail to encrypt password"} or {@code "fail to decrypt password"} (EsDatasourceConfig.java:54 and :65) at
-     * ERROR with the exception but without the password. The password stays in the object and the object is returned
-     * unchanged.
+     * {@code "fail to encrypt password: <exception class>"} or {@code "fail to decrypt password: <exception class>"} at
+     * ERROR, with neither the password nor the exception (whose message may quote the value) in the event: no throwable is
+     * attached. The password stays in the object and the object is returned unchanged.
      */
     @Test
     public void whenTheFunctionThrowsTheObjectIsUnchangedAndThePasswordIsNotLoggedBF026() {
         Function<String, String> failing = text -> {
-            throw new IllegalStateException("key unavailable");
+            throw new IllegalStateException("cannot process " + text);
         };
         EsDatasourceConfig forEncrypt = config(PASSWORD);
         EsDatasourceConfig forDecrypt = config(PASSWORD);
@@ -116,9 +118,11 @@ public class EsDatasourceConfigTest {
         events.forEach(event -> {
             assertEquals(Level.ERROR, event.getLevel());
             assertFalse(event.getFormattedMessage().contains(PASSWORD), "no password in the log: " + event.getFormattedMessage());
-            assertTrue(event.getThrowableProxy().getMessage().contains("key unavailable"));
+            assertNull(event.getThrowableProxy(), "the exception, whose message quotes the password, is not logged");
+            String rendered = event.getFormattedMessage() + ThrowableProxyUtil.asString(event.getThrowableProxy());
+            assertFalse(rendered.contains(PASSWORD), "no password in the rendered event: " + rendered);
         });
-        assertEquals("fail to encrypt password", events.get(0).getFormattedMessage());
-        assertEquals("fail to decrypt password", events.get(1).getFormattedMessage());
+        assertEquals("fail to encrypt password: java.lang.IllegalStateException", events.get(0).getFormattedMessage());
+        assertEquals("fail to decrypt password: java.lang.IllegalStateException", events.get(1).getFormattedMessage());
     }
 }
