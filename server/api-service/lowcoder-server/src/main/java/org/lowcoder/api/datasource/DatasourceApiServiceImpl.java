@@ -3,6 +3,7 @@ package org.lowcoder.api.datasource;
 import com.github.f4b6a3.uuid.UuidCreator;
 import jakarta.annotation.Nullable;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
@@ -38,6 +39,7 @@ import org.lowcoder.sdk.constants.FieldName;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
 import org.lowcoder.sdk.exception.ServerException;
+import org.lowcoder.sdk.models.DatasourceConnectionConfig;
 import org.lowcoder.sdk.models.DatasourceStructure;
 import org.lowcoder.sdk.models.DatasourceTestResult;
 import org.lowcoder.sdk.models.HasIdAndAuditing;
@@ -58,6 +60,7 @@ import static org.lowcoder.sdk.util.ExceptionUtils.deferredError;
 
 @RequiredArgsConstructor
 @Service
+@Slf4j
 public class DatasourceApiServiceImpl implements DatasourceApiService {
 
     private final SessionUserService sessionUserService;
@@ -77,6 +80,9 @@ public class DatasourceApiServiceImpl implements DatasourceApiService {
     private final DatasourceRepository datasourceRepository;
     private final ApplicationApiService applicationApiService;
     private final DatasourceStructureService datasourceStructureService;
+
+    private static final String CONFIG_WITHHOLD_FAILURE_LOG =
+            "fail to withhold the manager-only values of datasource {} of type {}: {}; its config is not listed";
 
     @Override
     public Mono<Datasource> create(Datasource datasource) {
@@ -119,7 +125,9 @@ public class DatasourceApiServiceImpl implements DatasourceApiService {
      * The datasources of the organization the visitor may use (the datasource USE filter), for a visitor who is a member of the
      * organization, any role; a visitor who is not a member is NOT_AUTHORIZED, the answer the other organization routes give,
      * so that an organization that exists and one that does not cannot be told apart (NEW-132). Limits: the membership is the
-     * stored one, whatever the organization's state; a member sees only the datasources they may use.
+     * stored one, whatever the organization's state; a member sees only the datasources they may use. The answer carries the
+     * config of a datasource the visitor may manage as stored; for one they may only use, the config is
+     * {@link DatasourceConnectionConfig#withoutManagerOnlyValues()} of it (see {@link #listUsableDataSourcesOfOrg}).
      */
     @Override
     public Flux<DatasourceView> listOrgDataSources(String orgId, String name, String type) {
@@ -129,6 +137,16 @@ public class DatasourceApiServiceImpl implements DatasourceApiService {
                 .flatMapMany(orgMember -> listUsableDataSourcesOfOrg(orgId, name, type));
     }
 
+    /**
+     * The datasources of the organization the visitor may use, as views: {@code edit} is whether the visitor's effective role
+     * can MANAGE the datasource (the same permission map as the USE filter; the creator counts only while the creation grant
+     * stands). For a view with {@code edit} false the datasource's config is replaced by its
+     * {@link DatasourceConnectionConfig#withoutManagerOnlyValues()}, after the password keys and the dynamic query config
+     * were processed from the full config (the plugin definition's {@code queryConfig} is kept); a config that cannot be
+     * built that way is replaced by null, for that datasource only. Limits: a config class that does not override the method
+     * keeps its values (an older plugin JAR); the replacement changes the datasource object of this answer only, never the
+     * stored one.
+     */
     private Flux<DatasourceView> listUsableDataSourcesOfOrg(String orgId, String name, String type) {
         // get datasource
         Flux<Datasource> datasourceFlux = FluxHelper.cacheCompletely(datasourceService.getByOrgId(orgId)
@@ -175,8 +193,29 @@ public class DatasourceApiServiceImpl implements DatasourceApiService {
                                     User creator = userMap.get(datasource.getCreatedBy());
                                     ResourcePermission maxPermission = datasourceId2MaxPermissionMap.get(datasource.getId());
                                     boolean manage = maxPermission != null && maxPermission.getResourceRole().canDo(MANAGE_DATASOURCES);
+                                    if (!manage) {
+                                        withholdManagerOnlyValues(datasource);
+                                    }
                                     return new DatasourceView(datasource, manage, creator == null ? null : creator.getName());
                                 }));
+    }
+
+    /**
+     * Replaces the config of {@code datasource} by its {@link DatasourceConnectionConfig#withoutManagerOnlyValues()}; a null
+     * config stays null. A {@link RuntimeException} of the replacement gives a null config and is logged with the datasource
+     * id, type and the exception class only (its message may quote a value).
+     */
+    private static void withholdManagerOnlyValues(Datasource datasource) {
+        DatasourceConnectionConfig config = datasource.getDetailConfig();
+        if (config == null) {
+            return;
+        }
+        try {
+            datasource.setDetailConfig(config.withoutManagerOnlyValues());
+        } catch (RuntimeException e) {
+            log.error(CONFIG_WITHHOLD_FAILURE_LOG, datasource.getId(), datasource.getType(), e.getClass().getName());
+            datasource.setDetailConfig(null);
+        }
     }
 
     @Override

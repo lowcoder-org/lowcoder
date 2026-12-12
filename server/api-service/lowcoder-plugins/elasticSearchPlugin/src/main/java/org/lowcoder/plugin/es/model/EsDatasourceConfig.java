@@ -45,6 +45,18 @@ public class EsDatasourceConfig implements DatasourceConnectionConfig {
                 .build();
     }
 
+    /**
+     * Withheld: {@code connectionString}, which may carry {@code user:password@} (null), and the password (null; it is a
+     * {@code JsonViews.Internal} member anyway). Kept: {@code username} and {@code usingSsl}.
+     */
+    @Override
+    public DatasourceConnectionConfig withoutManagerOnlyValues() {
+        return EsDatasourceConfig.builder()
+                .username(username)
+                .usingSsl(usingSsl)
+                .build();
+    }
+
     @Override
     public DatasourceConnectionConfig doEncrypt(Function<String, String> encryptFunc) {
         try {

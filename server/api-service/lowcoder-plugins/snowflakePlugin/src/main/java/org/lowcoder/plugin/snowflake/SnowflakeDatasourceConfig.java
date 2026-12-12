@@ -145,6 +145,28 @@ public class SnowflakeDatasourceConfig extends SqlBasedDatasourceConnectionConfi
     }
 
     /**
+     * Withheld: {@code extParams} (an empty map, so {@code schema}, {@code warehouse} and {@code role} too), the password,
+     * the private key and its passphrase (null). Kept: every other field, and {@code authType} as the <em>effective</em>
+     * mode ({@link #getAuthType}), so the answer still tells how the datasource logs in. Built by the builder: the SQL base's
+     * reflection would not pass the three extra fields of this class.
+     */
+    @Override
+    public DatasourceConnectionConfig withoutManagerOnlyValues() {
+        return SnowflakeDatasourceConfig.builder()
+                .database(getDatabase())
+                .username(getUsername())
+                .host(getHost())
+                .port(getPort())
+                .usingSsl(isUsingSsl())
+                .serverTimezone(getServerTimezone())
+                .isReadonly(isReadonly())
+                .enableTurnOffPreparedStatement(isEnableTurnOffPreparedStatement())
+                .extParams(Map.of())
+                .authType(getAuthType())
+                .build();
+    }
+
+    /**
      * The key and the passphrase are the additional secrets: both are transformed, or neither (see the SDK hook). A config with
      * neither, a password config, has none and keeps the behaviour of a password-only config.
      */

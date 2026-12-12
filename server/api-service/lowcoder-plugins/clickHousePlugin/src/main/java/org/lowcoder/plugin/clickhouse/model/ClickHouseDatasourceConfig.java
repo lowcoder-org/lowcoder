@@ -7,6 +7,7 @@ import static org.lowcoder.sdk.util.JsonUtils.toJson;
 
 import java.util.Map;
 
+import org.lowcoder.sdk.models.DatasourceConnectionConfig;
 import org.lowcoder.sdk.plugin.common.sql.SqlBasedDatasourceConnectionConfig;
 
 import lombok.Builder;
@@ -26,6 +27,25 @@ public class ClickHouseDatasourceConfig extends SqlBasedDatasourceConnectionConf
     @Override
     protected long defaultPort() {
         return DEFAULT_PORT;
+    }
+
+    /**
+     * Withheld: {@code extParams} (an empty map) and the password (null). Kept: every other field. Built by the builder: the
+     * only constructor of this class is protected, so the SQL base's reflection (public constructors) cannot build it.
+     */
+    @Override
+    public DatasourceConnectionConfig withoutManagerOnlyValues() {
+        return ClickHouseDatasourceConfig.builder()
+                .database(getDatabase())
+                .username(getUsername())
+                .host(getHost())
+                .port(getPort())
+                .usingSsl(isUsingSsl())
+                .serverTimezone(getServerTimezone())
+                .isReadonly(isReadonly())
+                .enableTurnOffPreparedStatement(isEnableTurnOffPreparedStatement())
+                .extParams(Map.of())
+                .build();
     }
 
     public static ClickHouseDatasourceConfig buildFrom(Map<String, Object> requestMap) {
