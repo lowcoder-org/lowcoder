@@ -21,6 +21,7 @@ import org.lowcoder.api.util.BusinessEventPublisher;
 import org.lowcoder.api.util.GidService;
 import org.lowcoder.domain.application.repository.ApplicationRepository;
 import org.lowcoder.domain.datasource.model.Datasource;
+import org.lowcoder.domain.datasource.repository.DatasourceDORepository;
 import org.lowcoder.domain.datasource.service.DatasourceService;
 import org.lowcoder.domain.datasource.service.impl.ClientBasedConnectionPool;
 import org.lowcoder.domain.datasource.service.impl.ClientBasedConnectionPool.ClientBasedDatasourceCacheKey;
@@ -89,7 +90,9 @@ class DatasourceEndpointsContractTest {
     static final EndpointContract CONTRACT = new EndpointContract(DatasourceEndpoints.class);
     static final String DATASOURCE_ID = "DatasourceEndpointsContractTest.datasourceId";
     static final String UNKNOWN_DATASOURCE_ID = "DatasourceEndpointsContractTest.unknownDatasourceId";
-    static final String APPLICATION_ID = "DatasourceEndpointsContractTest.applicationId";
+    /** A gid (it holds a {@code -}) that names no datasource: the gid lookup completes empty. */
+    static final String UNKNOWN_DATASOURCE_GID = "DatasourceEndpointsContractTest-unknownDatasourceGid";
+    static final String APPLICATION_ID ="DatasourceEndpointsContractTest.applicationId";
     static final String ORG_ID = "DatasourceEndpointsContractTest.orgId";
     static final String PERMISSION_ID = "DatasourceEndpointsContractTest.permissionId";
     static final String NAME_FILTER = "DatasourceEndpointsContractTest.name";
@@ -163,6 +166,9 @@ class DatasourceEndpointsContractTest {
         Mockito.when(applications.findBySlug(anyString())).thenReturn(Flux.empty());
         OrganizationRepository organizations = Mockito.mock(OrganizationRepository.class);
         Mockito.when(organizations.findBySlug(anyString())).thenReturn(Flux.empty());
+        DatasourceDORepository datasources = Mockito.mock(DatasourceDORepository.class);
+        Mockito.when(datasources.findByGid(anyString())).thenReturn(Flux.empty());
+        ReflectionTestUtils.setField(gidService, "datasourceDORepository", datasources);
         ReflectionTestUtils.setField(gidService, "applicationRepository", applications);
         ReflectionTestUtils.setField(gidService, "organizationRepository", organizations);
         return gidService;
@@ -485,6 +491,19 @@ class DatasourceEndpointsContractTest {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "info", Map.of(), null);
             EndpointContract.assertBizError(result, BizError.INVALID_PARAMETER, BizError.INVALID_PARAMETER.name(), FieldName.ID);
             Mockito.verify(datasourceApiService).info(isNull());
+        }
+    }
+
+    /**
+     * A gid that names no datasource completes the id conversion empty: {@code info} answers NOT_AUTHORIZED, as for a datasource the
+     * visitor may not manage, and never asks the service.
+     */
+    @Test
+    void infoOfAGidThatNamesNoDatasource() {
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "info", Map.of(DATASOURCE_ID_PARAMETER, UNKNOWN_DATASOURCE_GID), null);
+            EndpointContract.assertBizError(result, BizError.NOT_AUTHORIZED, NOT_AUTHORIZED_KEY);
+            Mockito.verifyNoInteractions(datasourceApiService);
         }
     }
 
