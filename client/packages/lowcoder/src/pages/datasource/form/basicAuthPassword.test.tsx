@@ -35,17 +35,17 @@ let form: ReturnType<typeof useDatasourceForm>;
 const NO_DATASOURCE_YET = undefined as unknown as Datasource;
 const NOTHING_CHANGES = () => undefined;
 
-function formProps(datasource: Partial<Datasource>): DatasourceFormProps {
+function useFormProps(datasource: Partial<Datasource>): DatasourceFormProps {
   form = useDatasourceForm();
   return { form: form.form, datasource: datasource as Datasource, onFormReadyStatusChange: NOTHING_CHANGES } as DatasourceFormProps;
 }
 
 function RestHarness() {
-  return <HttpDatasourceForm {...formProps({ name: "d", datasourceConfig: { url: "https://example.com", authConfig: { type: BASIC_AUTH, username: "u" } } as never })} />;
+  return <HttpDatasourceForm {...useFormProps({ name: "d", datasourceConfig: { url: "https://example.com", authConfig: { type: BASIC_AUTH, username: "u" } } as never })} />;
 }
 
 function GraphqlHarness() {
-  return <GraphqlDatasourceForm {...formProps({ name: "d", datasourceConfig: { url: "https://example.com", authConfig: { type: BASIC_AUTH, username: "u" } } as never })} />;
+  return <GraphqlDatasourceForm {...useFormProps({ name: "d", datasourceConfig: { url: "https://example.com", authConfig: { type: BASIC_AUTH, username: "u" } } as never })} />;
 }
 
 function PluginHarness() {
@@ -65,7 +65,7 @@ function PluginHarness() {
 }
 
 function EsHarness() {
-  return <EsDatasourceForm {...formProps({ name: "d", datasourceConfig: { connectionString: "https://es.example.com:9200" } as never })} />;
+  return <EsDatasourceForm {...useFormProps({ name: "d", datasourceConfig: { connectionString: "https://es.example.com:9200" } as never })} />;
 }
 
 const passwordInput = (container: HTMLElement) => {
