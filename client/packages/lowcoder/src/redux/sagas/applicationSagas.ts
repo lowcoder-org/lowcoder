@@ -395,7 +395,7 @@ export function* fetchApplicationDetailSaga(action: ReduxAction<FetchAppInfoPayl
       if (orgCommonSettings) {
         yield put({
           type: ReduxActionTypes.FETCH_COMMON_SETTING_SUCCESS,
-          payload: { data: orgCommonSettings },
+          payload: { data: orgCommonSettings, orgId: info.orgId },
         });
       }
 

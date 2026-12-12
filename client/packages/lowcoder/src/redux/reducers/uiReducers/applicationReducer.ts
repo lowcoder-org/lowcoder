@@ -19,8 +19,7 @@ import {
   AppPermissionInfo,
 } from "constants/applicationConstants";
 import { HomeData, HomeOrgMeta } from "api/applicationApi";
-import { CommonSettingResponseData } from "api/commonSettingApi";
-import { GenericApiResponse } from "api/apiResponses";
+import { CommonSettingResponseData, FetchCommonSettingSuccessPayload } from "api/commonSettingApi";
 import { omit, pick } from "lodash";
 import { WITHHELD_SETTING_KEYS } from "redux/reducers/uiReducers/commonSettingsReducer";
 
@@ -75,20 +74,24 @@ const usersReducer = createReducer(initialState, {
     },
   }),
   // like the settings of commonSettingsReducer, the copy in homeOrg follows a fetch for the withheld settings: a sanitized
-  // member answer removes the registries that an earlier save put there
+  // member answer removes the registries that an earlier save put there. Only an answer of the home organization counts:
+  // a fetch of another organization (or the settings of the viewed app's organization) leaves the copy alone.
   [ReduxActionTypes.FETCH_COMMON_SETTING_SUCCESS]: (
     state: ApplicationReduxState,
-    action: ReduxAction<GenericApiResponse<CommonSettingResponseData>>
-  ): ApplicationReduxState => ({
-    ...state,
-    homeOrg: state.homeOrg && {
-      ...state.homeOrg,
-      commonSettings: {
-        ...omit(state.homeOrg.commonSettings, WITHHELD_SETTING_KEYS),
-        ...pick(action.payload.data, WITHHELD_SETTING_KEYS),
-      },
-    },
-  }),
+    action: ReduxAction<FetchCommonSettingSuccessPayload>
+  ): ApplicationReduxState =>
+    state.homeOrg && state.homeOrg.id === action.payload.orgId
+      ? {
+          ...state,
+          homeOrg: {
+            ...state.homeOrg,
+            commonSettings: {
+              ...omit(state.homeOrg.commonSettings, WITHHELD_SETTING_KEYS),
+              ...pick(action.payload.data, WITHHELD_SETTING_KEYS),
+            },
+          },
+        }
+      : state,
   [ReduxActionTypes.UPDATE_ORG_SUCCESS]: (
     state: ApplicationReduxState,
     action: ReduxAction<UpdateOrgPayload>

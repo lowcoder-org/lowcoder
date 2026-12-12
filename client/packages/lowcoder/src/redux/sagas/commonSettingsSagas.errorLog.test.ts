@@ -62,4 +62,18 @@ describe.each([
     expect(logDebug).toHaveBeenCalledWith(LABEL, LOGGABLE);
     expect(JSON.stringify(logDebug.mock.calls)).not.toContain(SECRET_MARKER);
   });
+
+  test("a non-empty string rejection is shown as it is", async () => {
+    const STRING_REJECTION = "settings service unavailable";
+    jest.spyOn(CommonSettingApi, api).mockRejectedValue(STRING_REJECTION);
+
+    await runSaga(
+      { dispatch: () => undefined, getState: () => ({}) },
+      saga as (action: ReduxAction<any>) => Generator,
+      { type: "x", payload: { data: NPM_CREDENTIALS_SETTING, isPublicApp: false } } as ReduxAction<any>
+    ).toPromise();
+
+    expect(messageInstance.error).toHaveBeenCalledTimes(1);
+    expect(messageInstance.error).toHaveBeenCalledWith(STRING_REJECTION);
+  });
 });

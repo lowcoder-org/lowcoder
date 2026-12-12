@@ -99,8 +99,10 @@ export function environments(): Environment[] {
   }));
 }
 
-export function fetchedCommonSettings(): GenericApiResponse<SettingsWithNpm> {
+/** The payload of `FETCH_COMMON_SETTING_SUCCESS`: the answer and the organization it was fetched for. */
+export function fetchedCommonSettings(orgId: string = HOME_ORG_ID): GenericApiResponse<SettingsWithNpm> & { orgId: string } {
   return {
+    orgId,
     success: true,
     code: 1,
     message: "",

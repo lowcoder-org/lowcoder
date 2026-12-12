@@ -27,14 +27,16 @@ const savedByAdmin = (): ReduxAction<unknown> => ({
   payload: setNpmRegistriesSuccess(),
 });
 
-const fetchedAsMember = (): ReduxAction<unknown> => ({
+const OTHER_ORG_ID = "REC-ORG-2";
+
+const fetchedAsMember = (orgId: string = HOME_ORG_ID): ReduxAction<unknown> => ({
   type: ReduxActionTypes.FETCH_COMMON_SETTING_SUCCESS,
-  payload: { ...fetchedCommonSettings(), data: { defaultTheme: "REC-THEME-1", themeList: [] } },
+  payload: { ...fetchedCommonSettings(orgId), data: { defaultTheme: "REC-THEME-1", themeList: [] } },
 });
 
-const fetchedAsAdmin = (): ReduxAction<unknown> => ({
+const fetchedAsAdmin = (orgId: string = HOME_ORG_ID): ReduxAction<unknown> => ({
   type: ReduxActionTypes.FETCH_COMMON_SETTING_SUCCESS,
-  payload: fetchedCommonSettings(),
+  payload: fetchedCommonSettings(orgId),
 });
 
 describe("the registries of the organization settings, through the root reducer", () => {
@@ -63,6 +65,25 @@ describe("the registries of the organization settings, through the root reducer"
 
     expect(homeOrgNpmRegistries(admin)?.map((entry) => entry.registry.url)).toEqual([...NPM_URLS]);
     expect(admin.ui.commonSettings.settings.npmRegistries?.map((entry) => entry.registry.url)).toEqual([...NPM_URLS]);
+  });
+
+  test("a sanitized answer of another organization leaves the registries of the home organization alone", () => {
+    const saved = reduce(reduce(undefined, homeOfMember()), savedByAdmin());
+
+    const other = reduce(saved, fetchedAsMember(OTHER_ORG_ID));
+
+    console.log("[applicationReducer] after the fetch of another organization", JSON.stringify(other.ui.application.homeOrg));
+    expect(other.ui.application.homeOrg).toBe(saved.ui.application.homeOrg);
+    expect(homeOrgNpmRegistries(other)?.[0].registry.auth.credentials).toContain(DEV_TOOLS_SECRET);
+  });
+
+  test("an answer of another organization that carries registries does not enter the home organization", () => {
+    const home = reduce(undefined, homeOfMember());
+
+    const other = reduce(home, fetchedAsAdmin(OTHER_ORG_ID));
+
+    expect(other.ui.application.homeOrg).toBe(home.ui.application.homeOrg);
+    expect(homeOrgNpmRegistries(other)).toBeUndefined();
   });
 
   test("a fetch before the home data is a no-op for the organization", () => {

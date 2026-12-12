@@ -24,7 +24,7 @@ export function* fetchCommonSettingsSaga(action: ReduxAction<FetchCommonSettingP
       action.payload.onSuccess?.(response.data.data || []);
       yield put({
         type: ReduxActionTypes.FETCH_COMMON_SETTING_SUCCESS,
-        payload: response.data,
+        payload: { ...response.data, orgId: action.payload.orgId },
       });
     }
   } catch (error) {

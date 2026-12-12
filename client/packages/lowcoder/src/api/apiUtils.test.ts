@@ -322,6 +322,33 @@ describe("toLoggableApiError", () => {
     expect(JSON.stringify(loggable)).not.toContain(SECRET_MARKER);
   });
 
+  test.each([
+    ["leading whitespace", `  https://user:${SECRET_MARKER}@host.example/svc/run?q=1`],
+    ["trailing whitespace", `https://user:${SECRET_MARKER}@host.example/svc/run  `],
+    ["a leading tab and newline", `\t\n https://user:${SECRET_MARKER}@host.example/svc/run`],
+    ["a tab inside the scheme separator", `https:/\t/user:${SECRET_MARKER}@host.example/svc/run`],
+    ["a newline inside the scheme", `ht\ntps://user:${SECRET_MARKER}@host.example/svc/run`],
+    ["backslashes in place of slashes", `https:\\\\user:${SECRET_MARKER}@host.example\\svc\\run`],
+    ["a protocol-relative URL with leading whitespace", ` \t//user:${SECRET_MARKER}@host.example/svc/run`],
+  ])("%s never logs the user-info and keeps the pathname", (_name, url) => {
+    const loggable = toLoggableApiError({ message: "failed", config: { url } });
+    console.log("[toLoggableApiError] ambiguous url", JSON.stringify(url), JSON.stringify(loggable));
+    expect(loggable).toEqual({ message: "failed", path: "/svc/run" });
+    expect(JSON.stringify(loggable)).not.toContain(SECRET_MARKER);
+  });
+
+  test("a relative URL with leading whitespace is resolved to its path", () => {
+    expect(toLoggableApiError({ message: "failed", config: { url: ` \n${DATASOURCE_TEST_PATH}?x=1` } })).toEqual({
+      message: "failed",
+      path: DATASOURCE_TEST_PATH,
+    });
+  });
+
+  test("a URL whose scheme has no pathname gives no path and never logs its text", () => {
+    const loggable = toLoggableApiError({ message: "failed", config: { url: `mailto:user:${SECRET_MARKER}@host.example` } });
+    expect(loggable).toEqual({ message: "failed" });
+  });
+
   test("an absolute URL that cannot be parsed gives no path", () => {
     const loggable = toLoggableApiError({ message: "failed", config: { url: `http://user:${SECRET_MARKER}@[` } });
     expect(loggable).toEqual({ message: "failed" });
@@ -341,6 +368,11 @@ describe("toLoggableApiError", () => {
 describe("getSafeErrorMessage", () => {
   test("returns the message of a failure", () => {
     expect(getSafeErrorMessage(new Error("bad host"))).toBe("bad host");
+  });
+
+  test("returns a non-empty string failure as it is", () => {
+    expect(getSafeErrorMessage("plain text refusal")).toBe("plain text refusal");
+    expect(getSafeErrorMessage("")).toBe(createMessage(ERROR_0));
   });
 
   test("returns the fallback when there is no usable message", () => {
