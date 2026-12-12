@@ -1468,25 +1468,54 @@ class OrgApiServiceImplTest {
 
     // ------------------------------------------------------------------ settings, add and switch, configs
 
+    /** The marker of an npm registry credential in the settings fixture. */
+    private static final String NPM_CREDENTIAL_MARKER = "CREDENTIAL-MARKER-3333";
+    private static final String RESET_TEMPLATE_MARKER = "RESET-TEMPLATE-MARKER-4444";
+    private static final String PLAIN_SETTING_KEY = "k";
+
+    /** Settings holding the npm credential, its update time, the reset template, its update time and a plain key. */
+    private static OrganizationCommonSettings settingsWithCredentials() {
+        OrganizationCommonSettings settings = new OrganizationCommonSettings();
+        settings.put(OrganizationCommonSettings.NPM_REGISTRIES, List.of(Map.of("auth", Map.of("credentials", NPM_CREDENTIAL_MARKER))));
+        settings.put(OrganizationCommonSettings.updateTimeKey(OrganizationCommonSettings.NPM_REGISTRIES), 1L);
+        settings.put(OrganizationCommonSettings.PASSWORD_RESET_EMAIL_TEMPLATE, RESET_TEMPLATE_MARKER);
+        settings.put(OrganizationCommonSettings.updateTimeKey(OrganizationCommonSettings.PASSWORD_RESET_EMAIL_TEMPLATE), 2L);
+        settings.put(PLAIN_SETTING_KEY, "v");
+        return settings;
+    }
+
     /**
-     * Catches the org's common settings readable by a non-member (NOT_AUTHORIZED, the organization not even loaded)
-     * and the wrong source: a member gets the organization's own common settings.
+     * Catches the org's common settings readable by a non-member (NOT_AUTHORIZED, the organization not even loaded), a plain
+     * member receiving the npm registry credentials or the password-reset template (P2, S3), and an admin losing them.
      */
     @Test
-    void getOrgCommonSettings_membersGetTheOrgsSettings_outsidersAreRefused() {
+    void getOrgCommonSettings_adminsGetAll_membersGetTheSanitizedCopy_outsidersAreRefused() {
         stubVisitorRole(ORG_ID, null);
         StepVerifier.create(service.getOrgCommonSettings(ORG_ID))
                 .expectErrorSatisfies(error -> assertBizError(error, BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED")).verify();
         verify(organizationService, never()).getById(any());
 
-        stubVisitorRole(ORG_ID, MemberRole.MEMBER);
         Organization org = new Organization();
-        OrganizationCommonSettings settings = new OrganizationCommonSettings();
-        settings.put("k", "v");
-        org.setCommonSettings(settings);
+        org.setCommonSettings(settingsWithCredentials());
         when(organizationService.getById(ORG_ID)).thenReturn(Mono.just(org));
-        StepVerifier.create(service.getOrgCommonSettings(ORG_ID)).assertNext(found -> assertThat(found).containsEntry("k", "v")).verifyComplete();
-        say("getOrgCommonSettings: outsider refused, member gets the org's settings");
+
+        stubVisitorRole(ORG_ID, MemberRole.MEMBER);
+        StepVerifier.create(service.getOrgCommonSettings(ORG_ID)).assertNext(found -> {
+            say("getOrgCommonSettings MEMBER keys: " + found.keySet());
+            assertThat(found).containsOnlyKeys(PLAIN_SETTING_KEY).containsEntry(PLAIN_SETTING_KEY, "v");
+            assertThat(found.toString()).doesNotContain(NPM_CREDENTIAL_MARKER).doesNotContain(RESET_TEMPLATE_MARKER);
+        }).verifyComplete();
+
+        for (MemberRole admin : List.of(MemberRole.ADMIN, MemberRole.SUPER_ADMIN)) {
+            stubVisitorRole(ORG_ID, admin);
+            StepVerifier.create(service.getOrgCommonSettings(ORG_ID)).assertNext(found -> {
+                say("getOrgCommonSettings " + admin + " keys: " + found.keySet());
+                assertThat(found).containsExactlyInAnyOrderEntriesOf(settingsWithCredentials());
+                assertThat(found.toString()).contains(NPM_CREDENTIAL_MARKER);
+            }).verifyComplete();
+        }
+        assertThat(org.getCommonSettings()).as("the stored settings are not changed by the sanitized copy")
+                .containsKey(OrganizationCommonSettings.NPM_REGISTRIES);
     }
 
     /**

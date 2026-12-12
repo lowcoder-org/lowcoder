@@ -243,8 +243,13 @@ public class OrgApiServiceImpl implements OrgApiService {
     public Mono<OrgMember> checkVisitorAdminRole(String orgId) {
         return sessionUserService.getVisitorId()
                 .flatMap(visitor -> orgMemberService.getOrgMember(orgId, visitor))
-                .filter(it -> it.getRole() == MemberRole.ADMIN || it.getRole() == MemberRole.SUPER_ADMIN)
+                .filter(OrgApiServiceImpl::isAdmin)
                 .switchIfEmpty(deferredError(BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED"));
+    }
+
+    /** Whether the membership carries the {@code ADMIN} or {@code SUPER_ADMIN} role of the organization. */
+    private static boolean isAdmin(OrgMember orgMember) {
+        return orgMember.getRole() == MemberRole.ADMIN || orgMember.getRole() == MemberRole.SUPER_ADMIN;
     }
 
     /**
@@ -550,12 +555,18 @@ public class OrgApiServiceImpl implements OrgApiService {
                 .defaultIfEmpty(OrganizationDomainCheckResult.bind());
     }
 
+    /**
+     * The organization's common settings for a member of it: an admin ({@code ADMIN} or {@code SUPER_ADMIN}), who writes them,
+     * gets all of them; any other member gets {@link OrganizationCommonSettings#sanitized()}, without the npm registry
+     * credentials and the password-reset template; a visitor who is not a member is NOT_AUTHORIZED. Limit: an admin still
+     * receives the credentials in plain.
+     */
     @Override
     public Mono<OrganizationCommonSettings> getOrgCommonSettings(String orgId) {
         return visitorOrgMember(orgId)
                 .switchIfEmpty(deferredError(BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED"))
-                .flatMap(it -> organizationService.getById(orgId))
-                .map(Organization::getCommonSettings);
+                .flatMap(member -> organizationService.getById(orgId)
+                        .map(org -> isAdmin(member) ? org.getCommonSettings() : org.getCommonSettings().sanitized()));
     }
 
     @Override

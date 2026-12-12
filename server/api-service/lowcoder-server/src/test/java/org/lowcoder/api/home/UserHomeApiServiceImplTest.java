@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
@@ -350,6 +351,29 @@ class UserHomeApiServiceImplTest {
         assertThat(view.getUser()).isSameAs(visitor);
         assertThat(view.getOrganization()).isSameAs(organization);
         verify(folderApiService).getElements(null, ApplicationType.MODULE, null, null);
+    }
+
+    /**
+     * Catches the home answer carrying the organization's npm registry credential and password-reset template (P2, S3):
+     * for a member and for an admin alike the organization's settings are the sanitized copy, plain keys stay.
+     */
+    @ParameterizedTest
+    @EnumSource(value = MemberRole.class, names = {"MEMBER", "ADMIN"})
+    void getUserHomePageView_theOrganizationsSettingsLackTheCredentials_forEveryRole(MemberRole role) {
+        Organization organization = org(ORG, "Acme", Map.of(
+                Organization.OrganizationCommonSettings.NPM_REGISTRIES, "CREDENTIAL-MARKER-3333",
+                Organization.OrganizationCommonSettings.updateTimeKey(Organization.OrganizationCommonSettings.NPM_REGISTRIES), 1L,
+                Organization.OrganizationCommonSettings.PASSWORD_RESET_EMAIL_TEMPLATE, "RESET-TEMPLATE-MARKER-4444",
+                "theme", "dark"));
+        when(sessionUserService.getVisitorOrgMemberCache()).thenReturn(Mono.just(OrgMember.builder().orgId(ORG).userId(VISITOR).role(role).build()));
+        when(sessionUserService.getVisitor()).thenReturn(Mono.just(user(VISITOR, "Ada", null)));
+        when(organizationService.getById(ORG)).thenReturn(Mono.just(organization));
+        when(folderApiService.getElements(null, ApplicationType.APPLICATION, null, null)).thenReturn(Flux.empty());
+
+        UserHomepageView view = service.getUserHomePageView(ApplicationType.APPLICATION).block(WAIT);
+
+        System.out.println("[UserHomeApiServiceImplTest] " + role + " home organization settings " + view.getOrganization().getCommonSettings());
+        assertThat(view.getOrganization().getCommonSettings()).containsOnlyKeys("theme").containsEntry("theme", "dark");
     }
 
     /** Observed, pinned (no §9 row): a current org whose row is gone leaves the whole home page Mono empty. */

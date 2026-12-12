@@ -190,6 +190,7 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                             .zipWith(folderApiService.getElements(null, applicationType, null, null).collectList())
                             .map(tuple2 -> {
                                 Organization organization = tuple2.getT1();
+                                organization.setCommonSettings(organization.getCommonSettings().sanitized());
                                 userHomepageVO.setOrganization(organization);
                                 return userHomepageVO;
                             });
