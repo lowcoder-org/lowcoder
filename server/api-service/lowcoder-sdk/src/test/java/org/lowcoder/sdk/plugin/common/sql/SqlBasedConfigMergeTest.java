@@ -7,20 +7,25 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
+import org.lowcoder.sdk.exception.ServerException;
 import org.lowcoder.sdk.models.DatasourceConnectionConfig;
 import org.lowcoder.sdk.plugin.mysql.MysqlDatasourceConfig;
 import org.slf4j.LoggerFactory;
 
 /**
  * Merge and encryption of {@link SqlBasedDatasourceConnectionConfig}, exercised through its concrete
- * {@link MysqlDatasourceConfig}.
+ * {@link MysqlDatasourceConfig} (a password only) and through {@link TwoSecretsConfig}, a config with two additional secrets
+ * (P2 of the Snowflake key-pair plan: atomic encryption and decryption, and the undecryptable-secrets flag).
  */
 class SqlBasedConfigMergeTest {
 
@@ -174,5 +179,202 @@ class SqlBasedConfigMergeTest {
         assertThat(event.getLevel()).isEqualTo(Level.ERROR);
         assertThat(event.getFormattedMessage()).isEqualTo(expectedLine).doesNotContain(password);
         assertThat(event.getThrowableProxy().getMessage()).isEqualTo(failureMessage);
+    }
+
+    // ---- additional secrets (P2): atomic encrypt/decrypt, the undecryptable flag, the log
+
+    private static final String SECRET_A = "secret-a-value";
+    private static final String SECRET_B = "secret-b-value";
+    private static final String ENCRYPTED_MARK = "enc:";
+    /** An exception message that quotes the value, as the exception of a real cipher may. */
+    private static final String QUOTING_FAILURE_PREFIX = "cannot process ";
+    private static final String ENCRYPT_ERROR_LINE = "fail to encrypt datasource secrets";
+    private static final String DECRYPT_ERROR_LINE = "fail to decrypt datasource secrets";
+
+    /** A config with two additional secrets besides the password; the hook computes both before it assigns either. */
+    public static class TwoSecretsConfig extends SqlBasedDatasourceConnectionConfig {
+
+        private String secretA;
+        private String secretB;
+
+        public TwoSecretsConfig(String database, String username, String password, String host, Long port, boolean usingSsl,
+                String serverTimezone, boolean isReadonly, boolean enableTurnOffPreparedStatement, Map<String, Object> extParams) {
+            super(database, username, password, host, port, usingSsl, serverTimezone, isReadonly, enableTurnOffPreparedStatement, extParams);
+        }
+
+        TwoSecretsConfig withSecrets(String a, String b) {
+            this.secretA = a;
+            this.secretB = b;
+            return this;
+        }
+
+        @Override
+        protected long defaultPort() {
+            return 1L;
+        }
+
+        @Override
+        protected Optional<Runnable> transformAdditionalSecrets(Function<String, String> transform) {
+            if (secretA == null && secretB == null) {
+                return Optional.empty();
+            }
+            String transformedA = secretA == null ? null : transform.apply(secretA);
+            String transformedB = secretB == null ? null : transform.apply(secretB);
+            return Optional.of(() -> {
+                secretA = transformedA;
+                secretB = transformedB;
+            });
+        }
+
+        String secretA() {
+            return secretA;
+        }
+
+        String secretB() {
+            return secretB;
+        }
+    }
+
+    private static TwoSecretsConfig twoSecrets(String password) {
+        return new TwoSecretsConfig("db1", "user1", password, "host1", 1L, false, "tz1", false, false, Map.of()).withSecrets(SECRET_A, SECRET_B);
+    }
+
+    /** A function that fails for exactly one value, with a message that quotes it, and records the values it was given. */
+    private static Function<String, String> failingFor(String value, List<String> seen) {
+        return s -> {
+            seen.add(s);
+            if (value.equals(s)) {
+                throw new IllegalStateException(QUOTING_FAILURE_PREFIX + s);
+            }
+            return ENCRYPTED_MARK + s;
+        };
+    }
+
+    private static void assertFields(TwoSecretsConfig config, String password, String a, String b) {
+        assertThat(config.getPassword()).as("password").isEqualTo(password);
+        assertThat(config.secretA()).as("secret a").isEqualTo(a);
+        assertThat(config.secretB()).as("secret b").isEqualTo(b);
+    }
+
+    @Test
+    void additionalSecretsAreEncryptedAndDecryptedTogetherWithThePassword() {
+        TwoSecretsConfig config = twoSecrets("pw");
+
+        assertThat(config.doEncrypt(s -> ENCRYPTED_MARK + s)).isSameAs(config);
+        assertFields(config, ENCRYPTED_MARK + "pw", ENCRYPTED_MARK + SECRET_A, ENCRYPTED_MARK + SECRET_B);
+        assertThat(config.doDecrypt(s -> s.substring(ENCRYPTED_MARK.length()))).isSameAs(config);
+        assertFields(config, "pw", SECRET_A, SECRET_B);
+        assertThat(config.isSecretsUndecryptable()).isFalse();
+        System.out.println("[SqlBasedConfigMergeTest] password and two additional secrets roundtrip");
+    }
+
+    @Test
+    void encryptFailureOfAnyValueLeavesEveryFieldUnchangedAndPropagates() {
+        for (String failing : List.of("pw", SECRET_A, SECRET_B)) {
+            TwoSecretsConfig config = twoSecrets("pw");
+            List<String> seen = new ArrayList<>();
+
+            assertThatThrownBy(() -> config.doEncrypt(failingFor(failing, seen)))
+                    .as("encrypt failure of " + failing)
+                    .isInstanceOf(ServerException.class)
+                    .hasMessage(ENCRYPT_ERROR_LINE)
+                    .satisfies(e -> assertThat(e.getMessage() + e.getCause()).doesNotContain(failing));
+
+            assertFields(config, "pw", SECRET_A, SECRET_B);
+            assertThat(seen).as("the function was reached for " + failing).contains(failing);
+            System.out.println("[SqlBasedConfigMergeTest] encrypt failure of " + failing + ": nothing assigned, ServerException thrown");
+        }
+    }
+
+    @Test
+    void decryptFailureOfAnyValueLeavesEveryFieldUnchangedSetsTheFlagAndDoesNotPropagate() {
+        for (String failing : List.of("pw", SECRET_A, SECRET_B)) {
+            TwoSecretsConfig config = twoSecrets("pw");
+
+            DatasourceConnectionConfig result = config.doDecrypt(failingFor(failing, new ArrayList<>()));
+
+            assertThat(result).as("decrypt failure of " + failing).isSameAs(config);
+            assertFields(config, "pw", SECRET_A, SECRET_B);
+            assertThat(config.isSecretsUndecryptable()).isTrue();
+        }
+    }
+
+    @Test
+    void aFlaggedConfigCannotBeEncryptedAgainSoCiphertextIsNeverEncryptedTwice() {
+        TwoSecretsConfig config = twoSecrets("pw");
+        config.doDecrypt(failingFor(SECRET_B, new ArrayList<>()));
+        List<String> seen = new ArrayList<>();
+
+        assertThatThrownBy(() -> config.doEncrypt(failingFor("never", seen))).isInstanceOf(ServerException.class).hasMessage(ENCRYPT_ERROR_LINE);
+
+        assertThat(seen).as("the encryption function was not called on the ciphertext").isEmpty();
+        assertFields(config, "pw", SECRET_A, SECRET_B);
+    }
+
+    @Test
+    void additionalSecretsFailuresAreLoggedWithTheExceptionClassOnlyNeverTheSecret() {
+        twoSecrets("pw").doDecrypt(failingFor(SECRET_A, new ArrayList<>()));
+        assertThatThrownBy(() -> twoSecrets("pw").doEncrypt(failingFor(SECRET_B, new ArrayList<>()))).isInstanceOf(ServerException.class);
+
+        assertThat(appender.list).hasSize(2);
+        ILoggingEvent decryptEvent = appender.list.get(0);
+        ILoggingEvent encryptEvent = appender.list.get(1);
+        for (ILoggingEvent event : appender.list) {
+            System.out.println("[SqlBasedConfigMergeTest] error log: " + event.getFormattedMessage());
+            assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+            assertThat(event.getThrowableProxy()).as("no exception, whose message quotes the secret, is logged").isNull();
+            assertThat(event.getFormattedMessage()).doesNotContain(SECRET_A, SECRET_B, "pw ");
+        }
+        assertThat(decryptEvent.getFormattedMessage()).isEqualTo(DECRYPT_ERROR_LINE + ": " + IllegalStateException.class.getName());
+        assertThat(encryptEvent.getFormattedMessage()).isEqualTo(ENCRYPT_ERROR_LINE + ": " + IllegalStateException.class.getName());
+    }
+
+    @Test
+    void aConfigWithoutAdditionalSecretsKeepsTheLegacyBehaviourEvenWhenTheHookIsOverridden() {
+        TwoSecretsConfig config = new TwoSecretsConfig("db1", "user1", "pw", "host1", 1L, false, "tz1", false, false, Map.of());
+
+        assertThat(config.doEncrypt(failing(ENCRYPT_FAILURE))).isSameAs(config);
+        assertThat(config.doDecrypt(failing(DECRYPT_FAILURE))).isSameAs(config);
+
+        assertThat(config.getPassword()).isEqualTo("pw");
+        assertThat(config.isSecretsUndecryptable()).as("no flag without additional secrets").isFalse();
+        assertThat(appender.list).hasSize(2);
+        assertThat(appender.list.get(1).getFormattedMessage()).isEqualTo("fail to decrypt password");
+    }
+
+    @Test
+    void aPasswordOnlyConfigNeverGetsTheFlag() {
+        MysqlDatasourceConfig config = stored("pw");
+
+        config.doDecrypt(failing(DECRYPT_FAILURE));
+
+        assertThat(config.isSecretsUndecryptable()).isFalse();
+        assertThat(config.getPassword()).isEqualTo("pw");
+    }
+
+    @Test
+    void mergeOfAFlaggedConfigCarriesNoStoredPassword() {
+        TwoSecretsConfig flagged = twoSecrets("stored-ciphertext");
+        flagged.doDecrypt(failingFor(SECRET_A, new ArrayList<>()));
+        assertThat(flagged.isSecretsUndecryptable()).isTrue();
+        TwoSecretsConfig update = new TwoSecretsConfig("db2", "user2", null, "host2", 1L, true, "UTC", true, true, Map.of());
+        TwoSecretsConfig updateWithPassword = new TwoSecretsConfig("db2", "user2", NEW_PASSWORD, "host2", 1L, true, "UTC", true, true, Map.of());
+
+        assertThat(((TwoSecretsConfig) flagged.mergeWithUpdatedConfig(update)).getPassword())
+                .as("the ciphertext of the flagged config is not kept when no password is sent").isNull();
+        assertThat(((TwoSecretsConfig) flagged.mergeWithUpdatedConfig(updateWithPassword)).getPassword()).isEqualTo(NEW_PASSWORD);
+        assertThat(((TwoSecretsConfig) twoSecrets("stored-pw").mergeWithUpdatedConfig(update)).getPassword())
+                .as("an unflagged config keeps its password as before").isEqualTo("stored-pw");
+    }
+
+    @Test
+    void theFlagIsNotWrittenToJson() {
+        TwoSecretsConfig config = twoSecrets("pw");
+        config.doDecrypt(failingFor(SECRET_A, new ArrayList<>()));
+
+        String json = org.lowcoder.sdk.util.JsonUtils.toJson(config);
+
+        System.out.println("[SqlBasedConfigMergeTest] json " + json);
+        assertThat(json).doesNotContain("ecretsUndecryptable");
     }
 }

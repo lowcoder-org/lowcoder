@@ -9,6 +9,9 @@
     "serverTimezone": "Europe/Bratislava",
     "isReadonly": true,
     "enableTurnOffPreparedStatement": true,
+    "authType": "KEY_PAIR",
+    "privateKey": "-----BEGIN PRIVATE KEY-----\nnot-a-real-key-contract-fixture\n-----END PRIVATE KEY-----",
+    "privateKeyPassphrase": "contract-fixture-passphrase",
     "extParams": {
       "connectTimeout": 5000,
       "allowPublicKeyRetrieval": "true",

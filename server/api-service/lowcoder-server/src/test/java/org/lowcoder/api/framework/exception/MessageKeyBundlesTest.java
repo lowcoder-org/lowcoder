@@ -123,7 +123,10 @@ class MessageKeyBundlesTest {
             "LibraryQueryApiServiceImpl.java#QueryExecutionResult.error(pluginException));",
             "the PluginException overload (NEW-29); the exception's key is read at its new PluginException( or helper site",
             "QueryResultView.java#LocaleUtils.getMessage(locale, queryResult.getLocaleMessage()) : queryResult.get",
-            "the result's LocaleMessage, whose key is read at its QueryExecutionResult.error( site");
+            "the result's LocaleMessage, whose key is read at its QueryExecutionResult.error( site",
+            "SnowflakeConnector.java#new PluginException(DATASOURCE_ARGUMENT_ERROR, violations.stream().sorted().find",
+            "the first key of the violations of checkConfig: the SNOWFLAKE_* constants of SnowflakeConnector and the keys of "
+                    + "SnowflakePrivateKeyException.Reason, whose texts SnowflakeMessageKeysTest asserts in locale_en and locale_zh");
 
     /** For each shape, a key it must find, so that a shape that stops matching fails the self-check. */
     private static final Map<Shape, String> KNOWN_KEYS = Map.of(

@@ -6,11 +6,6 @@
     "waiting" : 40604
   },
   "datasource" : {
-    "jdbcUrl" : "DatasourceEndpointsContractTest.jdbcUrl",
-    "maximumPoolSize" : "40605"
-  },
-  "healthCheck" : {
-    "connectivityCheckTimeoutMs" : "40606",
-    "expected99thPercentileMs" : "DatasourceEndpointsContractTest.expected99thPercentileMs"
+    "db" : "DatasourceEndpointsContractTest.db"
   }
 } ]

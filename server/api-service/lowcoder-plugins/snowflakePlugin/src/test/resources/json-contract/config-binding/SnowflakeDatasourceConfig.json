@@ -4,6 +4,9 @@
       "class" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
       "fields" : {
         "@class" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
+        "authType" : "KEY_PAIR",
+        "privateKey" : "-----BEGIN PRIVATE KEY-----\nnot-a-real-key-contract-fixture\n-----END PRIVATE KEY-----",
+        "privateKeyPassphrase" : "contract-fixture-passphrase",
         "database" : " lowcoder ",
         "username" : " root ",
         "password" : "s3crét \"quoted\"",
@@ -20,10 +23,14 @@
           "nested" : {
             "list" : [ 1, 2.5, null ]
           }
-        }
+        },
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
+        "/authType" : "org.lowcoder.plugin.snowflake.SnowflakeAuthType",
+        "/privateKey" : "java.lang.String",
+        "/privateKeyPassphrase" : "java.lang.String",
         "/database" : "java.lang.String",
         "/username" : "java.lang.String",
         "/password" : "java.lang.String",
@@ -41,16 +48,20 @@
         "/extParams/nested/list" : "java.util.ArrayList",
         "/extParams/nested/list/0" : "java.lang.Integer",
         "/extParams/nested/list/1" : "java.lang.Double",
-        "/extParams/nested/list/2" : "null"
+        "/extParams/nested/list/2" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
-      "noView" : {"database":"lowcoder","username":"root","password":"s3crét \"quoted\"","host":"db.example.com","port":443,"usingSsl":true,"serverTimezone":"Europe/Bratislava","enableTurnOffPreparedStatement":true,"extParams":{"connectTimeout":5000,"allowPublicKeyRetrieval":"true","useCursorFetch":false,"nested":{"list":[1,2.5,null]}},"readonly":true},
-      "Public" : {"database":"lowcoder","username":"root","host":"db.example.com","port":443,"usingSsl":true,"serverTimezone":"Europe/Bratislava","enableTurnOffPreparedStatement":true,"extParams":{"connectTimeout":5000,"allowPublicKeyRetrieval":"true","useCursorFetch":false,"nested":{"list":[1,2.5,null]}},"readonly":true},
-      "Internal" : {"database":"lowcoder","username":"root","password":"s3crét \"quoted\"","host":"db.example.com","port":443,"usingSsl":true,"serverTimezone":"Europe/Bratislava","enableTurnOffPreparedStatement":true,"extParams":{"connectTimeout":5000,"allowPublicKeyRetrieval":"true","useCursorFetch":false,"nested":{"list":[1,2.5,null]}},"readonly":true}
+      "noView" : {"database":"lowcoder","username":"root","password":"s3crét \"quoted\"","host":"db.example.com","port":443,"usingSsl":true,"serverTimezone":"Europe/Bratislava","enableTurnOffPreparedStatement":true,"extParams":{"connectTimeout":5000,"allowPublicKeyRetrieval":"true","useCursorFetch":false,"nested":{"list":[1,2.5,null]}},"authType":"KEY_PAIR","privateKey":"-----BEGIN PRIVATE KEY-----\nnot-a-real-key-contract-fixture\n-----END PRIVATE KEY-----","privateKeyPassphrase":"contract-fixture-passphrase","readonly":true},
+      "Public" : {"database":"lowcoder","username":"root","host":"db.example.com","port":443,"usingSsl":true,"serverTimezone":"Europe/Bratislava","enableTurnOffPreparedStatement":true,"extParams":{"connectTimeout":5000,"allowPublicKeyRetrieval":"true","useCursorFetch":false,"nested":{"list":[1,2.5,null]}},"authType":"KEY_PAIR","readonly":true},
+      "Internal" : {"database":"lowcoder","username":"root","password":"s3crét \"quoted\"","host":"db.example.com","port":443,"usingSsl":true,"serverTimezone":"Europe/Bratislava","enableTurnOffPreparedStatement":true,"extParams":{"connectTimeout":5000,"allowPublicKeyRetrieval":"true","useCursorFetch":false,"nested":{"list":[1,2.5,null]}},"authType":"KEY_PAIR","privateKey":"-----BEGIN PRIVATE KEY-----\nnot-a-real-key-contract-fixture\n-----END PRIVATE KEY-----","privateKeyPassphrase":"contract-fixture-passphrase","readonly":true}
     },
     "scalarsAsStrings" : {
       "class" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
       "fields" : {
         "@class" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
+        "authType" : null,
+        "privateKey" : null,
+        "privateKeyPassphrase" : null,
         "database" : null,
         "username" : null,
         "password" : null,
@@ -60,10 +71,14 @@
         "serverTimezone" : null,
         "isReadonly" : false,
         "enableTurnOffPreparedStatement" : true,
-        "extParams" : null
+        "extParams" : null,
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
+        "/authType" : "null",
+        "/privateKey" : "null",
+        "/privateKeyPassphrase" : "null",
         "/database" : "null",
         "/username" : "null",
         "/password" : "null",
@@ -73,16 +88,20 @@
         "/serverTimezone" : "null",
         "/isReadonly" : "java.lang.Boolean",
         "/enableTurnOffPreparedStatement" : "java.lang.Boolean",
-        "/extParams" : "null"
+        "/extParams" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
-      "noView" : {"database":"","username":"","password":null,"host":"db.example.com","port":444,"usingSsl":true,"serverTimezone":null,"enableTurnOffPreparedStatement":true,"extParams":{},"readonly":false},
-      "Public" : {"database":"","username":"","host":"db.example.com","port":444,"usingSsl":true,"serverTimezone":null,"enableTurnOffPreparedStatement":true,"extParams":{},"readonly":false},
-      "Internal" : {"database":"","username":"","password":null,"host":"db.example.com","port":444,"usingSsl":true,"serverTimezone":null,"enableTurnOffPreparedStatement":true,"extParams":{},"readonly":false}
+      "noView" : {"database":"","username":"","password":null,"host":"db.example.com","port":444,"usingSsl":true,"serverTimezone":null,"enableTurnOffPreparedStatement":true,"extParams":{},"authType":"PASSWORD","privateKey":null,"privateKeyPassphrase":null,"readonly":false},
+      "Public" : {"database":"","username":"","host":"db.example.com","port":444,"usingSsl":true,"serverTimezone":null,"enableTurnOffPreparedStatement":true,"extParams":{},"authType":"PASSWORD","readonly":false},
+      "Internal" : {"database":"","username":"","password":null,"host":"db.example.com","port":444,"usingSsl":true,"serverTimezone":null,"enableTurnOffPreparedStatement":true,"extParams":{},"authType":"PASSWORD","privateKey":null,"privateKeyPassphrase":null,"readonly":false}
     },
     "getterNames" : {
       "class" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
       "fields" : {
         "@class" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
+        "authType" : null,
+        "privateKey" : null,
+        "privateKeyPassphrase" : null,
         "database" : null,
         "username" : null,
         "password" : null,
@@ -92,10 +111,14 @@
         "serverTimezone" : null,
         "isReadonly" : false,
         "enableTurnOffPreparedStatement" : false,
-        "extParams" : null
+        "extParams" : null,
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
+        "/authType" : "null",
+        "/privateKey" : "null",
+        "/privateKeyPassphrase" : "null",
         "/database" : "null",
         "/username" : "null",
         "/password" : "null",
@@ -105,16 +128,20 @@
         "/serverTimezone" : "null",
         "/isReadonly" : "java.lang.Boolean",
         "/enableTurnOffPreparedStatement" : "java.lang.Boolean",
-        "/extParams" : "null"
+        "/extParams" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
-      "noView" : {"database":"","username":"","password":null,"host":"db.example.com","port":445,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false},
-      "Public" : {"database":"","username":"","host":"db.example.com","port":445,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false},
-      "Internal" : {"database":"","username":"","password":null,"host":"db.example.com","port":445,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false}
+      "noView" : {"database":"","username":"","password":null,"host":"db.example.com","port":445,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"authType":"PASSWORD","privateKey":null,"privateKeyPassphrase":null,"readonly":false},
+      "Public" : {"database":"","username":"","host":"db.example.com","port":445,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"authType":"PASSWORD","readonly":false},
+      "Internal" : {"database":"","username":"","password":null,"host":"db.example.com","port":445,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"authType":"PASSWORD","privateKey":null,"privateKeyPassphrase":null,"readonly":false}
     },
     "minimal" : {
       "class" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
       "fields" : {
         "@class" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
+        "authType" : null,
+        "privateKey" : null,
+        "privateKeyPassphrase" : null,
         "database" : null,
         "username" : null,
         "password" : null,
@@ -124,10 +151,14 @@
         "serverTimezone" : null,
         "isReadonly" : false,
         "enableTurnOffPreparedStatement" : false,
-        "extParams" : null
+        "extParams" : null,
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
+        "/authType" : "null",
+        "/privateKey" : "null",
+        "/privateKeyPassphrase" : "null",
         "/database" : "null",
         "/username" : "null",
         "/password" : "null",
@@ -137,16 +168,20 @@
         "/serverTimezone" : "null",
         "/isReadonly" : "java.lang.Boolean",
         "/enableTurnOffPreparedStatement" : "java.lang.Boolean",
-        "/extParams" : "null"
+        "/extParams" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
-      "noView" : {"database":"","username":"","password":null,"host":"db.example.com","port":-1,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false},
-      "Public" : {"database":"","username":"","host":"db.example.com","port":-1,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false},
-      "Internal" : {"database":"","username":"","password":null,"host":"db.example.com","port":-1,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false}
+      "noView" : {"database":"","username":"","password":null,"host":"db.example.com","port":-1,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"authType":"PASSWORD","privateKey":null,"privateKeyPassphrase":null,"readonly":false},
+      "Public" : {"database":"","username":"","host":"db.example.com","port":-1,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"authType":"PASSWORD","readonly":false},
+      "Internal" : {"database":"","username":"","password":null,"host":"db.example.com","port":-1,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"authType":"PASSWORD","privateKey":null,"privateKeyPassphrase":null,"readonly":false}
     },
     "empty" : {
       "class" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
       "fields" : {
         "@class" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
+        "authType" : null,
+        "privateKey" : null,
+        "privateKeyPassphrase" : null,
         "database" : null,
         "username" : null,
         "password" : null,
@@ -156,10 +191,14 @@
         "serverTimezone" : null,
         "isReadonly" : false,
         "enableTurnOffPreparedStatement" : false,
-        "extParams" : null
+        "extParams" : null,
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.snowflake.SnowflakeDatasourceConfig",
+        "/authType" : "null",
+        "/privateKey" : "null",
+        "/privateKeyPassphrase" : "null",
         "/database" : "null",
         "/username" : "null",
         "/password" : "null",
@@ -169,11 +208,12 @@
         "/serverTimezone" : "null",
         "/isReadonly" : "java.lang.Boolean",
         "/enableTurnOffPreparedStatement" : "java.lang.Boolean",
-        "/extParams" : "null"
+        "/extParams" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
-      "noView" : {"database":"","username":"","password":null,"host":"","port":-1,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false},
-      "Public" : {"database":"","username":"","host":"","port":-1,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false},
-      "Internal" : {"database":"","username":"","password":null,"host":"","port":-1,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false}
+      "noView" : {"database":"","username":"","password":null,"host":"","port":-1,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"authType":"PASSWORD","privateKey":null,"privateKeyPassphrase":null,"readonly":false},
+      "Public" : {"database":"","username":"","host":"","port":-1,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"authType":"PASSWORD","readonly":false},
+      "Internal" : {"database":"","username":"","password":null,"host":"","port":-1,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"authType":"PASSWORD","privateKey":null,"privateKeyPassphrase":null,"readonly":false}
     },
     "unknownProperty" : "ignored: binds as form canonical"
   }
