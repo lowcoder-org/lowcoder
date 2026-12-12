@@ -63,7 +63,7 @@ public class EsDatasourceConfig implements DatasourceConnectionConfig {
             password = encryptFunc.apply(password);
             return this;
         } catch (Exception e) {
-            log.error("fail to encrypt password", e);
+            log.error("fail to encrypt password: {}", e.getClass().getName());
             return this;
         }
     }
@@ -74,7 +74,7 @@ public class EsDatasourceConfig implements DatasourceConnectionConfig {
             password = decryptFunc.apply(password);
             return this;
         } catch (Exception e) {
-            log.error("fail to decrypt password", e);
+            log.error("fail to decrypt password: {}", e.getClass().getName());
             return this;
         }
     }

@@ -51,7 +51,7 @@ public class RestApiQueryConfig {
     public static RestApiQueryConfig from(Map<String, Object> queryConfigs) {
         RestApiQueryConfig queryConfig = fromJson(toJson(queryConfigs), RestApiQueryConfig.class);
         if (queryConfig == null) {
-            log.error("deserialize query config fail:{}", toJson(queryConfigs));
+            log.error("deserialize query config fail");
             throw new PluginException(INVALID_QUERY_SETTINGS, "INVALID_RESTAPI");
         }
         return queryConfig;

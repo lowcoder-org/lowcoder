@@ -104,6 +104,8 @@ public class DatasourcePluginClient implements NodeServerClient {
     private static final String NODE_SERVICE_URI_FAILED_LOG = "building the node-service query address failed";
     private static final String WRITING_FAILED_LOG = "writing the node-service query failed";
     private static final String ENCRYPTING_FAILED_LOG = "encrypting the node-service query failed";
+    /** The exception of these failures may quote the request body (the datasource config) or the host, so only its class is logged. */
+    private static final String FAILURE_CLASS_SUFFIX = ": {}";
     private static final String ENCRYPTED_HEADER = "X-Encrypted";
     /** What node-service parses an encrypted body as: the hex text, in the content type the string codec used to send. */
     private static final MediaType ENCRYPTED_BODY_TYPE = new MediaType(MediaType.TEXT_PLAIN, UTF_8);
@@ -206,7 +208,7 @@ public class DatasourcePluginClient implements NodeServerClient {
                         uri = nodeServerHelper.createUri(RUN_PLUGIN_QUERY);
                     } catch (RuntimeException e) {
                         // a malformed node-service host has always been answered like this
-                        log.error(NODE_SERVICE_URI_FAILED_LOG, e);
+                        log.error(NODE_SERVICE_URI_FAILED_LOG + FAILURE_CLASS_SUFFIX, e.getClass().getName());
                         return Mono.error(new ServerException(ENCRYPTION_ERROR));
                     }
                     WebClient.RequestBodySpec requestSpec = webClient
@@ -218,10 +220,10 @@ public class DatasourcePluginClient implements NodeServerClient {
                         try {
                             payload = encryptionService.encryptBytesForNodeServer(nodeServiceJson(body));
                         } catch (JacksonException | IOException e) {
-                            log.error(WRITING_FAILED_LOG, e);
+                            log.error(WRITING_FAILED_LOG + FAILURE_CLASS_SUFFIX, e.getClass().getName());
                             return Mono.error(new ServerException(ENCRYPTION_ERROR));
                         } catch (IllegalArgumentException | IllegalStateException e) {
-                            log.error(ENCRYPTING_FAILED_LOG, e);
+                            log.error(ENCRYPTING_FAILED_LOG + FAILURE_CLASS_SUFFIX, e.getClass().getName());
                             return Mono.error(new ServerException(ENCRYPTION_ERROR));
                         }
                         requestSpec = requestSpec.header(ENCRYPTED_HEADER, "true").contentType(ENCRYPTED_BODY_TYPE);
