@@ -496,6 +496,7 @@ export const en = {
     "selectedComponents": "Selected Components...",
     "displayComponents": "control Display",
     "lockComponents": "control Position",
+    "searchNoResults": "No components, modals or queries match \"{search}\"",
   },
 
   // second part

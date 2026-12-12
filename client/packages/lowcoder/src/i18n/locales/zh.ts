@@ -505,6 +505,7 @@ export const zh = {
   "selectedComponents": "已选组件",
   "displayComponents": "控制显示屏",
   "lockComponents": "控制位置",
+  "searchNoResults": "没有与 \"{search}\" 匹配的组件、对话框或查询",
   },
   "bottomPanel": {
     ...en.bottomPanel,

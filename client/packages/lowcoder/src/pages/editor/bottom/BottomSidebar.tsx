@@ -60,7 +60,7 @@ const TitleRight = styled.div`
   display: flex;
   align-items: center;
 `;
-const SearchWrapper = styled.div`
+export const SearchWrapper = styled.div`
   height: 28px;
   padding: 0 16px;
   margin-bottom: 4px;
