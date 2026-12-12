@@ -169,15 +169,24 @@ describe("sortBottomResInfos", () => {
     info("responder1", RESPONDER_TYPE),
   ];
 
-  test("sorts within groups and keeps the group order of the input", () => {
+  test("sorts by name only, flat across all types", () => {
     const output = names(sortBottomResInfos(input()));
     console.log(LOG_TAG, "sortBottomResInfos", output);
-    expect(output).toEqual(["Query1", "query2", "stateA", "stateB", "transformer1", "responder1"]);
+    expect(output).toEqual(["Query1", "query2", "responder1", "stateA", "stateB", "transformer1"]);
   });
 
-  test("keeps the group order when a group is missing", () => {
-    const withoutStates = input().filter((i) => i.type !== STATE_TYPE);
-    expect(names(sortBottomResInfos(withoutStates))).toEqual(["Query1", "query2", "transformer1", "responder1"]);
+  test("interleaves the types and breaks a case-only tie by code-unit order", () => {
+    const output = sortBottomResInfos([
+      info("same", STATE_TYPE),
+      info("Same", QUERY_TYPE),
+      info("aTransformer", TRANSFORMER_TYPE),
+    ]);
+    console.log(LOG_TAG, "flat tie", output);
+    expect(output).toEqual([
+      info("aTransformer", TRANSFORMER_TYPE),
+      info("Same", QUERY_TYPE),
+      info("same", STATE_TYPE),
+    ]);
   });
 
   test("does not mutate its input", () => {

@@ -96,21 +96,12 @@ export function nextSearchCollapsedKeys(
 }
 
 /**
- * Groups are ranked by the first index at which each type appears in the input, then sorted by name inside
- * each group. The group order thus comes from `bottomResComInfoList()` itself.
+ * One flat, case-insensitive natural sort by name over all entries (queries, temporary states, transformers,
+ * data responders). The type is not used: the rows do not show it, so a grouped order would look unsorted.
+ * Returns a new array; the input is never mutated.
  */
-export function sortBottomResInfos<T extends { name: string; type: string }>(infos: T[]): T[] {
-  const groupRank = new Map<string, number>();
-  infos.forEach((info) => {
-    if (!groupRank.has(info.type)) {
-      groupRank.set(info.type, groupRank.size);
-    }
-  });
-  return [...infos].sort(
-    (a, b) =>
-      (groupRank.get(a.type) as number) - (groupRank.get(b.type) as number) ||
-      compareLeftPanelNames(a.name, b.name)
-  );
+export function sortBottomResInfos<T extends { name: string }>(infos: T[]): T[] {
+  return [...infos].sort((a, b) => compareLeftPanelNames(a.name, b.name));
 }
 
 export function filterInfosBySearch<T extends { name: string }>(infos: T[], text: string): T[] {

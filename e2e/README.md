@@ -369,7 +369,7 @@ Evidence of the bug-fix branch (2026-11-29, one machine, no result files committ
 | editor/edit-property.spec.ts | a property edit is shown, saved, survives a reload | @core | 1 |
 | editor/table-expanded-view.spec.ts | #2219: the "Configure Expanded View" modal is at least 75% of the viewport wide and stays open while a component is added to it or a property of one in it is changed | none | 3 |
 | editor/table-column-type.spec.ts | a column's new type reaches the row whose cell was edited before | none | 1 |
-| editor/left-panel-sort-search.spec.ts | #2203: the left panel's Active Components, in-App Modals and queries lists are sorted without regard to case (also inside a container; queries before temporary states, each group sorted), and one search box narrows all three, hides the sections without a match and gives the full lists back | none | 1 |
+| editor/left-panel-sort-search.spec.ts | #2203: the left panel's Active Components, in-App Modals and queries lists are sorted without regard to case (also inside a container; the queries list is one flat name sort over queries and temporary states), and one search box narrows all three, hides the sections without a match and gives the full lists back | none | 1 |
 | editor/rename-component.spec.ts | rename on canvas, in the saved app, after reload | @core | 1 |
 | editor/move-resize.spec.ts | drag and resize handle are saved | @core | 2 |
 | editor/js-query.spec.ts | a JS query written in the editor runs | @core | 1 |
