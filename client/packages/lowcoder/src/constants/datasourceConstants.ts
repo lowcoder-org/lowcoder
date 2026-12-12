@@ -35,7 +35,13 @@ export interface Datasource {
   name: string;
   type: DatasourceType;
   organizationId: string;
-  datasourceConfig: DatasourceConfigType;
+  /**
+   * `null` in a datasource list for a user who cannot manage the datasource, when withholding its stored values
+   * fails. Otherwise those values are withheld inside the config: every member of a JS plugin's config, a REST or
+   * GraphQL `body` (`null`), the headers, parameters and form body (`[]`), a SQL `extParams` (`{}`) and password
+   * (`null`), an Oracle `jdbcUrl` and an Elasticsearch `connectionString` (`null`).
+   */
+  datasourceConfig: DatasourceConfigType | null;
   // USER_CREATED(0):  user self create
   // SYSTEM_TEMPLATE(1) for example: onboard datasource, template datasource
   // SYSTEM_PREDEFINED(2) for example: rest api empty datasource

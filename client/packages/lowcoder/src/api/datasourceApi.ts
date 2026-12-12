@@ -62,7 +62,8 @@ export interface SnowflakeConfig extends Omit<SQLConfig, "port"> {
 }
 
 export interface EsConfig {
-  connectionString: string;
+  /** `null` in a datasource list for a user who cannot manage the datasource. */
+  connectionString: string | null;
   username: string;
   password: string;
   skipTls: boolean;

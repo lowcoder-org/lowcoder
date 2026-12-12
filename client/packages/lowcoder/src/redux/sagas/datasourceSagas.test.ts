@@ -7,7 +7,7 @@ import { DatasourceApi } from "api/datasourceApi";
 import { createMessage, ERROR_500, SERVER_API_TIMEOUT_ERROR } from "constants/messages";
 import { API_STATUS_CODES, ERROR_CODES } from "constants/apiConstants";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
-import { createDatasource, updateDatasource } from "redux/reduxActions/datasourceActions";
+import { createDatasource, fetchDataSourceByApp, updateDatasource } from "redux/reduxActions/datasourceActions";
 import {
   badGatewayAxiosError,
   datasourceRequest,
@@ -18,7 +18,8 @@ import {
   SECRET_MARKER,
   timeoutAxiosError,
 } from "api/datasourceFailureFixtures";
-import { createDatasourceSaga, updateDatasourceSaga } from "./datasourceSagas";
+import datasourceReducer from "redux/reducers/entitiyReducers/datasourceReducer";
+import { createDatasourceSaga, fetchDatasourceByAppSaga, updateDatasourceSaga } from "./datasourceSagas";
 
 jest.mock("lowcoder-design/src/components/GlobalInstances", () => ({
   messageInstance: { open: jest.fn(), destroy: jest.fn(), error: jest.fn() },
@@ -111,5 +112,64 @@ describe.each([
     expect(messageInstance.error).toHaveBeenCalledWith(SERVER_MESSAGE);
     expect(onError).toHaveBeenCalledTimes(1);
     expect((resolved as { status: number }).status).toBe(LITERAL_SERVER_ERROR_STATUS);
+  });
+});
+
+describe("fetchDatasourceByApp saga", () => {
+  const FETCH_LABEL = "fetch datasource by app error: ";
+  const PREVIOUS_APP_ID = "app-1";
+  const REFUSED_APP_ID = "app-2";
+  const listing = [{ datasource: datasourceRequest(), edit: true }];
+
+  /** Runs the saga against a state that the real datasource reducer updates from the saga's actions. */
+  async function navigateTo(appId: string, state: ReturnType<typeof datasourceReducer>) {
+    let current = state;
+    await runSaga(
+      {
+        dispatch: (action: any) => {
+          current = datasourceReducer(current, action);
+        },
+        getState: () => ({}),
+      },
+      fetchDatasourceByAppSaga,
+      fetchDataSourceByApp({ applicationId: appId }) as any
+    ).toPromise();
+    return current;
+  }
+
+  test.each([
+    {
+      name: "a refusal that resolves with the failure body",
+      refuse: async () => (await outcomeOfInterceptor(literalServerErrorAxiosError(SERVER_MESSAGE))).value,
+      mock: "mockResolvedValue" as const,
+      loggable: { message: SERVER_MESSAGE },
+    },
+    {
+      name: "a rejection of the request",
+      refuse: async () => (await outcomeOfInterceptor(badGatewayAxiosError())).value,
+      mock: "mockRejectedValue" as const,
+      loggable: {
+        message: createMessage(ERROR_500),
+        code: ERROR_CODES.SERVER_ERROR,
+        status: API_STATUS_CODES.SERVER_ERROR,
+        method: POST,
+        path: DATASOURCE_TEST_PATH,
+      },
+    },
+  ])("navigating from a listed application to $name leaves no datasource", async ({ refuse, mock, loggable }) => {
+    const fetchByApp = jest.spyOn(DatasourceApi, "fetchDatasourceByApp");
+    fetchByApp.mockResolvedValueOnce({ status: 200, data: { success: true, data: listing } } as never);
+    const listed = await navigateTo(PREVIOUS_APP_ID, datasourceReducer(undefined, { type: "init" } as any));
+    expect(listed.data).toEqual(listing);
+
+    fetchByApp[mock](await refuse() as never);
+    const refused = await navigateTo(REFUSED_APP_ID, listed);
+
+    console.log("[datasourceSagas] by-app state", JSON.stringify(refused.data), "logged", JSON.stringify(logError.mock.calls));
+    expect(refused.data).toEqual([]);
+    expect(refused.loadingStates.fetchingDatasources).toBe(false);
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(logError).toHaveBeenCalledWith(FETCH_LABEL, loggable);
+    expect(JSON.stringify(logError.mock.calls)).not.toContain(SECRET_MARKER);
   });
 });
