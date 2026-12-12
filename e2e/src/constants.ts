@@ -971,9 +971,12 @@ export function datasourceInfoPath(prefix: ApiRoutePrefix = API_ROUTE_PREFIXES.C
 /** The query parameter of `datasourceInfoPath`. */
 export const DATASOURCE_INFO_PARAM = "datasourceId";
 
-/** `GET /api/datasources/listByApp?appId=`: the data sources of an app's workspace that the caller may USE (deprecated route, still served). */
-export function datasourcesByAppPath(): string {
-  return `${API_PATHS.DATASOURCES}/listByApp`;
+/**
+ * `GET <prefix>/datasources/listByApp?appId=`: the data sources of an app's workspace that the caller may USE (deprecated route, still
+ * served). A signed-in non-member of the workspace gets an EMPTY list (200, not a denial); an unknown app is `NO_RESOURCE_FOUND`.
+ */
+export function datasourcesByAppPath(prefix: ApiRoutePrefix = API_ROUTE_PREFIXES.CURRENT): string {
+  return `${prefix}/datasources/listByApp`;
 }
 
 /**

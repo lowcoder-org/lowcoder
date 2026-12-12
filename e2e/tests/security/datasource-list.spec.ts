@@ -15,9 +15,9 @@ import {
   type RawAnswer,
   type RegisteredUser,
 } from "../../src/api/client";
-import { API_ERRORS, API_OK, APP_ROLES, ORG_ROLES, PRODUCTS, SNOWFLAKE_AUTH_TYPES, TAGS } from "../../src/constants";
+import { API_ERRORS, API_OK, API_ROUTE_PREFIXES, APP_ROLES, ORG_ROLES, PRODUCTS, SNOWFLAKE_AUTH_TYPES, TAGS } from "../../src/constants";
 import { generateRsaPrivateKeyPem, pemBodyProbe, snowflakeDatasourceBody } from "../../src/datasource/snowflake";
-import { postgresSecretExtParams, restSecretConfig, rowTextOf, secretMarkers, type SecretMarkers } from "../../src/datasource/secret-config";
+import { listedRows, postgresSecretExtParams, restSecretConfig, rowTextOf, secretMarkers, type SecretMarkers } from "../../src/datasource/secret-config";
 import { recordedPluginDatasource } from "../../src/dsl/recorded";
 import { expect, test } from "../../src/fixtures";
 import { AppViewPage } from "../../src/pages/AppViewPage";
@@ -46,6 +46,8 @@ const POSTGRES_NAME = "e2e-sec-list-pg";
 const REST_NAME = "e2e-sec-list-rest";
 const PLUGIN_NAME = "e2e-sec-list-plugin";
 const SNOWFLAKE_NAME = "e2e-sec-list-snowflake";
+/** An app id no app has (24 hex digits, the shape of an object id). */
+const UNKNOWN_APP_ID = "000000000000000000000000";
 const GROUP_NAME = "e2e-sec-list-group";
 const SNOWFLAKE_ACCOUNT = "e2e-account";
 const SNOWFLAKE_DATABASE = "E2E_DB";
@@ -146,7 +148,7 @@ test.describe("security: what the data source lists show a user who may only use
     expectManagerRows(await listDatasourcesRaw(a.request, a.orgId), scene, "the admin");
   });
 
-  test("SEC-R21c the app's data source list withholds the same values, and a user of another workspace is refused", securityTestDetails("SEC-R21c"), async ({ page, apiUser, actor, echo }) => {
+  test("SEC-R21c the app's data source list withholds the same values, and a user of another workspace gets an empty list", securityTestDetails("SEC-R21c"), async ({ page, apiUser, actor, echo }) => {
     const scene = await sceneWithSecrets(page, apiUser, actor, echo);
     const { a, v, seeded } = scene;
     const outsider = await actor("outsider");
@@ -158,15 +160,25 @@ test.describe("security: what the data source lists show a user who may only use
     await grantUse(a, scene.pgId, { userIds: [v.userId] });
     await grantUse(a, scene.restId, { userIds: [v.userId] });
     const answer = await listAppDatasourcesRaw(v.request, seeded.appId);
-    const denied = await listAppDatasourcesRaw(outsider.request, seeded.appId);
+    const outsiderCurrent = await listAppDatasourcesRaw(outsider.request, seeded.appId, API_ROUTE_PREFIXES.CURRENT);
+    const outsiderV1 = await listAppDatasourcesRaw(outsider.request, seeded.appId, API_ROUTE_PREFIXES.V1);
+    const unknownApp = await listAppDatasourcesRaw(v.request, UNKNOWN_APP_ID);
 
     expectAnswer(answer, ALLOWED, "the viewer's list of the app");
     rowOf(answer, scene.pgId, "the viewer's list of the app, PostgreSQL");
     rowOf(answer, scene.restId, "the viewer's list of the app, REST API");
     expectNoSecrets(answer, scene.markers, "the viewer's list of the app");
-    expectAnswer(denied, API_ERRORS.NOT_AUTHORIZED, "the list of an app of another workspace (not a member of its workspace)");
-    expectNoSecrets(denied, scene.markers, "the outsider's list of the app");
-    expect(denied.body, "and no data source name in the denial").not.toContain(POSTGRES_NAME);
+    // A signed-in non-member gets an empty list, not a denial (a 401 logged the user out of the web client), on both mounts.
+    for (const [mount, answerOf] of [["/api", outsiderCurrent], ["/api/v1", outsiderV1]] as const) {
+      expectAnswer(answerOf, ALLOWED, `the list of an app of another workspace on ${mount} answers, not a denial`);
+      expect(listedRows(answerOf), `the non-member's list on ${mount} is empty`).toEqual([]);
+      expect(rowTextOf(answerOf, scene.pgId), `${mount}: the PostgreSQL data source is not listed`).toBeUndefined();
+      expect(rowTextOf(answerOf, scene.restId), `${mount}: nor the REST API one`).toBeUndefined();
+      expectNoSecrets(answerOf, scene.markers, `the outsider's list of the app on ${mount}`);
+      expect(answerOf.body, `${mount}: no data source name`).not.toContain(POSTGRES_NAME);
+      expect(answerOf.body, `${mount}: no data source id`).not.toContain(scene.pgId);
+    }
+    expectAnswer(unknownApp, API_ERRORS.NO_RESOURCE_FOUND, "an unknown app id is still not found");
   });
 
   test("SEC-R21d the app still opens and its query still runs for the viewer, and the stored data source is unchanged", securityTestDetails("SEC-R21d"), async ({ page, apiUser, actor, echo }) => {
