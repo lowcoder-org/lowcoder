@@ -12,7 +12,7 @@ import {
   FetchDataSourceByAppActionPayload,
   FetchDatasourcePayload,
 } from "redux/reduxActions/datasourceActions";
-import { validateResponse } from "api/apiUtils";
+import { toLoggableApiError, validateResponse } from "api/apiUtils";
 import log from "loglevel";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 
@@ -97,7 +97,7 @@ export function* createDatasourceSaga(action: ReduxActionWithCallbacks<Datasourc
       action.onSuccessCallback && action.onSuccessCallback(response);
     }
   } catch (error: any) {
-    log.error("create datasource error: ", error);
+    log.error("create datasource error: ", toLoggableApiError(error));
     messageInstance.error(error.message);
     action.onErrorCallback && action.onErrorCallback(error);
   }
@@ -119,7 +119,7 @@ export function* updateDatasourceSaga(action: ReduxActionWithCallbacks<Datasourc
       action.onSuccessCallback && action.onSuccessCallback(response);
     }
   } catch (error: any) {
-    log.error("update datasource error: ", error);
+    log.error("update datasource error: ", toLoggableApiError(error));
     messageInstance.error(error.message);
     action.onErrorCallback && action.onErrorCallback(error);
   }

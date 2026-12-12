@@ -5,12 +5,13 @@ import { applyMiddleware, createStore } from "redux";
 import { composeWithDevTools } from "redux-devtools-extension/logOnlyInProduction";
 import createSagaMiddleware from "redux-saga";
 import { rootSaga } from "@lowcoder-ee/redux/sagas";
+import { DEV_TOOLS_OPTIONS } from "redux/store/devToolsSanitizer";
 import StoreRegistry from "redux/store/storeRegistry";
 
 const sagaMiddleware = createSagaMiddleware();
 const store = createStore(
   appReducer,
-  composeWithDevTools(reduxBatch, applyMiddleware(sagaMiddleware))
+  composeWithDevTools(DEV_TOOLS_OPTIONS)(reduxBatch, applyMiddleware(sagaMiddleware))
 );
 sagaMiddleware.run(rootSaga);
 StoreRegistry.registerStore(store);

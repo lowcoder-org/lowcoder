@@ -5,6 +5,8 @@ import {
   axiosConnectionAbortedCode,
   AxiosResponseWithTimer,
   doValidResponse,
+  getSafeErrorMessage,
+  toLoggableApiError,
   validateResponse,
 } from "./apiUtils";
 import { AxiosHeaders, AxiosResponse } from "axios";
@@ -18,6 +20,17 @@ import {
 } from "../constants/messages";
 import log from "loglevel";
 import { API_STATUS_CODES, ERROR_CODES } from "../constants/apiConstants";
+import {
+  badGatewayAxiosError,
+  DATASOURCE_TEST_PATH,
+  NETWORK_ERROR_CODE,
+  NETWORK_ERROR_MESSAGE,
+  noResponseAxiosError,
+  outcomeOfInterceptor,
+  SECRET_MARKER,
+  timeoutAxiosError,
+  whileOffline,
+} from "./datasourceFailureFixtures";
 
 beforeAll(() => {
   jest.spyOn(log, "error").mockImplementation(() => {});
@@ -202,4 +215,96 @@ test("doValidResponse", () => {
       config: { headers },
     })
   ).toEqual(true);
+});
+
+describe("toLoggableApiError", () => {
+  const POST = "post";
+
+  test("a timeout rejection keeps message, code, method and path only", async () => {
+    const { rejected, value } = await outcomeOfInterceptor(timeoutAxiosError());
+    const loggable = toLoggableApiError(value);
+    console.log("[toLoggableApiError] timeout", JSON.stringify(loggable));
+    expect(rejected).toBe(true);
+    expect(loggable).toEqual({
+      message: createMessage(SERVER_API_TIMEOUT_ERROR),
+      code: ERROR_CODES.REQUEST_TIMEOUT,
+      method: POST,
+      path: DATASOURCE_TEST_PATH,
+    });
+    expect(JSON.stringify(loggable)).not.toContain(SECRET_MARKER);
+  });
+
+  test("a 502 rejection adds the status and drops the query string", async () => {
+    const { rejected, value } = await outcomeOfInterceptor(badGatewayAxiosError());
+    const loggable = toLoggableApiError(value);
+    console.log("[toLoggableApiError] 502", JSON.stringify(loggable));
+    expect(rejected).toBe(true);
+    expect(loggable).toEqual({
+      message: createMessage(ERROR_500),
+      code: ERROR_CODES.SERVER_ERROR,
+      status: API_STATUS_CODES.SERVER_ERROR,
+      method: POST,
+      path: DATASOURCE_TEST_PATH,
+    });
+    expect(JSON.stringify(loggable)).not.toContain(SECRET_MARKER);
+  });
+
+  test("an offline rejection keeps the offline message", async () => {
+    const { rejected, value } = await whileOffline(() => outcomeOfInterceptor(noResponseAxiosError()));
+    const loggable = toLoggableApiError(value);
+    console.log("[toLoggableApiError] offline", JSON.stringify(loggable));
+    expect(rejected).toBe(true);
+    expect(loggable).toEqual({
+      message: createMessage(ERROR_0),
+      code: NETWORK_ERROR_CODE,
+      method: POST,
+      path: DATASOURCE_TEST_PATH,
+    });
+    expect(JSON.stringify(loggable)).not.toContain(SECRET_MARKER);
+  });
+
+  test("a plain Error and a string are reduced to their text", () => {
+    expect(toLoggableApiError(new Error("plain"))).toEqual({ message: "plain" });
+    expect(toLoggableApiError("just text")).toEqual({ message: "just text" });
+    expect(toLoggableApiError(undefined)).toEqual({ message: "undefined" });
+  });
+
+  test("an array rejection holding a secret is never turned into the message", () => {
+    const loggable = toLoggableApiError([SECRET_MARKER, { password: SECRET_MARKER }]);
+    console.log("[toLoggableApiError] array", JSON.stringify(loggable));
+    expect(loggable).toEqual({ message: createMessage(ERROR_0) });
+    expect(JSON.stringify(loggable)).not.toContain(SECRET_MARKER);
+  });
+
+  test("a null-prototype object does not throw and its content is not logged", () => {
+    const rejection = Object.assign(Object.create(null), { body: SECRET_MARKER });
+    expect(() => toLoggableApiError(rejection)).not.toThrow();
+    const loggable = toLoggableApiError(rejection);
+    expect(loggable).toEqual({ message: createMessage(ERROR_0) });
+    expect(JSON.stringify(loggable)).not.toContain(SECRET_MARKER);
+  });
+
+  test("an unresolved network error keeps its message only", async () => {
+    const { value } = await outcomeOfInterceptor(noResponseAxiosError());
+    expect(toLoggableApiError(value)).toEqual({
+      message: NETWORK_ERROR_MESSAGE,
+      code: NETWORK_ERROR_CODE,
+      method: POST,
+      path: DATASOURCE_TEST_PATH,
+    });
+  });
+});
+
+describe("getSafeErrorMessage", () => {
+  test("returns the message of a failure", () => {
+    expect(getSafeErrorMessage(new Error("bad host"))).toBe("bad host");
+  });
+
+  test("returns the fallback when there is no usable message", () => {
+    expect(getSafeErrorMessage({})).toBe(createMessage(ERROR_0));
+    expect(getSafeErrorMessage({ message: "" })).toBe(createMessage(ERROR_0));
+    expect(getSafeErrorMessage({ message: 5 })).toBe(createMessage(ERROR_0));
+    expect(getSafeErrorMessage(undefined)).toBe(createMessage(ERROR_0));
+    expect(getSafeErrorMessage(null, "custom")).toBe("custom");
+  });
 });
