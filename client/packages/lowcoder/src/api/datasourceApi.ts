@@ -23,7 +23,8 @@ export interface SQLConfig extends PreparedStatementConfig {
   port: string;
   database: string;
   username: string;
-  password: string;
+  /** `null` in a datasource list for a user who cannot manage the datasource; a form never sends `null`, an absent password keeps the stored one. */
+  password: string | null;
   usingSsl: boolean;
 }
 

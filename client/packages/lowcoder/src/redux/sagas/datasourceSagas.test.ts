@@ -1,4 +1,4 @@
-import { runSaga } from "redux-saga";
+import { runSaga, stdChannel } from "redux-saga";
 import log from "loglevel";
 import { AxiosError } from "axios";
 import { ReduxActionWithCallbacks } from "constants/reduxActionConstants";
@@ -19,7 +19,7 @@ import {
   timeoutAxiosError,
 } from "api/datasourceFailureFixtures";
 import datasourceReducer from "redux/reducers/entitiyReducers/datasourceReducer";
-import { createDatasourceSaga, fetchDatasourceByAppSaga, updateDatasourceSaga } from "./datasourceSagas";
+import { createDatasourceSaga, datasourceSagas, fetchDatasourceByAppSaga, updateDatasourceSaga } from "./datasourceSagas";
 
 jest.mock("lowcoder-design/src/components/GlobalInstances", () => ({
   messageInstance: { open: jest.fn(), destroy: jest.fn(), error: jest.fn() },
@@ -171,5 +171,83 @@ describe("fetchDatasourceByApp saga", () => {
     expect(logError).toHaveBeenCalledTimes(1);
     expect(logError).toHaveBeenCalledWith(FETCH_LABEL, loggable);
     expect(JSON.stringify(logError.mock.calls)).not.toContain(SECRET_MARKER);
+  });
+});
+
+describe("overlapping by-app listings, through the registered watchers", () => {
+  const OLDER_APP_ID = "app-older";
+  const NEWER_APP_ID = "app-newer";
+  const olderListing = [{ datasource: datasourceRequest(), edit: true }];
+
+  type Settle<T> = { resolve: (value: T) => void; reject: (reason: unknown) => void };
+
+  /** A request of the API that the test settles by hand, so that the answers arrive in the order the test chooses. */
+  function pendingRequest() {
+    const settle = {} as Settle<never>;
+    const promise = new Promise<never>((resolve, reject) => Object.assign(settle, { resolve, reject }));
+    return { promise, settle };
+  }
+
+  /** Starts the watchers on a channel that the test puts the INIT actions on; the real datasource reducer takes what they dispatch. */
+  function startWatchers() {
+    const channel = stdChannel();
+    let state = datasourceReducer(undefined, { type: "init" } as any);
+    const task = runSaga(
+      {
+        channel,
+        dispatch: (action: any) => {
+          state = datasourceReducer(state, action);
+        },
+        getState: () => ({}),
+      },
+      datasourceSagas
+    );
+    return {
+      current: () => state,
+      request: (applicationId: string) => channel.put(fetchDataSourceByApp({ applicationId })),
+      stop: () => task.cancel(),
+    };
+  }
+
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const success = (data: unknown) => ({ status: 200, data: { success: true, data } }) as never;
+
+  test("an older success that arrives after a newer failure does not repopulate the list", async () => {
+    const older = pendingRequest();
+    const newer = pendingRequest();
+    jest.spyOn(DatasourceApi, "fetchDatasourceByApp").mockReturnValueOnce(older.promise as never).mockReturnValueOnce(newer.promise as never);
+    const watchers = startWatchers();
+
+    watchers.request(OLDER_APP_ID);
+    watchers.request(NEWER_APP_ID);
+    newer.settle.reject((await outcomeOfInterceptor(badGatewayAxiosError())).value);
+    await settled();
+    expect(watchers.current().data).toEqual([]);
+    older.settle.resolve(success(olderListing));
+    await settled();
+
+    console.log("[datasourceSagas] list after the older success", JSON.stringify(watchers.current().data));
+    expect(watchers.current().data).toEqual([]);
+    watchers.stop();
+  });
+
+  test("an older failure that arrives after a newer success does not erase the list", async () => {
+    const older = pendingRequest();
+    const newer = pendingRequest();
+    jest.spyOn(DatasourceApi, "fetchDatasourceByApp").mockReturnValueOnce(older.promise as never).mockReturnValueOnce(newer.promise as never);
+    const watchers = startWatchers();
+
+    watchers.request(OLDER_APP_ID);
+    watchers.request(NEWER_APP_ID);
+    newer.settle.resolve(success(olderListing));
+    await settled();
+    expect(watchers.current().data).toEqual(olderListing);
+    older.settle.reject((await outcomeOfInterceptor(badGatewayAxiosError())).value);
+    await settled();
+
+    console.log("[datasourceSagas] list after the older failure", JSON.stringify(watchers.current().data));
+    expect(watchers.current().data).toEqual(olderListing);
+    expect(logError).not.toHaveBeenCalled();
+    watchers.stop();
   });
 });

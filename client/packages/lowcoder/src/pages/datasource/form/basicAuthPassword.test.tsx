@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { Datasource } from "constants/datasourceConstants";
 import { DatasourceType } from "constants/queryConstants";
@@ -88,13 +88,18 @@ describe("basic-auth password inputs", () => {
     expect(sentConfig("restApi").authConfig.password).toBe(TYPED_PASSWORD);
   });
 
-  test("GraphQL: masked, and still sends what was typed", () => {
+  // Known gap, reported and not fixed here: useDatasourceForm builds the GraphQL authConfig from the type and authId only, while the
+  // GraphQL connector reads the username and password of its BasicAuthConfig. This test records what the form really sends.
+  test("GraphQL: masked; the typed password is sent at datasourceConfig.password, not in authConfig", () => {
     const { container } = render(<GraphqlHarness />);
     const input = passwordInput(container);
     console.log("[basicAuthPassword] GraphQL input type", input.type);
     expect(input).toHaveAttribute("type", "password");
     fireEvent.change(input, { target: { value: TYPED_PASSWORD } });
-    expect(sentConfig("graphql").password).toBe(TYPED_PASSWORD);
+    const config = sentConfig("graphql");
+    console.log("[basicAuthPassword] GraphQL sent", JSON.stringify({ authConfig: config.authConfig, password: config.password }));
+    expect(config.password).toBe(TYPED_PASSWORD);
+    expect(config.authConfig).toEqual({ type: BASIC_AUTH, authId: undefined });
   });
 
   test("plugin: masked, and still sends what was typed", () => {
@@ -116,11 +121,13 @@ describe("Elasticsearch connection string", () => {
     expect(input.placeholder).toMatch(/^https?:\/\//);
   });
 
-  test("the label's help says to use the username and password fields", async () => {
-    render(<EsHarness />);
-    await act(async () => {
-      fireEvent.mouseEnter(screen.getByText("Host"));
-    });
-    expect(await screen.findByText(CONNECTION_STRING_HELP)).toBeInTheDocument();
+  test("the credentials hint is visible below the connection string field without hovering", () => {
+    const { container } = render(<EsHarness />);
+    const hint = screen.getByText(CONNECTION_STRING_HELP);
+    console.log("[basicAuthPassword] ES hint text", hint.textContent);
+    expect(hint).toBeVisible();
+    const field = container.querySelector("input#connectionString")!;
+    // the hint follows the input in the document: it is rendered below the field, not in the label
+    expect(field.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

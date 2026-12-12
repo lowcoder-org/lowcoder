@@ -1,11 +1,13 @@
 import "@testing-library/jest-dom";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import Form from "antd/es/form";
 import React from "react";
+import { getSafeErrorMessage } from "api/apiUtils";
 import { SECRET_MARKER, timeoutAxiosError } from "api/datasourceFailureFixtures";
 import { loadComps } from "comps/index-test";
 import { trans } from "i18n";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
-import { CreateForm } from "./createForm";
+import { CreateForm, getFormErrorMessage } from "./createForm";
 
 jest.mock("lowcoder-design/src/components/GlobalInstances", () => ({
   messageInstance: { open: jest.fn(), destroy: jest.fn(), error: jest.fn(), success: jest.fn() },
@@ -55,5 +57,55 @@ describe("generating a form when onCreate fails", () => {
     expect(onCreate).toHaveBeenCalledTimes(1);
     expect(messageInstance.error).toHaveBeenCalledWith(failure.message);
     expect(JSON.stringify((messageInstance.error as jest.Mock).mock.calls)).not.toContain(SECRET_MARKER);
+  });
+});
+
+/** What antd's validateFields rejects with: the values, the invalid fields with their messages, and no `message`. */
+function antdValidationRejection(errors: string[]) {
+  return { values: {}, errorFields: [{ name: ["columns", "id", "compType"], errors }], outOfDate: false };
+}
+
+describe("generating a form when the validation fails", () => {
+  /** Makes the form of CreateForm reject validateFields with `rejection`, as antd does for a failed rule. */
+  function rejectValidationWith(rejection: unknown) {
+    const realUseForm = Form.useForm;
+    jest.spyOn(Form, "useForm").mockImplementation(((...args: Parameters<typeof realUseForm>) => {
+      const [form] = realUseForm(...args);
+      form.validateFields = jest.fn().mockRejectedValue(rejection);
+      return [form];
+    }) as typeof realUseForm);
+  }
+
+  async function generateForm() {
+    render(<CreateForm onCreate={jest.fn()} />);
+    fireEvent.mouseDown(screen.getByText(trans("formComp.openDialogButton")));
+    fireEvent.click(await screen.findByRole("button", { name: trans("formComp.generateForm") }));
+    await waitFor(() => expect(messageInstance.error).toHaveBeenCalledTimes(1));
+    console.log("[createForm.errorNotice] validation notification", JSON.stringify((messageInstance.error as jest.Mock).mock.calls));
+  }
+
+  test("the notification shows the first validation message of the invalid field", async () => {
+    rejectValidationWith(antdValidationRejection(["Pick a component type", "second message"]));
+    await generateForm();
+    expect(messageInstance.error).toHaveBeenCalledWith("Pick a component type");
+  });
+
+  test("the notification shows the form fallback when the invalid field has no message", async () => {
+    rejectValidationWith(antdValidationRejection([]));
+    await generateForm();
+    expect(messageInstance.error).toHaveBeenCalledWith(trans("formComp.notValidForm"));
+  });
+});
+
+describe("getFormErrorMessage", () => {
+  test.each([
+    ["a validation message", antdValidationRejection(["first", "second"]), "first"],
+    ["an empty validation message", antdValidationRejection([""]), trans("formComp.notValidForm")],
+    ["no invalid field at all", { errorFields: [] }, trans("formComp.notValidForm")],
+    ["a failure with a message", new Error("onCreate failed"), "onCreate failed"],
+    ["a failure without a message", {}, getSafeErrorMessage({})],
+    ["nothing", undefined, getSafeErrorMessage(undefined)],
+  ])("%s", (_name, failure, expected) => {
+    expect(getFormErrorMessage(failure)).toBe(expected);
   });
 });

@@ -13,6 +13,7 @@ import {
   timeoutAxiosError,
 } from "api/datasourceFailureFixtures";
 import { ReduxAction } from "constants/reduxActionConstants";
+import { defaultCurrentUser } from "constants/userConstants";
 import { DatasourceInfo } from "api/datasourceApi";
 import { Datasource } from "constants/datasourceConstants";
 import { AppState } from "redux/reducers";
@@ -21,6 +22,9 @@ import { fetchApiKeysSuccess } from "redux/reduxActions/userActions";
 import {
   API_KEY_IDS,
   ConnectionWithTokens,
+  CURRENT_USER_ID,
+  CURRENT_USER_PROVIDER,
+  CurrentUserAnswer,
   DATASOURCE_IDS,
   DEV_TOOLS_SECRET,
   ENVIRONMENT_IDS,
@@ -33,10 +37,12 @@ import {
   PROFILE_USER_ID,
   SAVED_DATASOURCE_ID,
   apiKeys,
+  currentUserAnswer,
   datasourceInfos,
   environments,
   homeAnswer,
   homeOrgNpmRegistries,
+  initialAppState,
   profileUser,
   savedDatasource,
   setNpmRegistriesSuccess,
@@ -162,10 +168,35 @@ describe("the DevTools records of the success actions, through the real store", 
     return mockDevTools.recorded[count];
   }
 
-  test("the monitor recorded the initial state first, without an action", () => {
+  test("the monitor recorded the initial state first, without an action, with the reducers' initial values in it", () => {
     const [init] = mockDevTools.recorded;
     expect(init.action).toBeUndefined();
-    expect(init.state).toEqual(sanitizeDevToolsState(init.state));
+    // a record of `{ state: undefined }` would pass a comparison of the state with its own sanitized copy
+    const state = init.state as AppState;
+    expect(state.ui.users.currentUser.name).toBe(defaultCurrentUser.name);
+    expect(state.ui.users.currentUser.uiLanguage).toBe(defaultCurrentUser.uiLanguage);
+    expect(state).toEqual(initialAppState());
+  });
+
+  test("current user: the OAuth access token of userAuth.jwt is redacted in the action and in the state record, the store and the action keep it", () => {
+    // `getCurrentUserSaga` dispatches the answer of `/users/currentUser` with the language added
+    const answer = currentUserAnswer();
+    const action: ReduxAction<CurrentUserAnswer> = {
+      type: ReduxActionTypes.FETCH_CURRENT_USER_SUCCESS,
+      payload: { ...answer, uiLanguage: "de" },
+    };
+    const record = dispatchRecorded(action);
+    console.log("[store.devTools] current user record", JSON.stringify(record));
+    const recordedAction = record.action as ReduxAction<CurrentUserAnswer>;
+    expect(recordedAction.payload.userAuth).toEqual({ jwt: REDACTED_VALUE, provider: CURRENT_USER_PROVIDER });
+    expect(recordedAction.payload.id).toBe(CURRENT_USER_ID);
+    const recordedUser = (record.state as AppState).ui.users.currentUser as CurrentUserAnswer;
+    expect(recordedUser.id).toBe(CURRENT_USER_ID);
+    expect(recordedUser.uiLanguage).toBe("de");
+    expect(recordedUser.userAuth).toEqual({ jwt: REDACTED_VALUE, provider: CURRENT_USER_PROVIDER });
+    NO_SECRET(record);
+    expect(action.payload.userAuth.jwt).toContain(DEV_TOOLS_SECRET);
+    expect((reduxStore.getState().ui.users.currentUser as CurrentUserAnswer).userAuth.jwt).toContain(DEV_TOOLS_SECRET);
   });
 
   test("home data, registry save, unrelated action: every first record shows the new record with its credentials redacted, the store and the action keep them", () => {
