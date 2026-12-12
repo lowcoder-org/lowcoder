@@ -111,16 +111,29 @@ public class DatasourceApiServiceImpl implements DatasourceApiService {
     }
 
     /**
-     * The datasources of the application's organization the visitor may use: {@link #listOrgDataSources} of the application's
-     * organization, so the same organization membership check and the same NOT_AUTHORIZED for a visitor who is not a member
-     * (no application permission is checked). An unknown application id is NO_RESOURCE_FOUND (from
-     * {@code ApplicationService.findById}); the id of an existing application of an organization the visitor does not belong
-     * to is NOT_AUTHORIZED, so a caller can tell the two apart, without any datasource having been read.
+     * The datasources of the application's organization the visitor may use, for a visitor who is a member of that organization
+     * (any role). A visitor who is not a member gets an EMPTY list, not an error: NOT_AUTHORIZED is HTTP 401, which the web
+     * client takes for an expired session and logs the user out, and a different answer for an existing foreign application id
+     * and one that does not exist would be an existence oracle; no datasource is read for a non-member. An unknown application
+     * id is NO_RESOURCE_FOUND (HTTP 500, from {@code ApplicationService.findById}, as before NEW-132). Limits: an unknown
+     * application id is still told apart from an existing foreign one (NO_RESOURCE_FOUND versus an empty list), as it was before;
+     * the membership is the stored one, whatever the organization's state; a member sees only the datasources they may use.
+     * {@link #listOrgDataSources} keeps NOT_AUTHORIZED for a non-member.
      */
     @Override
     public Flux<DatasourceView> listAppDataSources(String appId, String name, String type) {
         return applicationService.findById(appId)
-                .flatMapMany(application -> listOrgDataSources(application.getOrganizationId(), name, type));
+                .flatMapMany(application -> isVisitorMemberOf(application.getOrganizationId())
+                        .flatMapMany(member -> member
+                                ? listUsableDataSourcesOfOrg(application.getOrganizationId(), name, type)
+                                : Flux.<DatasourceView>empty()));
+    }
+
+    /** Whether the signed-in visitor is a stored member of the organization, any role (no error for a non-member). */
+    private Mono<Boolean> isVisitorMemberOf(String orgId) {
+        return sessionUserService.getVisitorId()
+                .flatMap(visitorId -> orgMemberService.getOrgMember(orgId, visitorId))
+                .hasElement();
     }
 
     /**

@@ -500,33 +500,51 @@ class DatasourceApiServiceImplTest {
     }
 
     /**
-     * P3, S4: the application listing refuses a visitor who is not a member of the application's organization with the same
-     * NOT_AUTHORIZED as the organization listing, although they hold USE on d1; no datasource is read.
+     * P3, S4 (review 2): the application listing answers a visitor who is not a member of the application's organization with
+     * an EMPTY list, not an error (NOT_AUTHORIZED is HTTP 401, which the web client takes for an expired session), although
+     * they hold USE on d1; no datasource and no permission is read.
      */
     @Test
-    void listAppDataSources_aNonMemberIsNotAuthorized_andNoDatasourceIsRead() {
+    void listAppDataSources_aNonMemberGetsAnEmptyList_andNoDatasourceIsRead() {
         stubOrgMembership(false);
         stubOrgListing(Map.of("d1", ResourceRole.VIEWER), true);
         when(applicationService.findById(APP_ID))
                 .thenReturn(Mono.just(Application.builder().id(APP_ID).organizationId(ORG_ID).build()));
 
-        StepVerifier.create(service.listAppDataSources(APP_ID, null, null))
-                .expectErrorSatisfies(error -> assertBizError(error, BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED")).verify();
+        StepVerifier.create(service.listAppDataSources(APP_ID, null, null).collectList())
+                .assertNext(views -> assertThat(views).isEmpty())
+                .verifyComplete();
 
         verify(datasourceService, never()).getByOrgId(any());
-        say("listAppDataSources: a non-member holding USE on d1 is refused, no datasource read");
+        verify(resourcePermissionService, never()).getMaxMatchingPermission(any(), anyCollection(), any());
+        say("listAppDataSources: a non-member holding USE on d1 gets an empty list, no datasource read");
+    }
+
+    /** A member of the application's organization gets the USE-filtered list: d1 (OWNER) and d2 (VIEWER) are listed, d3 without permission is not. */
+    @Test
+    void listAppDataSources_aMemberGetsTheUseFilteredList() {
+        stubOrgMembership(true);
+        stubOrgListing(Map.of("d1", ResourceRole.OWNER, "d2", ResourceRole.VIEWER));
+        when(applicationService.findById(APP_ID))
+                .thenReturn(Mono.just(Application.builder().id(APP_ID).organizationId(ORG_ID).build()));
+
+        StepVerifier.create(service.listAppDataSources(APP_ID, null, null).collectList())
+                .assertNext(views -> assertThat(views).extracting(view -> view.datasource().getId())
+                        .containsExactlyInAnyOrder("d1", "d2"))
+                .verifyComplete();
+        say("listAppDataSources: a member gets the USE-filtered list");
     }
 
     /**
-     * Catches the application listing using the wrong organization, or answering the three application cases differently
-     * from production: the datasources of the application's organization are listed (with the same permission filter); an
-     * unknown application is NO_RESOURCE_FOUND (the real {@code ApplicationServiceImpl.findById}, over a repository that finds
-     * nothing), no membership check and no datasource read; an existing application of an organization the visitor does not
-     * belong to is NOT_AUTHORIZED, so a caller can tell an existing foreign application id from an unknown one without
-     * reading any datasource (limit: that distinction is the production behavior, pinned here, not prevented).
+     * Catches the application listing using the wrong organization, or answering the application cases differently from
+     * production: the datasources of the application's organization are listed (with the same permission filter); an unknown
+     * application is NO_RESOURCE_FOUND (the real {@code ApplicationServiceImpl.findById}, over a repository that finds
+     * nothing, HTTP 500, as before NEW-132), with no membership check and no datasource read; an existing application of an
+     * organization the visitor does not belong to is an empty list, no datasource read (limit: an unknown id is still told
+     * apart from an existing foreign one, as it was before; that is the production behavior, pinned here, not prevented).
      */
     @Test
-    void listAppDataSources_listsTheApplicationsOrganization_unknownIsNoResourceFound_foreignIsNotAuthorized() {
+    void listAppDataSources_listsTheApplicationsOrganization_unknownIsNoResourceFound_foreignIsEmpty() {
         ApplicationRepository applicationRepository = mock(ApplicationRepository.class);
         ApplicationServiceImpl productionApplicationService = new ApplicationServiceImpl(mock(MongoUpsertHelper.class),
                 mock(ResourcePermissionService.class), applicationRepository, mock(UserRepository.class), mock(ApplicationRecordService.class));
@@ -547,10 +565,11 @@ class DatasourceApiServiceImplTest {
 
         StepVerifier.create(service.listAppDataSources(UNKNOWN_APP_ID, null, null))
                 .expectErrorSatisfies(error -> assertBizError(error, BizError.NO_RESOURCE_FOUND, "CANT_FIND_APPLICATION")).verify();
-        StepVerifier.create(service.listAppDataSources(FOREIGN_APP_ID, null, null))
-                .expectErrorSatisfies(error -> assertBizError(error, BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED")).verify();
+        StepVerifier.create(service.listAppDataSources(FOREIGN_APP_ID, null, null).collectList())
+                .assertNext(views -> assertThat(views).isEmpty())
+                .verifyComplete();
         verify(datasourceService, times(1)).getByOrgId(any());
-        say("listAppDataSources: application org listed; unknown application -> NO_RESOURCE_FOUND; foreign application -> NOT_AUTHORIZED; no extra datasource read");
+        say("listAppDataSources: application org listed; unknown application -> NO_RESOURCE_FOUND; foreign application -> empty list; no extra datasource read");
     }
 
     // ------------------------------------------------------------------ P4: a list answer for a visitor who may not manage
