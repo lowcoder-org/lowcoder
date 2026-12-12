@@ -2,30 +2,124 @@ import { Action } from "redux";
 import { REDACTED_VALUE } from "constants/apiConstants";
 import { ReduxActionTypes } from "constants/reduxActionConstants";
 
-/** The actions whose payload is a datasource request, so `datasourceConfig` holds the form's secrets. */
-export const SECRET_DATASOURCE_ACTION_TYPES: ReadonlySet<string> = new Set<string>([
-  ReduxActionTypes.CREATE_DATASOURCE_INIT,
-  ReduxActionTypes.UPDATE_DATASOURCE_INIT,
-]);
+/** Marks "every element of the array at this point" in a redaction path. */
+const EACH = Symbol("each");
+type RedactionPath = ReadonlyArray<string | typeof EACH>;
+type PayloadRedaction = (payload: unknown) => unknown;
 
-type DatasourceRequestAction = Action & { payload: { datasourceConfig: unknown } };
+/** The `key` of the organization setting that holds the npm registries (`AdvancedSetting` saves through it). */
+const NPM_REGISTRIES = "npmRegistries";
 
-function isDatasourceRequestAction(action: Action): action is DatasourceRequestAction {
-  const { payload } = action as { payload?: unknown };
-  return typeof payload === "object" && payload !== null && "datasourceConfig" in payload;
+const DATASOURCE_CONFIG = "datasourceConfig";
+const NPM_CREDENTIALS_PATH: RedactionPath = [EACH, "registry", "auth", "credentials"];
+const API_KEY_TOKEN_PATH: RedactionPath = [EACH, "token"];
+const CONNECTION_TOKENS_PATH: RedactionPath = ["connections", EACH, "tokens"];
+const DATASOURCE_INFO_CONFIG_PATH: RedactionPath = [EACH, "datasource", DATASOURCE_CONFIG];
+const ENVIRONMENT_KEY_PATH: RedactionPath = [EACH, "environmentApikey"];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /**
- * The Redux DevTools `actionSanitizer`: returns a copy of the two datasource `*_INIT` actions with `datasourceConfig`
- * replaced by REDACTED_VALUE; any other action is returned as is. It never mutates the action, which the saga sends.
- * Limits: covers these two types only; the state is not sanitized (no reducer stores them); whether the browser
- * extension applies it in production log-only mode is checked by hand, not by tests.
+ * A copy of `value` with the leaf at `path` set to REDACTED_VALUE. Only the objects and arrays on the way to a leaf are
+ * copied; anything off the path, and every branch whose path does not exist, is returned by identity (a value that holds
+ * no leaf comes back as the same object). The input is never written to.
  */
-export function sanitizeDevToolsAction<A extends Action>(action: A): A {
-  if (SECRET_DATASOURCE_ACTION_TYPES.has(action.type) && isDatasourceRequestAction(action)) {
-    return { ...action, payload: { ...action.payload, datasourceConfig: REDACTED_VALUE } };
+function redactPath(value: unknown, path: RedactionPath): unknown {
+  if (path.length === 0) {
+    return REDACTED_VALUE;
   }
-  return action;
+  const [head, ...rest] = path;
+  if (head === EACH) {
+    if (!Array.isArray(value)) {
+      return value;
+    }
+    const items = value.map((item) => redactPath(item, rest));
+    return items.every((item, index) => item === value[index]) ? value : items;
+  }
+  if (!isRecord(value) || !(head in value)) {
+    return value;
+  }
+  const child = redactPath(value[head], rest);
+  return child === value[head] ? value : { ...value, [head]: child };
 }
 
-export const DEV_TOOLS_OPTIONS = { actionSanitizer: sanitizeDevToolsAction };
+function redactPaths(value: unknown, paths: ReadonlyArray<RedactionPath>): unknown {
+  return paths.reduce(redactPath, value);
+}
+
+const redacting =
+  (...paths: RedactionPath[]): PayloadRedaction =>
+  (payload) =>
+    redactPaths(payload, paths);
+
+/** `SET_COMMON_SETTING` carries any organization setting; only the npm registries hold credentials. */
+const redactingSettingRequest: PayloadRedaction = (payload) =>
+  isRecord(payload) && isRecord(payload.data) && payload.data.key === NPM_REGISTRIES
+    ? redactPath(payload, ["data", "value", ...NPM_CREDENTIALS_PATH])
+    : payload;
+
+/**
+ * The credential-carrying actions and the payload leaves the DevTools copy redacts. The twelve types are the two
+ * datasource `*_INIT` requests and the ten `*_SUCCESS` answers that put a credential into the payload.
+ */
+export const DEV_TOOLS_REDACTIONS: Readonly<Record<string, PayloadRedaction>> = {
+  [ReduxActionTypes.CREATE_DATASOURCE_INIT]: redacting([DATASOURCE_CONFIG]),
+  [ReduxActionTypes.UPDATE_DATASOURCE_INIT]: redacting([DATASOURCE_CONFIG]),
+  [ReduxActionTypes.FETCH_DATASOURCE_SUCCESS]: redacting(DATASOURCE_INFO_CONFIG_PATH),
+  [ReduxActionTypes.CREATE_DATASOURCE_SUCCESS]: redacting([DATASOURCE_CONFIG]),
+  [ReduxActionTypes.UPDATE_DATASOURCE_SUCCESS]: redacting([DATASOURCE_CONFIG]),
+  [ReduxActionTypes.FETCH_ENVIRONMENTS_SUCCESS]: redacting(ENVIRONMENT_KEY_PATH),
+  [ReduxActionTypes.FETCH_COMMON_SETTING_SUCCESS]: redacting(["data", NPM_REGISTRIES, ...NPM_CREDENTIALS_PATH]),
+  [ReduxActionTypes.SET_COMMON_SETTING]: redactingSettingRequest,
+  [ReduxActionTypes.SET_COMMON_SETTING_SUCCESS]: redacting([NPM_REGISTRIES, ...NPM_CREDENTIALS_PATH]),
+  [ReduxActionTypes.FETCH_HOME_DATA_SUCCESS]: redacting(
+    ["user", "apiKeysList", ...API_KEY_TOKEN_PATH],
+    ["user", "apiKeys", ...API_KEY_TOKEN_PATH],
+    ["user", "passwordResetToken"],
+    ["user", ...CONNECTION_TOKENS_PATH],
+    ["organization", "commonSettings", NPM_REGISTRIES, ...NPM_CREDENTIALS_PATH]
+  ),
+  [ReduxActionTypes.FETCH_USER_DETAILS_SUCCESS]: redacting(CONNECTION_TOKENS_PATH),
+  [ReduxActionTypes.FETCH_API_KEYS_SUCCESS]: redacting(API_KEY_TOKEN_PATH),
+};
+
+/** The state leaves that hold a credential (one per reducer that keeps it), as paths from the root state. */
+const STATE_REDACTION_PATHS: ReadonlyArray<RedactionPath> = [
+  ["entities", "datasource", "data", ...DATASOURCE_INFO_CONFIG_PATH],
+  ["ui", "enterprise", "environments", ...ENVIRONMENT_KEY_PATH],
+  ["ui", "commonSettings", "settings", NPM_REGISTRIES, ...NPM_CREDENTIALS_PATH],
+  ["ui", "application", "homeOrg", "commonSettings", NPM_REGISTRIES, ...NPM_CREDENTIALS_PATH],
+  ["ui", "users", "user", ...CONNECTION_TOKENS_PATH],
+  ["ui", "users", "apiKeys", ...API_KEY_TOKEN_PATH],
+];
+
+/**
+ * The Redux DevTools `actionSanitizer`: for the twelve types of DEV_TOOLS_REDACTIONS it returns a copy whose payload
+ * has the credential leaves replaced by REDACTED_VALUE; any other action, and an action without a credential at the
+ * path, is returned as is. Siblings, ids and the callbacks of the `*_INIT` actions stay. It never mutates the action,
+ * which the sagas and reducers receive.
+ * Limits: query and app DSL slices, React component/context state and the browser's Network tab are not covered; the
+ * sanitizers travel inside `connect(config)`, so what the extension itself receives in production log-only mode is
+ * checked by hand (C7), not by tests.
+ */
+export function sanitizeDevToolsAction<A extends Action>(action: A): A {
+  if (!Object.prototype.hasOwnProperty.call(DEV_TOOLS_REDACTIONS, action.type)) {
+    return action;
+  }
+  const { payload } = action as { payload?: unknown };
+  const redacted = DEV_TOOLS_REDACTIONS[action.type](payload);
+  return redacted === payload ? action : { ...action, payload: redacted };
+}
+
+/**
+ * The Redux DevTools `stateSanitizer`: a copy of the state with the six credential leaves of STATE_REDACTION_PATHS set
+ * to REDACTED_VALUE; slices without such a leaf are returned by identity. It never mutates the state, which the
+ * store and the components read.
+ */
+export function sanitizeDevToolsState<S>(state: S): S {
+  return redactPaths(state, STATE_REDACTION_PATHS) as S;
+}
+
+export const DEV_TOOLS_OPTIONS = { actionSanitizer: sanitizeDevToolsAction, stateSanitizer: sanitizeDevToolsState };
