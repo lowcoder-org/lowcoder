@@ -38,4 +38,15 @@ export class ProfileModal {
     await this.passwordFields.nth(1).fill(newPassword);
     await this.passwordFields.nth(2).fill(confirmation);
   }
+
+  /** The "Set Password" action of the password card of an account that has none (a provider-only account). */
+  get setPasswordButton(): Locator {
+    return this.page.getByText("Set Password", { exact: true }).first();
+  }
+
+  /** The two fields of "Set Password": the new password and its confirmation (in this order). */
+  async fillFirstPassword(password: string, confirmation: string = password): Promise<void> {
+    await this.passwordFields.nth(0).fill(password);
+    await this.passwordFields.nth(1).fill(confirmation);
+  }
 }

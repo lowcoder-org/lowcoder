@@ -13,6 +13,11 @@ import {
   API_KEYS_LIST_PATH,
   BUNDLE_RECYCLE_LIST_PATH,
   datasourcesByOrgPath,
+  API_ROUTE_PREFIXES,
+  APPLICATION_HOME_PATH,
+  DATASOURCE_INFO_PARAM,
+  datasourceInfoPath,
+  datasourcesByAppPath,
   publicToMarketplacePath,
   bundleAddAppPath,
   bundleElementsPath,
@@ -186,5 +191,13 @@ test.describe("security constants", () => {
     expect(datasourcesByOrgPath()).toBe("/api/datasources/listByOrg");
     expect(BUNDLE_RECYCLE_LIST_PATH, "equals the recycle builder with the segment list").toBe(bundleRecyclePath("list"));
     expect(API_KEYS_LIST_PATH).toBe(`${API_PATHS.API_KEYS}s`);
+  });
+  test("the data source secret path helpers build the routes of both route families", () => {
+    expect(datasourceInfoPath(), "the current family is the default").toBe("/api/datasources/info");
+    expect(datasourceInfoPath(API_ROUTE_PREFIXES.V1)).toBe("/api/v1/datasources/info");
+    expect(DATASOURCE_INFO_PARAM).toBe("datasourceId");
+    expect(datasourcesByAppPath()).toBe("/api/datasources/listByApp");
+    expect(APPLICATION_HOME_PATH).toBe("/api/applications/home");
+    expect(Object.values(API_ROUTE_PREFIXES), "the two families").toEqual(["/api", "/api/v1"]);
   });
 });

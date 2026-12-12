@@ -588,6 +588,8 @@ export const API_ERRORS = {
   APPLICATION_AND_ORG_NOT_MATCH: { status: 400, code: 5309 }, // :66
   DATASOURCE_NOT_FOUND: { status: 500, code: 5500 }, // :69
   DATASOURCE_AND_APP_ORG_NOT_MATCH: { status: 500, code: 5510 }, // :80
+  /** A data source config the connector's validation refuses (`BizError.java`, VERBOSE: the message carries the reason, localized); answered on create, update and test without any connection. */
+  INVALID_DATASOURCE_CONFIGURATION: { status: 400, code: 5501 },
   USER_NOT_SIGNED_IN: { status: 401, code: 5600 }, // :85
   /** An upload above the configured limit (`avatarMaxSizeInKb`, 300; read in the code, not measured: 3.0.0 accepts it). */
   PAYLOAD_TOO_LARGE: { status: 413, code: 5700 },
@@ -948,3 +950,51 @@ export const FILTER_RULE_LABELS = {
   LABEL: "Filter Rule",
   ADD: "Add",
 } as const;
+
+// ---------------------------------------------------------------------------------------------------------------
+// Constants of the data source secret tests (tests/security/datasource-*.spec.ts, datasource/snowflake-form.spec.ts,
+// datasource/datasource-secret-errors.spec.ts, account/password-set.spec.ts)
+// ---------------------------------------------------------------------------------------------------------------
+
+/**
+ * The two route families the data source controller answers (`@RequestMapping(value = {Url.DATASOURCE_URL, NewUrl.DATASOURCE_URL})`
+ * in `DatasourceEndpoints.java`: `Url` is `/api/v1/...`, `NewUrl` is `/api/...`). Both reach the same code.
+ */
+export const API_ROUTE_PREFIXES = { CURRENT: "/api", V1: "/api/v1" } as const;
+export type ApiRoutePrefix = (typeof API_ROUTE_PREFIXES)[keyof typeof API_ROUTE_PREFIXES];
+
+/** `GET <prefix>/datasources/info?datasourceId=`: the pool statistics of ONE data source, for a visitor who may manage it (`DatasourceEndpoints.info`). */
+export function datasourceInfoPath(prefix: ApiRoutePrefix = API_ROUTE_PREFIXES.CURRENT): string {
+  return `${prefix}/datasources/info`;
+}
+
+/** The query parameter of `datasourceInfoPath`. */
+export const DATASOURCE_INFO_PARAM = "datasourceId";
+
+/** `GET /api/datasources/listByApp?appId=`: the data sources of an app's workspace that the caller may USE (deprecated route, still served). */
+export function datasourcesByAppPath(): string {
+  return `${API_PATHS.DATASOURCES}/listByApp`;
+}
+
+/**
+ * The only members of one pool entry of the info answer (`ClientBasedConnectionPool.info`): `connections` (the four counters)
+ * and `datasource` (an allow-list of the pool's data-source properties: `INFO_DATASOURCE_PROPERTIES`).
+ */
+export const DATASOURCE_INFO_ENTRY_KEYS = ["connections", "datasource"] as const;
+export const DATASOURCE_INFO_CONNECTION_KEYS = ["active", "idle", "total", "waiting"] as const;
+export const DATASOURCE_INFO_TARGET_KEYS = ["db", "role", "schema", "warehouse"] as const;
+
+/** `GET /api/applications/home`: the visitor's current workspace and its apps (`UserHomepageView`; `data.organization.commonSettings`). */
+export const APPLICATION_HOME_PATH = `${API_PATHS.APPLICATIONS}/home`;
+
+/** The member of the JSON body of `POST /api/users/password` that carries the new password (`UserEndpoints.SetPasswordRequest`). */
+export const USER_SET_PASSWORD_BODY_FIELD = "password";
+
+/** The request header the server reads the language of its messages from (`GlobalContextFilter`: `getLocaleContext()`). */
+export const ACCEPT_LANGUAGE_HEADER = "Accept-Language";
+
+/** Type id of the Snowflake data source (`datasourceFormRegistry.tsx`, `SnowflakeConnector`). */
+export const SNOWFLAKE_DATASOURCE_TYPE = "snowflake";
+/** `SnowflakeAuthType` as the server reports it (`authType` of the data source config). */
+export const SNOWFLAKE_AUTH_TYPES = { PASSWORD: "PASSWORD", KEY_PAIR: "KEY_PAIR" } as const;
+export type SnowflakeAuthTypeName = (typeof SNOWFLAKE_AUTH_TYPES)[keyof typeof SNOWFLAKE_AUTH_TYPES];

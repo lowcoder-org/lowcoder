@@ -1,5 +1,6 @@
 import { API_PATHS, datasourcePath } from "../../src/constants";
 import { expect, test } from "../../src/fixtures";
+import { captureConsole } from "../../src/datasource/console-capture";
 import { DatasourcePage } from "../../src/pages/DatasourcePage";
 
 /** The data source page object against stub pages served by a route: no data source is created. */
@@ -61,5 +62,47 @@ test.describe("DatasourcePage forms", () => {
     await datasources.openNewForm("smtp");
 
     expect(await datasources.saveNew(), "the answer of the POST").toEqual({ status: 200, code: 1, id: STUB_ID });
+  });
+  test("field, saveButton, testConnectionButton and notices find the form's parts", async ({ page }) => {
+    await page.setContent(
+      '<input id="privateKey" value="k"><input id="password" type="password"><button>Save</button><button>Test Connection</button><div class="ant-message-notice-content">first</div><div class="ant-message-notice-content">second</div><div>not a notice</div>',
+    );
+    const datasources = new DatasourcePage(page);
+
+    await expect(datasources.field("privateKey")).toHaveValue("k");
+    await expect(datasources.field("password"), "the field id is its name").toHaveAttribute("type", "password");
+    await expect(datasources.saveButton).toHaveCount(1);
+    await expect(datasources.testConnectionButton).toHaveCount(1);
+    await expect(datasources.notices).toHaveText(["first", "second"]);
+  });
+
+  test("fillSnowflakeCommon fills the name, account, database and user name fields", async ({ page }) => {
+    await page.setContent('<input id="name"><input id="host"><input id="database"><input id="username">');
+    const datasources = new DatasourcePage(page);
+
+    await datasources.fillSnowflakeCommon({ name: "sf-name", host: "acct-1", database: "db1", username: "user1" });
+
+    await expect(datasources.nameInput).toHaveValue("sf-name");
+    await expect(datasources.field("host")).toHaveValue("acct-1");
+    await expect(datasources.field("database")).toHaveValue("db1");
+    await expect(datasources.field("username")).toHaveValue("user1");
+  });
+
+  test("captureConsole reads, in a real page, the members of a circular error that console.error prints as an object", async ({ page }) => {
+    const hidden = "hidden-in-the-request-body";
+    await page.route("**/e2e-console-capture", (route) => route.fulfill({ contentType: "text/html", body: "<p>log</p>" }));
+    await page.goto("/e2e-console-capture");
+    const capture = captureConsole(page);
+    expect(await capture.includes(hidden), "before: nothing logged").toBe(false);
+
+    await page.evaluate((secret) => {
+      const failure = new Error("Request failed with status code 502") as Error & { config?: unknown; request?: unknown };
+      failure.config = { data: JSON.stringify({ datasourceConfig: { password: secret } }) };
+      failure.request = { failure };
+      console.error("create datasource error: ", failure);
+    }, hidden);
+
+    await expect.poll(() => capture.includes(hidden), "after: the secret inside the circular object is found").toBe(true);
+    expect(await capture.includes("Request failed with status code 502"), "and so is the message").toBe(true);
   });
 });
