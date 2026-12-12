@@ -476,21 +476,21 @@ class DatasourceApiServiceImplTest {
     }
 
     /**
-     * D2, NEW-132: the application listing keeps the datasource USE filter and has no membership check: a visitor who is not a
-     * member of the organization, and holds USE on d1, still gets d1 through the application (the organization listing refuses
-     * them, D1).
+     * P3, S4: the application listing refuses a visitor who is not a member of the application's organization with the same
+     * NOT_AUTHORIZED as the organization listing, although they hold USE on d1; no datasource is read.
      */
     @Test
-    void listAppDataSources_aNonMemberWithUsePermissionStillListsNEW132() {
+    void listAppDataSources_aNonMemberIsNotAuthorized_andNoDatasourceIsRead() {
         stubOrgMembership(false);
-        stubOrgListing(Map.of("d1", ResourceRole.VIEWER));
+        stubOrgListing(Map.of("d1", ResourceRole.VIEWER), true);
         when(applicationService.findById(APP_ID))
                 .thenReturn(Mono.just(Application.builder().id(APP_ID).organizationId(ORG_ID).build()));
 
-        StepVerifier.create(service.listAppDataSources(APP_ID, null, null).collectList())
-                .assertNext(views -> assertThat(views).extracting(view -> view.datasource().getId()).containsExactly("d1"))
-                .verifyComplete();
-        say("listAppDataSources: a non-member holding USE on d1 lists d1 through the application");
+        StepVerifier.create(service.listAppDataSources(APP_ID, null, null))
+                .expectErrorSatisfies(error -> assertBizError(error, BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED")).verify();
+
+        verify(datasourceService, never()).getByOrgId(any());
+        say("listAppDataSources: a non-member holding USE on d1 is refused, no datasource read");
     }
 
     /**
@@ -500,6 +500,7 @@ class DatasourceApiServiceImplTest {
      */
     @Test
     void listAppDataSources_listsTheApplicationsOrganization_andNothingForAnUnknownApplication() {
+        stubOrgMembership(true);
         stubOrgListing(Map.of("d1", ResourceRole.OWNER, "d2", ResourceRole.VIEWER));
         when(applicationService.findById(APP_ID))
                 .thenReturn(Mono.just(Application.builder().id(APP_ID).organizationId(ORG_ID).build()));

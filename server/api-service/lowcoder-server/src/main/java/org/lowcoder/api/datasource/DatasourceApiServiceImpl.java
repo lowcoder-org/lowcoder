@@ -105,13 +105,14 @@ public class DatasourceApiServiceImpl implements DatasourceApiService {
     }
 
     /**
-     * The datasources of the application's organization the visitor may use. Unlike {@link #listOrgDataSources}, it checks no
-     * organization membership (and no application permission): the datasource USE filter is the only gate, as before NEW-132.
+     * The datasources of the application's organization the visitor may use: {@link #listOrgDataSources} of the application's
+     * organization, so the same organization membership check and the same NOT_AUTHORIZED for a visitor who is not a member
+     * (no application permission is checked); an unknown application lists nothing.
      */
     @Override
     public Flux<DatasourceView> listAppDataSources(String appId, String name, String type) {
         return applicationService.findById(appId)
-                .flatMapMany(application -> listUsableDataSourcesOfOrg(application.getOrganizationId(), name, type));
+                .flatMapMany(application -> listOrgDataSources(application.getOrganizationId(), name, type));
     }
 
     /**
