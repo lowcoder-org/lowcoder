@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -44,6 +45,11 @@ import org.lowcoder.api.permission.PermissionHelper;
 import org.lowcoder.api.permission.view.PermissionItemView;
 import org.lowcoder.api.usermanagement.OrgDevChecker;
 import org.lowcoder.domain.application.model.Application;
+import org.lowcoder.domain.application.repository.ApplicationRepository;
+import org.lowcoder.domain.application.service.ApplicationRecordService;
+import org.lowcoder.domain.application.service.ApplicationServiceImpl;
+import org.lowcoder.domain.user.repository.UserRepository;
+import org.lowcoder.infra.mongo.MongoUpsertHelper;
 import org.lowcoder.domain.datasource.model.Datasource;
 import org.lowcoder.domain.datasource.model.DatasourceStatus;
 import org.lowcoder.domain.datasource.repository.DatasourceRepository;
@@ -56,6 +62,7 @@ import org.lowcoder.domain.organization.model.Organization;
 import org.lowcoder.domain.organization.service.OrgMemberService;
 import org.lowcoder.domain.organization.service.OrganizationService;
 import org.lowcoder.domain.permission.model.ResourcePermission;
+import org.lowcoder.domain.permission.model.ResourceHolder;
 import org.lowcoder.domain.permission.model.ResourceRole;
 import org.lowcoder.domain.permission.model.ResourceType;
 import org.lowcoder.domain.permission.service.ResourcePermissionService;
@@ -117,6 +124,8 @@ class DatasourceApiServiceImplTest {
     private static final String ORG_ID = "org-1";
     private static final String OTHER_ORG_ID = "org-2";
     private static final String APP_ID = "app-1";
+    private static final String FOREIGN_APP_ID = "app-in-another-org";
+    private static final String UNKNOWN_APP_ID = "app-unknown";
     private static final String VISITOR_ID = "visitor-1";
     private static final String PERMISSION_ID = "perm-1";
     private static final String JS_TYPE = "js-plugin";
@@ -509,25 +518,39 @@ class DatasourceApiServiceImplTest {
     }
 
     /**
-     * Catches the application listing using the wrong organization or failing for an unknown application: the
-     * datasources of the application's organization are listed (with the same permission filter), an unknown
-     * application lists nothing and reads no datasource.
+     * Catches the application listing using the wrong organization, or answering the three application cases differently
+     * from production: the datasources of the application's organization are listed (with the same permission filter); an
+     * unknown application is NO_RESOURCE_FOUND (the real {@code ApplicationServiceImpl.findById}, over a repository that finds
+     * nothing), no membership check and no datasource read; an existing application of an organization the visitor does not
+     * belong to is NOT_AUTHORIZED, so a caller can tell an existing foreign application id from an unknown one without
+     * reading any datasource (limit: that distinction is the production behavior, pinned here, not prevented).
      */
     @Test
-    void listAppDataSources_listsTheApplicationsOrganization_andNothingForAnUnknownApplication() {
+    void listAppDataSources_listsTheApplicationsOrganization_unknownIsNoResourceFound_foreignIsNotAuthorized() {
+        ApplicationRepository applicationRepository = mock(ApplicationRepository.class);
+        ApplicationServiceImpl productionApplicationService = new ApplicationServiceImpl(mock(MongoUpsertHelper.class),
+                mock(ResourcePermissionService.class), applicationRepository, mock(UserRepository.class), mock(ApplicationRecordService.class));
+        lenient().when(applicationService.findById(any())).thenAnswer(invocation -> productionApplicationService.findById(invocation.getArgument(0)));
         stubOrgMembership(true);
+        lenient().when(orgMemberService.getOrgMember(OTHER_ORG_ID, VISITOR_ID)).thenReturn(Mono.empty());
         stubOrgListing(Map.of("d1", ResourceRole.OWNER, "d2", ResourceRole.VIEWER));
-        when(applicationService.findById(APP_ID))
+        when(applicationRepository.findByIdWithDsl(APP_ID))
                 .thenReturn(Mono.just(Application.builder().id(APP_ID).organizationId(ORG_ID).build()));
+        when(applicationRepository.findByIdWithDsl(FOREIGN_APP_ID))
+                .thenReturn(Mono.just(Application.builder().id(FOREIGN_APP_ID).organizationId(OTHER_ORG_ID).build()));
+        when(applicationRepository.findByIdWithDsl(UNKNOWN_APP_ID)).thenReturn(Mono.empty());
 
         StepVerifier.create(service.listAppDataSources(APP_ID, "alpha", null).collectList())
                 .assertNext(views -> assertThat(views).extracting(view -> view.datasource().getId()).containsExactly("d1"))
                 .verifyComplete();
-
-        when(applicationService.findById("unknown")).thenReturn(Mono.empty());
-        StepVerifier.create(service.listAppDataSources("unknown", null, null)).verifyComplete();
         verify(datasourceService, times(1)).getByOrgId(any());
-        say("listAppDataSources: application org listed, unknown application -> empty");
+
+        StepVerifier.create(service.listAppDataSources(UNKNOWN_APP_ID, null, null))
+                .expectErrorSatisfies(error -> assertBizError(error, BizError.NO_RESOURCE_FOUND, "CANT_FIND_APPLICATION")).verify();
+        StepVerifier.create(service.listAppDataSources(FOREIGN_APP_ID, null, null))
+                .expectErrorSatisfies(error -> assertBizError(error, BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED")).verify();
+        verify(datasourceService, times(1)).getByOrgId(any());
+        say("listAppDataSources: application org listed; unknown application -> NO_RESOURCE_FOUND; foreign application -> NOT_AUTHORIZED; no extra datasource read");
     }
 
     // ------------------------------------------------------------------ P4: a list answer for a visitor who may not manage
@@ -641,6 +664,23 @@ class DatasourceApiServiceImplTest {
             GROUP_OWNER_ID, ResourceRole.OWNER, NULL_CONFIG_ID, ResourceRole.VIEWER, THROWING_ID, ResourceRole.VIEWER,
             NEIGHBOUR_ID, ResourceRole.VIEWER);
 
+    private static final String GROUP_HOLDER_ID = "group-of-the-visitor";
+
+    /**
+     * The visitor's permission on a datasource: held through a group ({@link #GROUP_HOLDER_ID}) for {@link #GROUP_OWNER_ID}, as a
+     * user (the visitor) for every other.
+     */
+    private static ResourcePermission markedPermission(String datasourceId, ResourceRole role) {
+        boolean throughGroup = GROUP_OWNER_ID.equals(datasourceId);
+        return ResourcePermission.builder()
+                .resourceType(ResourceType.DATASOURCE)
+                .resourceId(datasourceId)
+                .resourceHolder(throughGroup ? ResourceHolder.GROUP : ResourceHolder.USER)
+                .resourceHolderId(throughGroup ? GROUP_HOLDER_ID : VISITOR_ID)
+                .resourceRole(role)
+                .build();
+    }
+
     /** The org (and application) listing of {@code stored}, with the visitor holding {@code roles}; each call reads new objects. */
     private void stubMarkedListing(Supplier<List<Datasource>> stored, Map<String, ResourceRole> roles) {
         stubOrgMembership(true);
@@ -648,7 +688,7 @@ class DatasourceApiServiceImplTest {
                 .thenReturn(Mono.just(Application.builder().id(APP_ID).organizationId(ORG_ID).build()));
         lenient().when(datasourceService.getByOrgId(ORG_ID)).thenAnswer(invocation -> Flux.fromIterable(stored.get()));
         Map<String, ResourcePermission> permissions = new HashMap<>();
-        roles.forEach((id, role) -> permissions.put(id, ResourcePermission.builder().resourceRole(role).build()));
+        roles.forEach((id, role) -> permissions.put(id, markedPermission(id, role)));
         lenient().when(resourcePermissionService.getMaxMatchingPermission(eq(VISITOR_ID), anyCollection(), eq(USE_DATASOURCES)))
                 .thenReturn(Mono.just(permissions));
         User creator = new User();

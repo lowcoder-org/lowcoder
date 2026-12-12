@@ -34,7 +34,8 @@ import ch.qos.logback.core.read.ListAppender;
  * does (ROOT first, then each named logger), and the effective levels and the real Hikari output are asserted.
  *
  * <p>Limits: this checks the YAML and Logback only; it does not start the application. Only Hikari's output is captured
- * (the Mongo and Apache HTTP loggers are asserted by level only), and other third-party DEBUG loggers are not covered.
+ * (the Mongo, Apache HTTP and Elasticsearch client loggers are asserted by level only; the latter's output is
+ * {@code EsRestClientLogTest}'s in the plugin), and other third-party DEBUG loggers are not covered.
  * An operator who sets one of these names to DEBUG gets its output back.
  */
 class CredentialLoggerLevelsTest {
@@ -44,12 +45,15 @@ class CredentialLoggerLevelsTest {
     private static final String LEVEL_PROPERTY = "logging.level";
     private static final String ROOT_KEY = "root";
     private static final String HIKARI_CONFIG_LOGGER = "com.zaxxer.hikari.HikariConfig";
+    /** The Elasticsearch REST client logs the host and the request URI at DEBUG and, for a `Warning` header, at WARN: held at ERROR. */
+    private static final String ES_CLIENT_LOGGER = "org.elasticsearch.client.RestClient";
     private static final List<String> CREDENTIAL_LOGGERS = List.of(
             HIKARI_CONFIG_LOGGER,
             "com.zaxxer.hikari.util.DriverDataSource",
             "org.mongodb.driver.protocol.command",
             "org.apache.http.headers",
-            "org.apache.http.wire");
+            "org.apache.http.wire",
+            ES_CLIENT_LOGGER);
     private static final String DUMMY_JDBC_URL = "jdbc:p12a://localhost/db";
     private static final String SECRET_PROPERTY = "private_key_pwd";
     private static final String LOG_MARK = "LOG-MARK-1";
@@ -126,6 +130,20 @@ class CredentialLoggerLevelsTest {
             System.out.println(LOG_PREFIX + profile + " " + name + " effective " + effective);
             assertThat(effective.isGreaterOrEqual(Level.INFO)).as(profile + ": " + name + " effective level " + effective).isTrue();
         }
+    }
+
+    private static void assertEsClientLoggerAtErrorOrHigher(String profile, Map<String, String> levels) {
+        LoggerContext fresh = new LoggerContext();
+        applyLevels(fresh, levels);
+        Level effective = fresh.getLogger(ES_CLIENT_LOGGER).getEffectiveLevel();
+        System.out.println(LOG_PREFIX + profile + " " + ES_CLIENT_LOGGER + " effective " + effective);
+        assertThat(effective.isGreaterOrEqual(Level.ERROR)).as(profile + ": " + ES_CLIENT_LOGGER + " effective level " + effective).isTrue();
+    }
+
+    @Test
+    void theEsClientLoggerIsHeldAtErrorSoItsWarnLineWithTheUriIsDroppedToo() throws IOException {
+        assertEsClientLoggerAtErrorOrHigher("default profile", boundLevels(false));
+        assertEsClientLoggerAtErrorOrHigher("debug profile", boundLevels(true));
     }
 
     @Test

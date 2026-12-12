@@ -21,9 +21,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.core.codec.Hints;
 import org.springframework.http.client.reactive.ClientHttpConnector;
+import org.springframework.http.ReactiveHttpOutputMessage;
+import org.springframework.http.codec.HttpMessageWriter;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.BodyInserter;
+import org.springframework.web.reactive.function.BodyInserters;
 import org.springframework.web.reactive.function.client.ExchangeStrategies;
 import org.springframework.web.reactive.function.client.WebClient;
 import reactor.core.publisher.Flux;
@@ -37,8 +42,10 @@ import java.nio.charset.CodingErrorAction;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -134,7 +141,7 @@ public class DatasourcePluginClient implements NodeServerClient {
                         .post()
                         .uri(nodeServerHelper.createUri(GET_PLUGIN_DYNAMIC_CONFIG))
                         .header(HttpHeaders.ACCEPT_LANGUAGE, language)
-                        .bodyValue(getPluginDynamicConfigRequestDTOS)
+                        .body(withoutPayloadLogging(getPluginDynamicConfigRequestDTOS))
                         .<List<Object>> exchangeToMono(response -> {
                             if (response.statusCode().is2xxSuccessful()) {
                                 return response.bodyToMono(new ParameterizedTypeReference<>() {
@@ -230,7 +237,7 @@ public class DatasourcePluginClient implements NodeServerClient {
                     }
 
                     return requestSpec
-                            .bodyValue(payload)
+                            .body(withoutPayloadLogging(payload))
                             .exchangeToMono(response -> {
                                 if (response.statusCode().is2xxSuccessful()) {
                                     return response.bodyToMono(Map.class)
@@ -267,7 +274,7 @@ public class DatasourcePluginClient implements NodeServerClient {
                         .post()
                         .uri(nodeServerHelper.createUri(VALIDATE_PLUGIN_DATA_SOURCE_CONFIG))
                         .header(HttpHeaders.ACCEPT_LANGUAGE, language)
-                        .bodyValue(Map.of("pluginName", pluginName, "dataSourceConfig", datasourceConfig))
+                        .body(withoutPayloadLogging(Map.of("pluginName", pluginName, "dataSourceConfig", datasourceConfig)))
                         .exchangeToMono(response -> {
                             if (response.statusCode().is2xxSuccessful()) {
                                 return response.bodyToMono(Map.class)
@@ -281,6 +288,34 @@ public class DatasourcePluginClient implements NodeServerClient {
                             return response.bodyToMono(Map.class)
                                     .map(map -> DatasourceTestResult.testFail(MapUtils.getString(map, "message", "")));
                         }));
+    }
+
+    /**
+     * {@code BodyInserters.fromValue(body)} with Spring's logging of the encoded value suppressed: the JSON encoder formats the
+     * whole value it is handed (the datasource config, with its credentials) into a DEBUG line, on a successful send too. The
+     * value is still encoded by the same codec, in the same way and on the same thread. Limit: only the encoder's own value line is
+     * suppressed; the {@code ExchangeFunctions} DEBUG lines (method, address, status) are not.
+     */
+    private static BodyInserter<Object, ReactiveHttpOutputMessage> withoutPayloadLogging(Object body) {
+        BodyInserter<Object, ReactiveHttpOutputMessage> inserter = BodyInserters.fromValue(body);
+        return (outputMessage, context) -> inserter.insert(outputMessage, new BodyInserter.Context() {
+            @Override
+            public List<HttpMessageWriter<?>> messageWriters() {
+                return context.messageWriters();
+            }
+
+            @Override
+            public Optional<ServerHttpRequest> serverRequest() {
+                return context.serverRequest();
+            }
+
+            @Override
+            public Map<String, Object> hints() {
+                Map<String, Object> hints = new HashMap<>(context.hints());
+                hints.put(Hints.SUPPRESS_LOGGING_HINT, Boolean.TRUE);
+                return hints;
+            }
+        });
     }
 
     private Mono<String> getAcceptLanguage() {

@@ -41,6 +41,7 @@ import redis.clients.jedis.JedisPool;
 import redis.clients.jedis.JedisPoolConfig;
 import redis.clients.jedis.Protocol;
 import redis.clients.jedis.Protocol.Command;
+import redis.clients.jedis.exceptions.InvalidURIException;
 import redis.clients.jedis.exceptions.JedisException;
 import redis.clients.jedis.util.SafeEncoder;
 
@@ -69,6 +70,8 @@ public class RedisPlugin extends Plugin {
     private static final String ARGS_KEY = "args";
     private static final String COMMAND_EMPTY_KEY = "COMMAND_EMPTY";
     private static final String INVALID_REDIS_REQUEST_KEY = "INVALID_REDIS_REQUEST";
+    /** The reason given for a URI that Jedis refuses as incomplete; Jedis's own message quotes the whole URI, user info included. */
+    private static final String INCOMPLETE_URI_REASON = "the URI needs a host and a port";
 
     public RedisPlugin(PluginWrapper wrapper) {
         super(wrapper);
@@ -90,6 +93,11 @@ public class RedisPlugin extends Plugin {
                     })
                     .subscribeOn(scheduler)
                     .onErrorMap(t -> {
+                        // the message of Jedis's InvalidURIException quotes the whole URI (user name and password): neither it nor
+                        // the exception, as a cause, is kept
+                        if (t instanceof InvalidURIException) {
+                            return new PluginException(REDIS_URL_ERROR, "REDIS_URL_ERROR", INCOMPLETE_URI_REASON);
+                        }
                         // Jedis refuses a user name without a password with an IllegalArgumentException (before Jedis 8, with an
                         // ArrayIndexOutOfBoundsException); the exact class excludes its subclass NumberFormatException (a bad port).
                         if (connectionConfig.isUsingUri()

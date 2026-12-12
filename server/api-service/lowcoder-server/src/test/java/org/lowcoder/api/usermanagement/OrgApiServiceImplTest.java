@@ -466,12 +466,12 @@ class OrgApiServiceImplTest {
     }
 
     /**
-     * Both organization reads, counted: {@code getById} answers the active fixture, {@code getByIdWithDeleted} answers
+     * Both organization reads, counted: {@code getActiveByObjectId} answers the active fixture, {@code getByObjectIdWithDeleted} answers
      * {@code withDeletedAnswer}. A read made before the check then fails on an assertion, not on a NullPointerException.
      */
     private void stubOrganizationReads(Organization withDeletedAnswer) {
-        lenient().when(organizationService.getById(ORG_ID)).thenReturn(counting(ACTIVE_ORG));
-        lenient().when(organizationService.getByIdWithDeleted(ORG_ID)).thenReturn(counting(withDeletedAnswer));
+        lenient().when(organizationService.getActiveByObjectId(ORG_ID)).thenReturn(counting(ACTIVE_ORG));
+        lenient().when(organizationService.getByObjectIdWithDeleted(ORG_ID)).thenReturn(counting(withDeletedAnswer));
     }
 
     private void assertNoOrganizationRead() {
@@ -482,7 +482,7 @@ class OrgApiServiceImplTest {
 
     /**
      * NEW-102: catches the organization read by a visitor who is not a member of it: a MEMBER, an ADMIN and a
-     * SUPER_ADMIN (organization roles) get the organization ({@code getById}, once; {@code getByIdWithDeleted} never),
+     * SUPER_ADMIN (organization roles) get the organization ({@code getActiveByObjectId}, once; {@code getByObjectIdWithDeleted} never),
      * an outsider whose stored user has no {@code superAdmin} flag gets NOT_AUTHORIZED and neither read is called (so no
      * Mono is built either) nor subscribed.
      */
@@ -508,7 +508,7 @@ class OrgApiServiceImplTest {
     /**
      * NEW-102: catches the member's read with {@code withDeleted} going wrong: a MEMBER, and a SUPER_ADMIN (the
      * organization role whose membership the deletion cleanup keeps), get the deleted organization from
-     * {@code getByIdWithDeleted} (once; {@code getById} never) on the role alone (the stored user's flag is FALSE), and
+     * {@code getByObjectIdWithDeleted} (once; {@code getActiveByObjectId} never) on the role alone (the stored user's flag is FALSE), and
      * a member never has the stored user read ({@code userService.findById} never called).
      */
     @ParameterizedTest(name = "role {0}")
@@ -539,7 +539,7 @@ class OrgApiServiceImplTest {
     /**
      * NEW-102: catches the instance super admin's exception going wrong. The visitor is not a member. Only the stored
      * user's TRUE {@code superAdmin} flag admits, and only with {@code withDeleted}, for a deleted organization and for
-     * an active one ({@code getByIdWithDeleted} answers that active organization in the active row); without
+     * an active one ({@code getByObjectIdWithDeleted} answers that active organization in the active row); without
      * {@code withDeleted}, with FALSE and with a null flag the answer is NOT_AUTHORIZED and neither read is called.
      */
     @ParameterizedTest(name = "flag {0}, withDeleted {1} -> admitted {2}, answer {3}")
@@ -560,6 +560,70 @@ class OrgApiServiceImplTest {
             assertNoOrganizationRead();
         }
         say("getOrganization: non-member, flag %s, withDeleted %s -> admitted=%s, organization reads %d", flag, withDeleted, admitted, mutations.get());
+    }
+
+    private static Organization organizationWithCredentials(OrganizationState state) {
+        Organization organization = organizationInState("settings-org", state);
+        organization.setCommonSettings(settingsWithCredentials());
+        return organization;
+    }
+
+    static Stream<Arguments> organizationReadsByReader() {
+        return Stream.of(
+                Arguments.of(MemberRole.MEMBER, ACTIVE_ONLY, false),
+                Arguments.of(MemberRole.MEMBER, WITH_DELETED, false),
+                Arguments.of((MemberRole) null, WITH_DELETED, false),
+                Arguments.of(MemberRole.ADMIN, ACTIVE_ONLY, true),
+                Arguments.of(MemberRole.ADMIN, WITH_DELETED, true),
+                Arguments.of(MemberRole.SUPER_ADMIN, WITH_DELETED, true));
+    }
+
+    /**
+     * P2: catches the general organization read (both the active and the {@code withDeleted} path) returning the npm registry
+     * credentials and the password-reset template to a reader who is not an organization admin: a MEMBER, and the instance
+     * super admin who is not a member (read with {@code withDeleted}), get the sanitized settings; an ADMIN and a SUPER_ADMIN
+     * keep all of them.
+     */
+    @ParameterizedTest(name = "role {0}, withDeleted {1} -> full settings {2}")
+    @MethodSource("organizationReadsByReader")
+    void getOrganization_onlyAnOrganizationAdminReadsTheRegistryCredentials(MemberRole role, boolean withDeleted, boolean fullSettings) {
+        stubVisitorRole(ORG_ID, role);
+        stubVisitorSuperAdmin(role == null ? Boolean.TRUE : Boolean.FALSE);
+        Organization stored = organizationWithCredentials(withDeleted ? OrganizationState.DELETED : OrganizationState.ACTIVE);
+        lenient().when(organizationService.getActiveByObjectId(ORG_ID)).thenReturn(Mono.just(stored));
+        lenient().when(organizationService.getByObjectIdWithDeleted(ORG_ID)).thenReturn(Mono.just(stored));
+
+        StepVerifier.create(service.getOrganization(ORG_ID, withDeleted)).assertNext(found -> {
+            say("getOrganization: role %s, withDeleted %s -> settings %s", role, withDeleted, found.getCommonSettings().keySet());
+            if (fullSettings) {
+                assertThat(found.getCommonSettings()).containsExactlyInAnyOrderEntriesOf(settingsWithCredentials());
+            } else {
+                assertThat(found.getCommonSettings()).containsOnlyKeys(PLAIN_SETTING_KEY);
+                assertThat(found.getCommonSettings().toString()).doesNotContain(NPM_CREDENTIAL_MARKER).doesNotContain(RESET_TEMPLATE_MARKER);
+            }
+        }).verifyComplete();
+    }
+
+    /**
+     * P3: catches the organization reads loading a different organization than the one the visitor was authorized for: the
+     * membership is checked on the object id, so the reads must load exactly that id and never resolve it as a slug or gid first
+     * ({@code getById}, {@code getByIdWithDeleted} and the slug-first {@code getOrgCommonSettings} are never called).
+     */
+    @Test
+    void theOrganizationReadsLoadExactlyTheAuthorizedObjectId() {
+        stubVisitorRole(ORG_ID, MemberRole.ADMIN);
+        lenient().when(organizationService.getActiveByObjectId(ORG_ID)).thenReturn(Mono.just(organizationWithCredentials(OrganizationState.ACTIVE)));
+        lenient().when(organizationService.getByObjectIdWithDeleted(ORG_ID)).thenReturn(Mono.just(organizationWithCredentials(OrganizationState.DELETED)));
+
+        StepVerifier.create(service.getOrganization(ORG_ID, ACTIVE_ONLY)).expectNextCount(1).verifyComplete();
+        StepVerifier.create(service.getOrganization(ORG_ID, WITH_DELETED)).expectNextCount(1).verifyComplete();
+        StepVerifier.create(service.getOrgCommonSettings(ORG_ID)).expectNextCount(1).verifyComplete();
+
+        verify(organizationService, never()).getById(any());
+        verify(organizationService, never()).getByIdWithDeleted(any());
+        verify(organizationService, never()).getOrgCommonSettings(any());
+        verify(organizationService, times(2)).getActiveByObjectId(ORG_ID);
+        verify(organizationService).getByObjectIdWithDeleted(ORG_ID);
     }
 
     enum AdminOperation {
@@ -1493,11 +1557,11 @@ class OrgApiServiceImplTest {
         stubVisitorRole(ORG_ID, null);
         StepVerifier.create(service.getOrgCommonSettings(ORG_ID))
                 .expectErrorSatisfies(error -> assertBizError(error, BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED")).verify();
-        verify(organizationService, never()).getById(any());
+        verify(organizationService, never()).getActiveByObjectId(any());
 
         Organization org = new Organization();
         org.setCommonSettings(settingsWithCredentials());
-        when(organizationService.getById(ORG_ID)).thenReturn(Mono.just(org));
+        when(organizationService.getActiveByObjectId(ORG_ID)).thenReturn(Mono.just(org));
 
         stubVisitorRole(ORG_ID, MemberRole.MEMBER);
         StepVerifier.create(service.getOrgCommonSettings(ORG_ID)).assertNext(found -> {

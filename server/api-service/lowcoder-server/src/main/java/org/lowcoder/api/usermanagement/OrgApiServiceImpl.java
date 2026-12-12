@@ -190,9 +190,12 @@ public class OrgApiServiceImpl implements OrgApiService {
      * The organization for a member of it, whatever the role; with {@code withDeleted} (deleted organizations
      * included) also for the instance's super admin, the stored user's {@code superAdmin} flag (not an
      * organization role), read as {@code ConfigController.updateServerConfig} reads it. Anyone else gets
-     * NOT_AUTHORIZED before this method reads the organization ({@code organizationService.getById} or {@code
-     * getByIdWithDeleted}), whether it exists or not (NEW-102: any signed-in user read any organization). Limits:
-     * the answer carries no auth configs (D-14), but the full common settings; a deleted organization is read, with {@code withDeleted}, by its former members
+     * NOT_AUTHORIZED before this method reads the organization ({@code organizationService.getActiveByObjectId} or {@code
+     * getByObjectIdWithDeleted}, the exact object id that was authorized, never a slug or gid of another organization),
+     * whether it exists or not (NEW-102: any signed-in user read any organization). Limits:
+     * the answer carries no auth configs (D-14); its common settings are complete for a member with the {@code ADMIN} or
+     * {@code SUPER_ADMIN} role and {@link OrganizationCommonSettings#sanitized()} (no npm registry credentials, no
+     * password-reset template) for every other reader, the instance super admin who is not a member included; a deleted organization is read, with {@code withDeleted}, by its former members
      * until the asynchronous cleanup that follows its deletion ({@code OrgAndGroupEventListener.onOrgDeleted}) has
      * removed their memberships, and by all of them whose membership deletion did not happen (it is the listener's
      * first step; a later step failing for good does not undo it); that cleanup keeps every membership with the
@@ -214,11 +217,15 @@ public class OrgApiServiceImpl implements OrgApiService {
      */
     @Override
     public Mono<Organization> getOrganization(String orgId, boolean withDeleted) {
-        return visitorOrgMember(orgId).hasElement()
-                .flatMap(isMember -> isMember || !withDeleted ? Mono.just(isMember) : visitorIsInstanceSuperAdmin())
-                .filter(Boolean::booleanValue)
+        return visitorOrgMember(orgId).map(Optional::of).defaultIfEmpty(Optional.empty())
+                .filterWhen(member -> member.isPresent() || !withDeleted ? Mono.just(member.isPresent()) : visitorIsInstanceSuperAdmin())
                 .switchIfEmpty(deferredError(BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED"))
-                .flatMap(allowed -> withDeleted ? organizationService.getByIdWithDeleted(orgId) : organizationService.getById(orgId));
+                .flatMap(member -> (withDeleted ? organizationService.getByObjectIdWithDeleted(orgId) : organizationService.getActiveByObjectId(orgId))
+                        .doOnNext(organization -> {
+                            if (member.filter(OrgApiServiceImpl::isAdmin).isEmpty()) {
+                                organization.setCommonSettings(organization.getCommonSettings().sanitized());
+                            }
+                        }));
     }
 
     /**
@@ -565,7 +572,7 @@ public class OrgApiServiceImpl implements OrgApiService {
     public Mono<OrganizationCommonSettings> getOrgCommonSettings(String orgId) {
         return visitorOrgMember(orgId)
                 .switchIfEmpty(deferredError(BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED"))
-                .flatMap(member -> organizationService.getById(orgId)
+                .flatMap(member -> organizationService.getActiveByObjectId(orgId)
                         .map(org -> isAdmin(member) ? org.getCommonSettings() : org.getCommonSettings().sanitized()));
     }
 

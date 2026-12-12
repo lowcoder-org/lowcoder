@@ -15,6 +15,7 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.server.reactive.ServerHttpRequest;
 import org.springframework.stereotype.Component;
+import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.WebFilter;
@@ -34,6 +35,7 @@ import static org.lowcoder.sdk.constants.GlobalContext.VISITOR_TOKEN;
 @Component
 public class ApiEventFilter implements WebFilter {
     private static final String X_REAL_IP = "X-Real-IP";
+    private static final String PASSWORD_QUERY_PARAM = "password";
 
     private final ApplicationEventPublisher applicationEventPublisher;
     private final SessionUserService sessionUserService;
@@ -71,13 +73,28 @@ public class ApiEventFilter implements WebFilter {
                 .httpMethod(request.getMethod().name())
                 .requestUri(request.getURI().getPath())
                 .headers(headers)
-                .queryParams(request.getQueryParams())
+                .queryParams(queryParamsOf(request))
                 .ipAddress(ipAddress)
                 .build();
         event.populateDetails(contextView);
 
         log.debug("API call event emitted for '{}' from org '{}' on URI: {}", orgMember.getUserId(), orgMember.getUserId(), request.getURI().getPath());
         applicationEventPublisher.publishEvent(event);
+    }
+
+    /**
+     * The request's query parameters for the event; on a set-password route a copy without the {@code password} values (the
+     * event reaches the registered plugin listeners). Limit: only that route's parameter is removed, and only under the exact name
+     * {@code password}; the request itself is unchanged.
+     */
+    private static MultiValueMap<String, String> queryParamsOf(ServerHttpRequest request) {
+        MultiValueMap<String, String> queryParams = request.getQueryParams();
+        if (!SetPasswordContentTypeFilter.isSetPassword(request)) {
+            return queryParams;
+        }
+        MultiValueMap<String, String> withoutPassword = new LinkedMultiValueMap<>(queryParams);
+        withoutPassword.remove(PASSWORD_QUERY_PARAM);
+        return withoutPassword;
     }
 
     /**

@@ -1,5 +1,9 @@
 package org.lowcoder.api.contract.endpoint;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +26,7 @@ import org.lowcoder.api.usermanagement.UserEndpoints.CreateUserRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.LostPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.MarkUserStatusRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.ResetLostPasswordRequest;
+import org.lowcoder.api.framework.filter.SetPasswordContentTypeFilter;
 import org.lowcoder.api.usermanagement.UserEndpoints.ResetPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.UpdatePasswordRequest;
 import org.lowcoder.api.usermanagement.view.OrgView;
@@ -44,6 +49,7 @@ import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.io.buffer.DataBufferUtils;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -104,6 +110,8 @@ class UserEndpointsContractTest {
     static final String HAS_SET_NICKNAME_FIELD = "hasSetNickname";
     static final String ORG_NAME = "UserEndpointsContractTest.orgName";
     static final String PASSWORD = "UserEndpointsContractTest.password1";
+    static final String SPRING_LOGGER = "org.springframework";
+    static final String SET_PASSWORD_REQUEST_NAME = "SetPasswordRequest";
     /** D-48: refused by the client's password rule regardless of any other check. */
     static final String OTHER_PASSWORD = "UserEndpointsContractTest.otherPassword1";
     static final String WEAK_PASSWORD = "a";
@@ -762,6 +770,36 @@ class UserEndpointsContractTest {
         }
     }
 
+    /**
+     * The new password sent in the body is not written to the log: the production request decoder formats the decoded
+     * {@code SetPasswordRequest} into a DEBUG line (the {@code debug} profile enables it), so the record's string form leaves the
+     * password out. The control in the same run: the decoder's line is captured and names the request type.
+     */
+    @Test
+    void setPasswordInBodyIsNotWrittenToTheDecoderLog() {
+        Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
+        Logger spring = (Logger) LoggerFactory.getLogger(SPRING_LOGGER);
+        ListAppender<ILoggingEvent> events = new ListAppender<>();
+        Level original = spring.getLevel();
+        events.start();
+        root.addAppender(events);
+        spring.setLevel(Level.DEBUG);
+        Mockito.when(userService.setPasswordIfAbsent(VISITOR_ID, PASSWORD)).thenReturn(Mono.just(Boolean.TRUE));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "setPassword", Map.of(), setPasswordBody(PASSWORD));
+            EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(TRUE));
+            Mockito.verify(userService).setPasswordIfAbsent(VISITOR_ID, PASSWORD);
+        } finally {
+            root.detachAppender(events);
+            events.stop();
+            spring.setLevel(original);
+        }
+        events.list.forEach(event -> System.out.println("[UserEndpointsContractTest] " + event.getLevel() + " " + event.getLoggerName() + " " + event.getFormattedMessage()));
+        assertThat(events.list).as("the capture sees the decoder's line for the request type")
+                .anyMatch(event -> event.getFormattedMessage().contains(SET_PASSWORD_REQUEST_NAME));
+        assertThat(events.list).extracting(ILoggingEvent::getFormattedMessage).noneMatch(message -> message.contains(PASSWORD));
+    }
+
     /** An account that already has a password refuses the route (D-49). */
     @Test
     void setPasswordAlreadySet() {
@@ -871,6 +909,23 @@ class UserEndpointsContractTest {
         Mockito.when(userService.setPasswordIfAbsent(VISITOR_ID, PASSWORD)).thenReturn(Mono.just(Boolean.TRUE));
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "setPassword", Map.of("password", PASSWORD), "{}");
+            EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(TRUE));
+            Mockito.verify(userService).setPasswordIfAbsent(VISITOR_ID, PASSWORD);
+        }
+    }
+
+    /**
+     * The legacy request: the password in the query, an empty body, and {@code Content-Type: application/x-www-form-urlencoded}
+     * (accepted before the optional body existed; WebFlux answers 415 for a declared type no reader accepts while it resolves the
+     * body, before the controller reads the query). The production {@link SetPasswordContentTypeFilter} keeps it working: the query
+     * password reaches {@code setPasswordIfAbsent}.
+     */
+    @Test
+    void setPasswordQueryOnlyWithAFormContentType() {
+        Mockito.when(userService.setPasswordIfAbsent(VISITOR_ID, PASSWORD)).thenReturn(Mono.just(Boolean.TRUE));
+        try (ContractTestClient client = builder.webFilter(new SetPasswordContentTypeFilter()).controllerWithMockedDependencies(UserController.class).build()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchangeWith(client, "setPassword",
+                    request -> request.contentType(MediaType.APPLICATION_FORM_URLENCODED), Map.of("password", PASSWORD), null);
             EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(TRUE));
             Mockito.verify(userService).setPasswordIfAbsent(VISITOR_ID, PASSWORD);
         }

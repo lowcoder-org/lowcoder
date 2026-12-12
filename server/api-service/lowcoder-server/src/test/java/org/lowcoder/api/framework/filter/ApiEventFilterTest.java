@@ -127,6 +127,44 @@ class ApiEventFilterTest {
                 + " ip " + event.getIpAddress() + " headers " + event.getHeaders().keySet());
     }
 
+    private static final String QUERY_PASSWORD_MARKER = "QUERY-PASSWORD-MARKER-6101";
+    private static final String OTHER_QUERY_PARAM = "keep";
+    private static final String PASSWORD_QUERY_PARAM = "password";
+
+    /**
+     * Catches the deprecated {@code password} query parameter of the set-password route reaching the event, which the plugin
+     * listeners receive: a query-only request, and a mixed one (another parameter, repeated passwords), on both URL prefixes;
+     * the other parameters are kept and the request's own parameters are not changed.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/users/password?password=" + QUERY_PASSWORD_MARKER,
+            "/api/users/password?keep=1&password=" + QUERY_PASSWORD_MARKER + "&password=" + QUERY_PASSWORD_MARKER + "2",
+            "/api/v1/users/password?password=" + QUERY_PASSWORD_MARKER + "&keep=1"})
+    void setPasswordRoute_neverForwardsThePasswordQueryParameter(String uri) {
+        MockServerHttpRequest request = MockServerHttpRequest.post(uri).header("X-Real-IP", "1.1.1.1").build();
+
+        StepVerifier.create(run(request, answering(HttpStatus.OK), context("user-1"))).verifyComplete();
+
+        APICallEvent event = awaitEvent();
+        System.out.println("[ApiEventFilterTest] set-password event query " + event.getQueryParams());
+        assertThat(event.getQueryParams()).doesNotContainKey(PASSWORD_QUERY_PARAM);
+        assertThat(event.getQueryParams().toString()).doesNotContain(QUERY_PASSWORD_MARKER);
+        if (request.getQueryParams().containsKey(OTHER_QUERY_PARAM)) {
+            assertThat(event.getQueryParams()).containsEntry(OTHER_QUERY_PARAM, java.util.List.of("1"));
+        }
+        assertThat(request.getQueryParams()).as("the request's own parameters").containsKey(PASSWORD_QUERY_PARAM);
+    }
+
+    /** Pins the limit: a {@code password} parameter of any other route is forwarded as before. */
+    @Test
+    void otherRoutes_keepTheirPasswordNamedQueryParameter() {
+        MockServerHttpRequest request = MockServerHttpRequest.get("/api/users/other?password=" + QUERY_PASSWORD_MARKER).header("X-Real-IP", "1.1.1.1").build();
+
+        StepVerifier.create(run(request, answering(HttpStatus.OK), context("user-1"))).verifyComplete();
+
+        assertThat(awaitEvent().getQueryParams()).containsEntry("password", java.util.List.of(QUERY_PASSWORD_MARKER));
+    }
+
     @Test
     void anonymousVisitor_isFlaggedAnonymous() {
         MockServerHttpRequest request = MockServerHttpRequest.get("/api/x").header("X-Real-IP", "1.1.1.1").build();

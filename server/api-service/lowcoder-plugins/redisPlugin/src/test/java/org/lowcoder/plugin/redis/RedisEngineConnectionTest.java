@@ -14,6 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.lowcoder.plugin.redis.RedisError.REDIS_URL_ERROR;
@@ -103,11 +104,20 @@ public class RedisEngineConnectionTest {
         assertEquals(REDIS_URL_ERROR, thrown.getError());
     }
 
-    /** Observation: other URIs that the Jedis pool refuses reach the caller as Jedis's or the JDK's own exceptions, not as REDIS_URL_ERROR. */
+    /**
+     * A URI that Java accepts and Jedis refuses as incomplete (no host, or no port) is REDIS_URL_ERROR with a fixed reason: Jedis's
+     * InvalidURIException quotes the whole URI. Observation: a URI with a bad database path reaches the caller as the JDK's own exception.
+     */
     @Test
-    public void otherUnusableUrisReachTheCallerAsRawExceptions() {
-        assertRaw("redis://:@h", redis.clients.jedis.exceptions.InvalidURIException.class);
-        assertRaw("redis:///", redis.clients.jedis.exceptions.InvalidURIException.class);
+    public void incompleteUrisAreMappedToRedisUrlErrorWithAFixedReason() {
+        for (String uri : new String[] {"redis://:@h", "redis:///", "redis://user:pw@h"}) {
+            RedisDatasourceConfig config = RedisDatasourceConfig.buildFrom(Map.of("usingUri", true, "uri", uri));
+            PluginException thrown = assertThrows(PluginException.class, () -> engine.createConnection(config).block(BLOCK_TIMEOUT), uri);
+            System.out.println(TAG + "incomplete uri [" + uri + "]: " + thrown.getMessageKey() + " " + thrown.getArgs()[0]);
+            assertEquals(REDIS_URL_ERROR, thrown.getError(), uri);
+            assertEquals("the URI needs a host and a port", thrown.getArgs()[0], uri);
+            assertNull(thrown.getCause(), uri);
+        }
         assertRaw("redis://h:1/x", NumberFormatException.class);
     }
 
