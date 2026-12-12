@@ -75,6 +75,7 @@ import { QueryConfirmationModal } from "./queryComp/queryConfirmationModal";
 import { QueryNotificationControl } from "./queryComp/queryNotificationControl";
 import { QueryPropertyView } from "./queryComp/queryPropertyView";
 import { getTriggerType, onlyManualTrigger } from "./queryCompUtils";
+import { getSafeErrorMessage } from "api/apiUtils";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 import {VariablesComp} from "@lowcoder-ee/comps/queries/queryComp/variablesComp";
 import { migrateOldData } from "../generators/simpleGenerators";
@@ -609,7 +610,7 @@ QueryCompTmp = class extends QueryCompTmp {
       .catch((e: any) => {
         // should not happen
         promiseParams && promiseParams.reject(e);
-        messageInstance.error(JSON.stringify(e));
+        messageInstance.error(getSafeErrorMessage(e));
       });
     promiseParams && promiseParams.setHandled();
     return this;

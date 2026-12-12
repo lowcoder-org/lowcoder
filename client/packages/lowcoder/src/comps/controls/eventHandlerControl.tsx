@@ -22,6 +22,7 @@ import {
   ValueFromOption,
 } from "lowcoder-design";
 import { Fragment, ReactNode, useContext, useEffect, useState, useRef, useCallback } from "react";
+import { toLoggableApiError } from "api/apiUtils";
 import { memo } from "util/cacheUtils";
 import { EditorContext } from "../editorState";
 import { ActionSelectorControl } from "./actionSelector/actionSelectorControl";
@@ -63,7 +64,7 @@ class SingleEventHandlerControl<
         try {
           return handler();
         } catch (error) {
-          console.error('Error in event handler:', error);
+          console.error('Error in event handler:', toLoggableApiError(error));
           return Promise.reject(error);
         }
       }
@@ -277,7 +278,7 @@ class EventHandlerControl<T extends EventConfigsType> extends list(SingleEventHa
         if (ret) {
           list.push(
             Promise.resolve(ret).catch(error => {
-              console.error('Error in event handler:', error);
+              console.error('Error in event handler:', toLoggableApiError(error));
               return Promise.reject(error);
             })
           );

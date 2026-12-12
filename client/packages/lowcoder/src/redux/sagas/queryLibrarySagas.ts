@@ -8,7 +8,7 @@ import {
 import { GenericApiResponse } from "api/apiResponses";
 import { all, put, takeLatest } from "redux-saga/effects";
 import { AxiosResponse } from "axios";
-import { validateResponse } from "api/apiUtils";
+import { toLoggableApiError, validateResponse } from "api/apiUtils";
 import log from "loglevel";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 
@@ -99,7 +99,7 @@ export function* createQueryLibrarySaga(action: ReduxActionWithCallbacks<Library
       action.onSuccessCallback && action.onSuccessCallback(response);
     }
   } catch (error: any) {
-    log.error("create query library error: ", error);
+    log.error("create query library error: ", toLoggableApiError(error));
     messageInstance.error(error.message);
     action.onErrorCallback && action.onErrorCallback(error);
   }
@@ -121,7 +121,7 @@ export function* updateQueryLibrarySaga(action: ReduxActionWithCallbacks<Library
       action.onSuccessCallback && action.onSuccessCallback(response);
     }
   } catch (error: any) {
-    log.error("update library query error: ", error);
+    log.error("update library query error: ", toLoggableApiError(error));
     messageInstance.error(error.message);
     action.onErrorCallback && action.onErrorCallback(error);
   }
