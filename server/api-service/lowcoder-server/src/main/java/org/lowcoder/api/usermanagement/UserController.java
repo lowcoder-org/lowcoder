@@ -311,15 +311,18 @@ public class UserController implements UserEndpoints
     }
 
     @Override
-    public Mono<ResponseView<Boolean>> setPassword(@RequestParam String password) {
-        if (StringUtils.isBlank(password)) {
+    public Mono<ResponseView<Boolean>> setPassword(@RequestBody(required = false) SetPasswordRequest request,
+            @RequestParam(required = false) String password) {
+        // the query parameter is accepted for one more release, for clients that still send the password in the URL
+        String newPassword = request != null && request.password() != null ? request.password() : password;
+        if (StringUtils.isBlank(newPassword)) {
             return ofError(BizError.INVALID_PARAMETER, "PASSWORD_EMPTY");
         }
-        if (!PasswordRule.isAcceptable(password)) {
+        if (!PasswordRule.isAcceptable(newPassword)) {
             return ofError(BizError.INVALID_PASSWORD, "PASSWORD_TOO_WEAK"); // D-48: before setPasswordIfAbsent, which decides and writes in one update
         }
         return sessionUserService.getVisitorId()
-                .flatMap(visitorId -> userService.setPasswordIfAbsent(visitorId, password)) // D-49: refuses an account that has a password
+                .flatMap(visitorId -> userService.setPasswordIfAbsent(visitorId, newPassword)) // D-49: refuses an account that has a password
                 .map(ResponseView::success);
     }
 

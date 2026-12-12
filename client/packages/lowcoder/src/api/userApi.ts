@@ -128,7 +128,7 @@ class UserApi extends Api {
   }
 
   static setPassword(request: { password: string }): AxiosPromise<ApiResponse> {
-    return Api.post(UserApi.passwordURL, undefined, request);
+    return Api.post(UserApi.passwordURL, request);
   }
 
   static updatePassword(request: {

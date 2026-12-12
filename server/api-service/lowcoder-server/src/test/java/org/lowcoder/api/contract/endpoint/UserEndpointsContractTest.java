@@ -105,6 +105,7 @@ class UserEndpointsContractTest {
     static final String ORG_NAME = "UserEndpointsContractTest.orgName";
     static final String PASSWORD = "UserEndpointsContractTest.password1";
     /** D-48: refused by the client's password rule regardless of any other check. */
+    static final String OTHER_PASSWORD = "UserEndpointsContractTest.otherPassword1";
     static final String WEAK_PASSWORD = "a";
     static final String BLANK = " ";
     static final String UNKNOWN_STATUS_TYPE = "UserEndpointsContractTest.unknownStatusType";
@@ -749,7 +750,7 @@ class UserEndpointsContractTest {
         }
     }
 
-    /** The password is a query parameter, not a body. An account without a password (D-49). */
+    /** The password as a query parameter, as clients before the body variant send it: still accepted. An account without a password (D-49). */
     @Test
     void setPassword() {
         Mockito.when(userService.setPasswordIfAbsent(VISITOR_ID, PASSWORD)).thenReturn(Mono.just(Boolean.TRUE));
@@ -796,6 +797,97 @@ class UserEndpointsContractTest {
             Mockito.verify(userService, Mockito.never()).setPasswordIfAbsent(Mockito.any(), Mockito.any());
             Mockito.verify(userService, Mockito.never()).setPassword(Mockito.any(), Mockito.any());
         }
+    }
+
+    /** The password in the request body, the form the client sends: it reaches the service, and the URL carries none. */
+    @Test
+    void setPasswordInBody() {
+        Mockito.when(userService.setPasswordIfAbsent(VISITOR_ID, PASSWORD)).thenReturn(Mono.just(Boolean.TRUE));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "setPassword", Map.of(), setPasswordBody(PASSWORD));
+            EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(TRUE));
+            Mockito.verify(userService).setPasswordIfAbsent(VISITOR_ID, PASSWORD);
+            Mockito.verify(userService, Mockito.never()).setPassword(Mockito.any(), Mockito.any());
+        }
+    }
+
+    @Test
+    void setPasswordInBodyAlreadySet() {
+        Mockito.when(userService.setPasswordIfAbsent(VISITOR_ID, PASSWORD))
+                .thenReturn(Mono.error(new BizException(BizError.INVALID_PASSWORD, "PASSWORD_ALREADY_SET")));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "setPassword", Map.of(), setPasswordBody(PASSWORD));
+            EndpointContract.assertBizError(result, BizError.INVALID_PASSWORD, "PASSWORD_ALREADY_SET");
+            Mockito.verify(userService, Mockito.never()).setPassword(Mockito.any(), Mockito.any());
+        }
+    }
+
+    @Test
+    void setPasswordInBodyEmpty() {
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "setPassword", Map.of(), setPasswordBody(BLANK));
+            EndpointContract.assertBizError(result, BizError.INVALID_PARAMETER, "PASSWORD_EMPTY");
+            Mockito.verifyNoInteractions(userService);
+        }
+    }
+
+    /** D-48 ordering against D-49, as {@link #setPasswordTooWeak} pins it, for the body. */
+    @Test
+    void setPasswordInBodyTooWeak() {
+        Mockito.when(userService.setPasswordIfAbsent(VISITOR_ID, WEAK_PASSWORD))
+                .thenReturn(Mono.error(new BizException(BizError.INVALID_PASSWORD, "PASSWORD_ALREADY_SET")));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "setPassword", Map.of(), setPasswordBody(WEAK_PASSWORD));
+            EndpointContract.assertBizError(result, BizError.INVALID_PASSWORD, "PASSWORD_TOO_WEAK");
+            Mockito.verify(userService, Mockito.never()).setPasswordIfAbsent(Mockito.any(), Mockito.any());
+        }
+    }
+
+    /** Both given: the body's password is the one that is checked and set. */
+    @Test
+    void setPasswordBodyWinsOverQuery() {
+        Mockito.when(userService.setPasswordIfAbsent(VISITOR_ID, PASSWORD)).thenReturn(Mono.just(Boolean.TRUE));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "setPassword", Map.of("password", OTHER_PASSWORD), setPasswordBody(PASSWORD));
+            EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(TRUE));
+            Mockito.verify(userService).setPasswordIfAbsent(VISITOR_ID, PASSWORD);
+            Mockito.verify(userService, Mockito.never()).setPasswordIfAbsent(VISITOR_ID, OTHER_PASSWORD);
+        }
+    }
+
+    /** A blank password in the body is not replaced by a valid one in the query: the body is the one that counts. */
+    @Test
+    void setPasswordBlankBodyIsNotReplacedByQuery() {
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "setPassword", Map.of("password", PASSWORD), setPasswordBody(BLANK));
+            EndpointContract.assertBizError(result, BizError.INVALID_PARAMETER, "PASSWORD_EMPTY");
+            Mockito.verifyNoInteractions(userService);
+        }
+    }
+
+    /** A body without a password falls back to the query parameter. */
+    @Test
+    void setPasswordBodyWithoutPasswordUsesQuery() {
+        Mockito.when(userService.setPasswordIfAbsent(VISITOR_ID, PASSWORD)).thenReturn(Mono.just(Boolean.TRUE));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "setPassword", Map.of("password", PASSWORD), "{}");
+            EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(TRUE));
+            Mockito.verify(userService).setPasswordIfAbsent(VISITOR_ID, PASSWORD);
+        }
+    }
+
+    /** Neither a body nor a query parameter. */
+    @Test
+    void setPasswordWithoutAnyPassword() {
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "setPassword", Map.of(), null);
+            EndpointContract.assertBizError(result, BizError.INVALID_PARAMETER, "PASSWORD_EMPTY");
+            Mockito.verifyNoInteractions(userService);
+        }
+    }
+
+    private static String setPasswordBody(String password) {
+        return "{\"password\": \"" + password + "\"}";
     }
 
     @Test
