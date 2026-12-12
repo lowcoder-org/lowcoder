@@ -19,6 +19,8 @@ public class RedisUriUtils {
     /** {@link URLEncoder} writes a space as {@code +}, which a URI's user info does not decode; a literal {@code +} is {@code %2B}. */
     private static final String FORM_SPACE = "+";
     private static final String PERCENT_SPACE = "%20";
+    // URISyntaxException quotes its whole input, which is the stored URI or redis://user:password@host:port
+    private static final String REDACTED_URI_INPUT = "redis URI";
 
     /**
      * The connection URI: the stored URI in URI mode, otherwise one built from the fields, with the scheme {@code rediss://}
@@ -31,7 +33,7 @@ public class RedisUriUtils {
     public static URI getURI(RedisDatasourceConfig redisDatasourceConfig) throws URISyntaxException {
 
         if (redisDatasourceConfig.isUsingUri()) {
-            return new URI(redisDatasourceConfig.getUri());
+            return parse(redisDatasourceConfig.getUri());
         }
 
         StringBuilder builder = new StringBuilder();
@@ -46,7 +48,16 @@ public class RedisUriUtils {
         String uriDatabase = getUriDatabase(redisDatasourceConfig);
         builder.append(uriDatabase);
 
-        return new URI(builder.toString());
+        return parse(builder.toString());
+    }
+
+    /** Keeps the reason and the index of a syntax error, and drops the input that the exception would quote. */
+    private static URI parse(String uri) throws URISyntaxException {
+        try {
+            return new URI(uri);
+        } catch (URISyntaxException e) {
+            throw new URISyntaxException(REDACTED_URI_INPUT, e.getReason(), e.getIndex());
+        }
     }
 
     private static String getUriDatabase(RedisDatasourceConfig datasourceConfiguration) {
