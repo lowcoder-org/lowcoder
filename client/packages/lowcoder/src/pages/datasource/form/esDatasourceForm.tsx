@@ -1,6 +1,6 @@
 import React from "react";
 import { DatasourceForm, FormInputItem, FormSection } from "lowcoder-design";
-import { EsConfig } from "../../../api/datasourceApi";
+import { EsConfig, ListedConfig } from "../../../api/datasourceApi";
 import { DatasourceFormProps } from "./datasourceFormRegistry";
 import {
   DatasourceNameFormInputItem,
@@ -12,7 +12,7 @@ import { trans } from "i18n";
 
 export const EsDatasourceForm = (props: DatasourceFormProps) => {
   const { form, datasource } = props;
-  const datasourceConfig = datasource?.datasourceConfig as EsConfig;
+  const datasourceConfig = datasource?.datasourceConfig as ListedConfig<EsConfig>;
 
   return (
     <DatasourceForm form={form} preserve={false}>

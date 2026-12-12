@@ -1,5 +1,5 @@
 import { DatasourceType } from "@lowcoder-ee/constants/queryConstants";
-import { DatasourceConfigType } from "api/datasourceApi";
+import { DatasourceConfigType, ListedDatasourceConfigType } from "api/datasourceApi";
 import { getBottomResIcon } from "@lowcoder-ee/util/bottomResUtils";
 import { trans } from "i18n";
 import { DataSourcePluginMeta } from "lowcoder-sdk/dataSource";
@@ -41,7 +41,7 @@ export interface Datasource {
    * GraphQL `body` (`null`), the headers, parameters and form body (`[]`), a SQL `extParams` (`{}`) and password
    * (`null`), an Oracle `jdbcUrl` and an Elasticsearch `connectionString` (`null`).
    */
-  datasourceConfig: DatasourceConfigType | null;
+  datasourceConfig: ListedDatasourceConfigType | null;
   // USER_CREATED(0):  user self create
   // SYSTEM_TEMPLATE(1) for example: onboard datasource, template datasource
   // SYSTEM_PREDEFINED(2) for example: rest api empty datasource
@@ -49,6 +49,9 @@ export interface Datasource {
   createTime: number;
   pluginDefinition?: DataSourcePluginMeta;
 }
+
+/** A datasource as create, test and update take it: its config holds no withheld (`null`) value. */
+export type DatasourceRequest = Partial<Omit<Datasource, "datasourceConfig">> & { datasourceConfig?: DatasourceConfigType };
 
 export const QUICK_REST_API_ID = "#QUICK_REST_API";
 export const QUICK_GRAPHQL_ID = "#QUICK_GRAPHQL";

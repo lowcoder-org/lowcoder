@@ -10,7 +10,7 @@ import { getSafeErrorMessage } from "api/apiUtils";
 import { createMessage, ERROR_0 } from "constants/messages";
 import { registryDataSourcePlugin } from "constants/queryConstants";
 import { DatasourceType } from "@lowcoder-ee/constants/queryConstants";
-import { Datasource } from "@lowcoder-ee/constants/datasourceConstants";
+import { Datasource, DatasourceRequest } from "@lowcoder-ee/constants/datasourceConstants";
 import { getSnowflakeFormParams } from "pages/datasource/form/snowflakeDatasourceForm";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 
@@ -35,7 +35,7 @@ export function useDatasourceForm() {
     }: {
       datasourceId?: string;
       datasourceType: DatasourceType;
-    }): Partial<Datasource> => {
+    }): DatasourceRequest => {
       let config = {
         ...(_.omit(form.getFieldsValue(), ["name"]) as any),
       };
@@ -63,11 +63,14 @@ export function useDatasourceForm() {
           };
           break;
         case "graphql":
+          // like REST: the connector reads the username and password from its (basic and digest) auth config; an absent password keeps the stored one
           config = {
             ...config,
             authConfig: {
               type: form.getFieldsValue()["authConfigType"],
               authId: form.getFieldsValue()["authId"],
+              username: form.getFieldsValue()["username"],
+              password: form.getFieldsValue()["password"],
             },
             sslConfig: {
               sslCertVerificationType: form.getFieldValue("sslCertVerificationType"),
@@ -93,7 +96,7 @@ export function useDatasourceForm() {
         datasourceConfig: config,
       };
     },
-    resolveTest: (request: Partial<Datasource>) => {
+    resolveTest: (request: DatasourceRequest) => {
       form.validateFields().then(() => {
         setTestLoading(true);
         messageInstance.destroy();
@@ -121,7 +124,7 @@ export function useDatasourceForm() {
       afterCreate,
     }: {
       datasourceId?: string;
-      request: Partial<Datasource>;
+      request: DatasourceRequest;
       afterCreate?: (datasource: Datasource) => void;
     }) => {
       form.validateFields().then(() => {

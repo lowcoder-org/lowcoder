@@ -1,5 +1,5 @@
 import { AxiosError, AxiosHeaders, AxiosResponse, InternalAxiosRequestConfig } from "axios";
-import { Datasource } from "constants/datasourceConstants";
+import { DatasourceRequest } from "constants/datasourceConstants";
 import { DatasourceConfigType } from "api/datasourceApi";
 import { API_STATUS_CODES } from "constants/apiConstants";
 import { apiFailureResponseInterceptor, axiosConnectionAbortedCode } from "api/apiUtils";
@@ -22,7 +22,7 @@ export const SECRET_CONFIG = {
 };
 
 /** The request of the datasource form; the config is synthetic, the code under test never looks at its keys. */
-export function datasourceRequest(datasourceConfig: object = SECRET_CONFIG): Partial<Datasource> {
+export function datasourceRequest(datasourceConfig: object = SECRET_CONFIG): DatasourceRequest {
   return {
     id: DATASOURCE_ID,
     name: "ds",

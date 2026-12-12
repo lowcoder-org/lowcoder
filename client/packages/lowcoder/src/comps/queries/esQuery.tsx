@@ -20,7 +20,7 @@ import {
 import { useSelector } from "react-redux";
 import styled from "styled-components";
 import { QueryTutorials } from "util/tutorialUtils";
-import { DatasourceInfo, EsConfig } from "../../api/datasourceApi";
+import { DatasourceInfo, EsConfig, ListedConfig } from "../../api/datasourceApi";
 import { getDataSource } from "../../redux/selectors/datasourceSelectors";
 import { dropdownControl } from "../controls/dropdownControl";
 import { ParamsJsonControl, ParamsStringControl } from "../controls/paramsControl";
@@ -138,7 +138,7 @@ const separator = <SeparatorWrapper>/</SeparatorWrapper>;
 
 /** The connection string shown before the path; none while the datasource list withholds it (`null`) or has no config. */
 export const esConnectionPrefix = (info?: DatasourceInfo): string | undefined =>
-  (info?.datasource.datasourceConfig as EsConfig | null | undefined)?.connectionString || undefined;
+  (info?.datasource.datasourceConfig as ListedConfig<EsConfig> | null | undefined)?.connectionString || undefined;
 
 const EsQueryPropertyView = (props: {
   children: ChildrenType;

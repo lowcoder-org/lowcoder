@@ -88,9 +88,7 @@ describe("basic-auth password inputs", () => {
     expect(sentConfig("restApi").authConfig.password).toBe(TYPED_PASSWORD);
   });
 
-  // Known gap, reported and not fixed here: useDatasourceForm builds the GraphQL authConfig from the type and authId only, while the
-  // GraphQL connector reads the username and password of its BasicAuthConfig. This test records what the form really sends.
-  test("GraphQL: masked; the typed password is sent at datasourceConfig.password, not in authConfig", () => {
+  test("GraphQL: masked; the typed username and password are sent in authConfig, as the connector reads them", () => {
     const { container } = render(<GraphqlHarness />);
     const input = passwordInput(container);
     console.log("[basicAuthPassword] GraphQL input type", input.type);
@@ -98,8 +96,14 @@ describe("basic-auth password inputs", () => {
     fireEvent.change(input, { target: { value: TYPED_PASSWORD } });
     const config = sentConfig("graphql");
     console.log("[basicAuthPassword] GraphQL sent", JSON.stringify({ authConfig: config.authConfig, password: config.password }));
-    expect(config.password).toBe(TYPED_PASSWORD);
-    expect(config.authConfig).toEqual({ type: BASIC_AUTH, authId: undefined });
+    expect(config.authConfig).toEqual({ type: BASIC_AUTH, authId: undefined, username: "u", password: TYPED_PASSWORD });
+  });
+
+  test("GraphQL: a password that was not typed is left out, so that an update keeps the stored one", () => {
+    render(<GraphqlHarness />);
+    const config = sentConfig("graphql");
+    expect(config.authConfig).toEqual({ type: BASIC_AUTH, authId: undefined, username: "u", password: undefined });
+    expect(JSON.parse(JSON.stringify(config.authConfig))).toEqual({ type: BASIC_AUTH, username: "u" });
   });
 
   test("plugin: masked, and still sends what was typed", () => {

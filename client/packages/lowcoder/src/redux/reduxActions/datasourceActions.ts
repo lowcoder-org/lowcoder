@@ -3,7 +3,7 @@ import {
   ReduxActionTypes,
   ReduxActionWithCallbacks,
 } from "constants/reduxActionConstants";
-import { Datasource } from "@lowcoder-ee/constants/datasourceConstants";
+import { DatasourceRequest } from "@lowcoder-ee/constants/datasourceConstants";
 import { DatasourceInfo, DataSourceTypeInfo } from "api/datasourceApi";
 
 export type FetchDatasourcePayload = {
@@ -60,10 +60,10 @@ export const fetchDataSourceTypes = (
 };
 
 export const createDatasource = (
-  datasource: Partial<Datasource>,
+  datasource: DatasourceRequest,
   onSuccessCallback: (response: any) => void,
   onErrorCallback: () => void
-): ReduxActionWithCallbacks<Partial<Datasource>, any, any> => {
+): ReduxActionWithCallbacks<DatasourceRequest, any, any> => {
   return {
     type: ReduxActionTypes.CREATE_DATASOURCE_INIT,
     payload: datasource,
@@ -73,10 +73,10 @@ export const createDatasource = (
 };
 
 export const updateDatasource = (
-  datasource: Partial<Datasource>,
+  datasource: DatasourceRequest,
   onSuccessCallback: (response: any) => void,
   onErrorCallback: () => void
-): ReduxActionWithCallbacks<Partial<Datasource>, any, any> => {
+): ReduxActionWithCallbacks<DatasourceRequest, any, any> => {
   return {
     type: ReduxActionTypes.UPDATE_DATASOURCE_INIT,
     payload: datasource,

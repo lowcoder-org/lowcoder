@@ -5,7 +5,7 @@ import {
   ReduxActionWithCallbacks,
 } from "constants/reduxActionConstants";
 import { GenericApiResponse } from "api/apiResponses";
-import { all, put, takeEvery, takeLatest } from "redux-saga/effects";
+import { all, put, takeEvery } from "redux-saga/effects";
 import { AxiosResponse } from "axios";
 import { DatasourceApi, DatasourceInfo, DatasourceStructure } from "api/datasourceApi";
 import {
@@ -16,7 +16,7 @@ import { toLoggableApiError, validateResponse } from "api/apiUtils";
 import log from "loglevel";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 
-import { Datasource } from "@lowcoder-ee/constants/datasourceConstants";
+import { Datasource, DatasourceRequest } from "@lowcoder-ee/constants/datasourceConstants";
 
 export function* fetchDatasourceSaga(action: EvaluationReduxAction<FetchDatasourcePayload>) {
   const { organizationId, onSuccess } = action.payload;
@@ -40,26 +40,38 @@ export function* fetchDatasourceSaga(action: EvaluationReduxAction<FetchDatasour
   }
 }
 
+/** The newest by-app request: only its answer may update the shared list, because the success and the error action carry no application id. */
+let newestByAppRequest: EvaluationReduxAction<FetchDataSourceByAppActionPayload> | undefined;
+
+/**
+ * Every request runs to its end and calls its own `onSuccess`; a superseded request neither updates the list nor
+ * reports its failure, so its late answer cannot overwrite the listing of the application that is shown now.
+ */
 export function* fetchDatasourceByAppSaga(
   action: EvaluationReduxAction<FetchDataSourceByAppActionPayload>
 ) {
+  newestByAppRequest = action;
   const { applicationId, onSuccess } = action.payload;
   try {
     const response: AxiosResponse<GenericApiResponse<DatasourceInfo[]>> =
       yield DatasourceApi.fetchDatasourceByApp(applicationId);
     const isValidResponse: boolean = validateResponse(response);
     if (isValidResponse) {
-      yield put({
-        type: ReduxActionTypes.FETCH_DATASOURCE_SUCCESS,
-        payload: response.data.data,
-      });
+      if (newestByAppRequest === action) {
+        yield put({
+          type: ReduxActionTypes.FETCH_DATASOURCE_SUCCESS,
+          payload: response.data.data,
+        });
+      }
       onSuccess?.(response.data.data);
     }
   } catch (error: any) {
-    log.error("fetch datasource by app error: ", toLoggableApiError(error));
-    yield put({
-      type: ReduxActionErrorTypes.FETCH_DATASOURCE_BY_APP_ERROR,
-    });
+    if (newestByAppRequest === action) {
+      log.error("fetch datasource by app error: ", toLoggableApiError(error));
+      yield put({
+        type: ReduxActionErrorTypes.FETCH_DATASOURCE_BY_APP_ERROR,
+      });
+    }
   }
 }
 
@@ -84,7 +96,7 @@ export function* fetchDatasourceStructureSaga(action: EvaluationReduxAction<any>
   }
 }
 
-export function* createDatasourceSaga(action: ReduxActionWithCallbacks<Datasource, any, any>) {
+export function* createDatasourceSaga(action: ReduxActionWithCallbacks<DatasourceRequest, any, any>) {
   try {
     const datasource = action.payload;
     const response: AxiosResponse<GenericApiResponse<Datasource>> =
@@ -106,11 +118,11 @@ export function* createDatasourceSaga(action: ReduxActionWithCallbacks<Datasourc
   }
 }
 
-export function* updateDatasourceSaga(action: ReduxActionWithCallbacks<Datasource, any, any>) {
+export function* updateDatasourceSaga(action: ReduxActionWithCallbacks<DatasourceRequest, any, any>) {
   try {
     const datasource = action.payload;
     const response: AxiosResponse<GenericApiResponse<Datasource>> =
-      yield DatasourceApi.updateDatasource(datasource, datasource.id);
+      yield DatasourceApi.updateDatasource(datasource, datasource.id as string);
     const isValidResponse: boolean = validateResponse(response);
 
     if (isValidResponse) {
@@ -152,8 +164,7 @@ export function* deleteDatasourceSaga(
 export function* datasourceSagas() {
   yield all([
     takeEvery(ReduxActionTypes.FETCH_DATASOURCE_INIT, fetchDatasourceSaga),
-    // the success and the error action carry no application id: only the newest request may answer
-    takeLatest(ReduxActionTypes.FETCH_DATASOURCE_BY_APP_INIT, fetchDatasourceByAppSaga),
+    takeEvery(ReduxActionTypes.FETCH_DATASOURCE_BY_APP_INIT, fetchDatasourceByAppSaga),
     takeEvery(ReduxActionTypes.FETCH_DATASOURCE_STRUCTURE_INIT, fetchDatasourceStructureSaga),
     takeEvery(ReduxActionTypes.CREATE_DATASOURCE_INIT, createDatasourceSaga),
     takeEvery(ReduxActionTypes.UPDATE_DATASOURCE_INIT, updateDatasourceSaga),

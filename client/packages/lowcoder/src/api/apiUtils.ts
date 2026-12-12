@@ -251,20 +251,37 @@ export interface LoggableApiError {
   path?: string;
 }
 
-const ABSOLUTE_URL = /^([a-z][a-z0-9+.-]*:)?\/\//i;
+/** The schemes whose pathname is a path; for any other scheme (`mailto:`, `javascript:`, ...) the "pathname" is opaque text that may hold user-info. */
+const PATH_URL_PROTOCOLS: readonly string[] = ["http:", "https:"];
+
+/** What the URL parser removes or ignores before it reads the text: tabs and newlines anywhere, control characters and spaces at the start. */
+const IGNORED_BY_URL_PARSER = /[\t\n\r]|^[\u0000-\u0020]+/g;
 
 /**
- * The path of a request URL, without scheme, user-info, host, query string and fragment. A relative URL keeps its path as written;
- * an absolute URL that cannot be parsed gives no path.
+ * The path of a request URL, without scheme, user-info, host, query string and fragment. The result is always the pathname of
+ * the parsed URL, never raw text: a pattern on the raw text misses what the parser accepts (leading whitespace, tabs and
+ * newlines, `\` for `/`), and the user-info would be logged with it. A relative URL keeps its form (`datasources/test`
+ * stays without a leading slash); an input that cannot be parsed, or whose scheme is not http(s), gives no path.
  */
 function pathOfRequestUrl(url: string): string | undefined {
-  if (!ABSOLUTE_URL.test(url)) {
-    return url.split(/[?#]/)[0];
-  }
   try {
-    return new URL(url, window.location.origin).pathname;
+    const isAbsolute = canParseWithoutBase(url);
+    const parsed = new URL(url, window.location.origin);
+    if (!PATH_URL_PROTOCOLS.includes(parsed.protocol)) {
+      return undefined;
+    }
+    const isRooted = /^[\\/]/.test(url.replace(IGNORED_BY_URL_PARSER, ""));
+    return isAbsolute || isRooted ? parsed.pathname : parsed.pathname.slice(1);
   } catch {
     return undefined;
+  }
+}
+
+function canParseWithoutBase(url: string): boolean {
+  try {
+    return Boolean(new URL(url));
+  } catch {
+    return false;
   }
 }
 
@@ -300,10 +317,14 @@ export function toLoggableApiError(error: unknown): LoggableApiError {
 }
 
 /**
- * The text of a failure that is safe to show: its `message` when that is a non-empty string, else `fallback`.
- * Limit: `message` is shown verbatim, so a server message that quotes a secret is still shown.
+ * The text of a failure that is safe to show: the failure itself when it is a non-empty string, else its `message` when
+ * that is a non-empty string, else `fallback`.
+ * Limit: the text is shown verbatim, so a server message that quotes a secret is still shown.
  */
 export function getSafeErrorMessage(error: unknown, fallback: string = createMessage(ERROR_0)): string {
+  if (typeof error === "string" && error !== "") {
+    return error;
+  }
   const message = (error as { message?: unknown } | null | undefined)?.message;
   return typeof message === "string" && message !== "" ? message : fallback;
 }

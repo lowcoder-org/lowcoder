@@ -2,7 +2,7 @@ import { runSaga, stdChannel } from "redux-saga";
 import log from "loglevel";
 import { AxiosError } from "axios";
 import { ReduxActionWithCallbacks } from "constants/reduxActionConstants";
-import { Datasource } from "constants/datasourceConstants";
+import { DatasourceRequest } from "constants/datasourceConstants";
 import { DatasourceApi } from "api/datasourceApi";
 import { createMessage, ERROR_500, SERVER_API_TIMEOUT_ERROR } from "constants/messages";
 import { API_STATUS_CODES, ERROR_CODES } from "constants/apiConstants";
@@ -74,7 +74,7 @@ async function runDatasourceSaga(
   await runSaga(
     { dispatch: () => undefined, getState: () => ({}) },
     saga,
-    makeAction(datasourceRequest(), jest.fn(), onError) as ReduxActionWithCallbacks<Datasource, any, any>
+    makeAction(datasourceRequest(), jest.fn(), onError) as ReduxActionWithCallbacks<DatasourceRequest, any, any>
   ).toPromise();
   console.log("[datasourceSagas] logged arguments", JSON.stringify(logError.mock.calls));
 }
@@ -204,7 +204,8 @@ describe("overlapping by-app listings, through the registered watchers", () => {
     );
     return {
       current: () => state,
-      request: (applicationId: string) => channel.put(fetchDataSourceByApp({ applicationId })),
+      request: (applicationId: string, onSuccess?: (data: unknown) => void) =>
+        channel.put(fetchDataSourceByApp({ applicationId, onSuccess })),
       stop: () => task.cancel(),
     };
   }
@@ -248,6 +249,49 @@ describe("overlapping by-app listings, through the registered watchers", () => {
     console.log("[datasourceSagas] list after the older failure", JSON.stringify(watchers.current().data));
     expect(watchers.current().data).toEqual(olderListing);
     expect(logError).not.toHaveBeenCalled();
+    watchers.stop();
+  });
+
+  test("a superseded request still calls its own onSuccess with its own listing, and the newer listing stays", async () => {
+    const older = pendingRequest();
+    const newer = pendingRequest();
+    const newerListing = [{ datasource: { ...datasourceRequest(), id: "ds-newer" }, edit: false }];
+    jest.spyOn(DatasourceApi, "fetchDatasourceByApp").mockReturnValueOnce(older.promise as never).mockReturnValueOnce(newer.promise as never);
+    const onOlderSuccess = jest.fn();
+    const onNewerSuccess = jest.fn();
+    const watchers = startWatchers();
+
+    watchers.request(OLDER_APP_ID, onOlderSuccess);
+    watchers.request(NEWER_APP_ID, onNewerSuccess);
+    newer.settle.resolve(success(newerListing));
+    await settled();
+    older.settle.resolve(success(olderListing));
+    await settled();
+
+    console.log("[datasourceSagas] callbacks", JSON.stringify([onOlderSuccess.mock.calls, onNewerSuccess.mock.calls]));
+    expect(onOlderSuccess).toHaveBeenCalledTimes(1);
+    expect(onOlderSuccess).toHaveBeenCalledWith(olderListing);
+    expect(onNewerSuccess).toHaveBeenCalledTimes(1);
+    expect(onNewerSuccess).toHaveBeenCalledWith(newerListing);
+    expect(watchers.current().data).toEqual(newerListing);
+    watchers.stop();
+  });
+
+  test("a superseded request that fails calls no onSuccess", async () => {
+    const older = pendingRequest();
+    const newer = pendingRequest();
+    jest.spyOn(DatasourceApi, "fetchDatasourceByApp").mockReturnValueOnce(older.promise as never).mockReturnValueOnce(newer.promise as never);
+    const onOlderSuccess = jest.fn();
+    const watchers = startWatchers();
+
+    watchers.request(OLDER_APP_ID, onOlderSuccess);
+    watchers.request(NEWER_APP_ID);
+    older.settle.reject((await outcomeOfInterceptor(badGatewayAxiosError())).value);
+    newer.settle.resolve(success(olderListing));
+    await settled();
+
+    expect(onOlderSuccess).not.toHaveBeenCalled();
+    expect(watchers.current().data).toEqual(olderListing);
     watchers.stop();
   });
 });

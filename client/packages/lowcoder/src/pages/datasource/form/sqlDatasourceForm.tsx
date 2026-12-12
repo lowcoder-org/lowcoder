@@ -1,6 +1,6 @@
 import React from "react";
 import { DatasourceForm, FormCheckboxItem, FormSection } from "lowcoder-design";
-import { SQLConfig } from "api/datasourceApi";
+import { ListedConfig, SQLConfig } from "api/datasourceApi";
 import { DatasourceFormProps } from "./datasourceFormRegistry";
 import {
   DatabaseFormInputItem,
@@ -25,7 +25,7 @@ export const sqlDatasourceForm =
   (props: DatasourceFormProps) => {
     const { form, datasource } = props;
     const { supportDatabase = true, supportSSL = true, supportPreparedStatement = true } = config;
-    const datasourceConfig = datasource?.datasourceConfig as SQLConfig;
+    const datasourceConfig = datasource?.datasourceConfig as ListedConfig<SQLConfig>;
 
     return (
       <DatasourceForm form={form} preserve={false}>

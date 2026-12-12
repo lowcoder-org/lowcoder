@@ -64,7 +64,8 @@ const redactingSettingRequest: PayloadRedaction = (payload) =>
 
 /**
  * The credential-carrying actions and the payload leaves the DevTools copy redacts. The thirteen types are the two
- * datasource `*_INIT` requests and the eleven `*_SUCCESS` answers that put a credential into the payload.
+ * datasource `*_INIT` requests, the `SET_COMMON_SETTING` request (redacted only for the key `npmRegistries`) and the ten
+ * `*_SUCCESS` answers that put a credential into the payload.
  */
 export const DEV_TOOLS_REDACTIONS: Readonly<Record<string, PayloadRedaction>> = {
   [ReduxActionTypes.CREATE_DATASOURCE_INIT]: redacting([DATASOURCE_CONFIG]),

@@ -6,7 +6,7 @@ import { Datasource as CEDatasource } from "../constants/datasourceConstants";
 import { DatasourceType } from "@lowcoder-ee/constants/queryConstants";
 import { JSONArray } from "util/jsonTypes";
 import { AuthType, HttpOAuthGrantType } from "pages/datasource/form/httpDatasourceForm";
-import { Datasource } from "@lowcoder-ee/constants/datasourceConstants";
+import { Datasource, DatasourceRequest } from "@lowcoder-ee/constants/datasourceConstants";
 import { DataSourcePluginMeta } from "lowcoder-sdk/dataSource";
 import {
   fetchDataSourcePaginationRequestType,
@@ -23,8 +23,8 @@ export interface SQLConfig extends PreparedStatementConfig {
   port: string;
   database: string;
   username: string;
-  /** `null` in a datasource list for a user who cannot manage the datasource; a form never sends `null`, an absent password keeps the stored one. */
-  password: string | null;
+  /** A written config never carries `null` (see `ListedConfig`); the form builds its request untyped and leaves an unchanged password out, which keeps the stored one. */
+  password: string;
   usingSsl: boolean;
 }
 
@@ -63,8 +63,7 @@ export interface SnowflakeConfig extends Omit<SQLConfig, "port"> {
 }
 
 export interface EsConfig {
-  /** `null` in a datasource list for a user who cannot manage the datasource. */
-  connectionString: string | null;
+  connectionString: string;
   username: string;
   password: string;
   skipTls: boolean;
@@ -139,6 +138,13 @@ export interface HttpConfig {
   sslConfig: SSLConfig;
 }
 
+/**
+ * A config as a datasource list answers it for a user who cannot manage the datasource: the withheld `password` and
+ * `connectionString` read as `null`. The config types above are what create, test and update accept, and they do not take `null`.
+ */
+export type ListedConfig<T> = { [K in keyof T]: K extends "password" | "connectionString" ? T[K] | null : T[K] };
+
+/** The configs that create, test and update accept. */
 export type DatasourceConfigType =
   | SQLConfig
   | SmtpConfig
@@ -149,6 +155,9 @@ export type DatasourceConfigType =
   | OracleConfig
   | GoogleSheetsConfig
   | SnowflakeConfig;
+
+/** The configs of a datasource list. */
+export type ListedDatasourceConfigType = DatasourceConfigType extends infer C ? (C extends unknown ? ListedConfig<C> : never) : never;
 
 export interface DatasourceInfo {
   datasource: Datasource;
@@ -213,13 +222,13 @@ export class DatasourceApi extends Api {
   }
 
   static createDatasource(
-    datasourceConfig: Partial<Datasource>
+    datasourceConfig: DatasourceRequest
   ): AxiosPromise<GenericApiResponse<Datasource>> {
     return Api.post(DatasourceApi.url, datasourceConfig);
   }
 
   static testDatasource(
-    datasourceConfig: Partial<Datasource>
+    datasourceConfig: DatasourceRequest
   ): AxiosPromise<GenericApiResponse<Datasource>> {
     return Api.post(`${DatasourceApi.url}/test`, datasourceConfig, undefined, {
       timeout: DEFAULT_TEST_DATA_SOURCE_TIMEOUT_MS,
@@ -227,7 +236,7 @@ export class DatasourceApi extends Api {
   }
 
   static updateDatasource(
-    datasourceConfig: Partial<Datasource>,
+    datasourceConfig: DatasourceRequest,
     id: string
   ): AxiosPromise<GenericApiResponse<Datasource>> {
     return Api.put(DatasourceApi.url + `/${id}`, datasourceConfig);

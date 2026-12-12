@@ -1,7 +1,6 @@
 import { createReducer } from "util/reducerUtils";
 import { ReduxAction, ReduxActionTypes } from "constants/reduxActionConstants";
-import { CommonSettingResponseData, ThemeType } from "api/commonSettingApi";
-import { GenericApiResponse } from "api/apiResponses";
+import { CommonSettingResponseData, FetchCommonSettingSuccessPayload, ThemeType } from "api/commonSettingApi";
 import { omit } from "lodash";
 
 export interface NpmRegistryConfigEntry {
@@ -64,7 +63,7 @@ const commonSettingsReducer = createReducer(initialState, {
 
   [ReduxActionTypes.FETCH_COMMON_SETTING_SUCCESS]: (
     state: CommonSettingsState,
-    action: ReduxAction<GenericApiResponse<CommonSettingResponseData>>
+    action: ReduxAction<FetchCommonSettingSuccessPayload>
   ): CommonSettingsState => {
     return {
       ...state,
