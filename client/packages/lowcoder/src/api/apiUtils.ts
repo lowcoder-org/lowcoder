@@ -240,6 +240,52 @@ export function validateResponse(response: AxiosResponse<ApiResponse>): true | n
   }
 }
 
+/** The only facts about a failed request that may be logged: never the request body, headers or response data. */
+export interface LoggableApiError {
+  message: string;
+  code?: string | number;
+  status?: number;
+  method?: string;
+  path?: string;
+}
+
+/**
+ * Reduces a failure to `message`, `code`, `response.status`, `config.method` and `config.url` without its query string.
+ * An object without a string `message` gives the ERROR_0 text. Limit: `message` passes through verbatim, so a server message that quotes a secret is still logged.
+ */
+export function toLoggableApiError(error: unknown): LoggableApiError {
+  if (typeof error !== "object" || error === null) {
+    return { message: String(error) };
+  }
+  const { message, code, response, config } = error as Partial<AxiosError>;
+  // an object without a string message is never stringified: it may be an array or a body that holds a secret
+  const loggable: LoggableApiError = {
+    message: typeof message === "string" ? message : createMessage(ERROR_0),
+  };
+  if (typeof code === "string" || typeof code === "number") {
+    loggable.code = code;
+  }
+  if (typeof response?.status === "number") {
+    loggable.status = response.status;
+  }
+  if (typeof config?.method === "string") {
+    loggable.method = config.method;
+  }
+  if (typeof config?.url === "string") {
+    loggable.path = config.url.split("?")[0];
+  }
+  return loggable;
+}
+
+/**
+ * The text of a failure that is safe to show: its `message` when that is a non-empty string, else `fallback`.
+ * Limit: `message` is shown verbatim, so a server message that quotes a secret is still shown.
+ */
+export function getSafeErrorMessage(error: unknown, fallback: string = createMessage(ERROR_0)): string {
+  const message = (error as { message?: unknown } | null | undefined)?.message;
+  return typeof message === "string" && message !== "" ? message : fallback;
+}
+
 export function doValidResponse(response: AxiosResponse<ApiResponse>) {
   if (!response) {
     throw Error(getErrorMessage(0));

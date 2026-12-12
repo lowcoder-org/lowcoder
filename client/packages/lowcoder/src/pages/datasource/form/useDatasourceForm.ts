@@ -6,6 +6,8 @@ import { useDispatch, useSelector } from "react-redux";
 import { getUser } from "../../../redux/selectors/usersSelectors";
 import { createDatasource, updateDatasource } from "../../../redux/reduxActions/datasourceActions";
 import { trans } from "i18n";
+import { getSafeErrorMessage } from "api/apiUtils";
+import { createMessage, ERROR_0 } from "constants/messages";
 import { registryDataSourcePlugin } from "constants/queryConstants";
 import { DatasourceType } from "@lowcoder-ee/constants/queryConstants";
 import { Datasource } from "@lowcoder-ee/constants/datasourceConstants";
@@ -98,12 +100,17 @@ export function useDatasourceForm() {
 
         DatasourceApi.testDatasource(request)
           .then((response) => {
+            // a resolved network error (no response) or a status without a body carries no data
+            if (!response?.data) {
+              messageInstance.error(createMessage(ERROR_0));
+              return;
+            }
             response.data.code === 1
               ? messageInstance.success(trans("query.connectSuccessfully"))
               : messageInstance.error(response.data.message);
           })
           .catch((e) => {
-            messageInstance.error(JSON.stringify(e));
+            messageInstance.error(getSafeErrorMessage(e));
           })
           .finally(() => setTestLoading(false));
       });

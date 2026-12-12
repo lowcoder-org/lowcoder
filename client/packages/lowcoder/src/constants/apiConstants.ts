@@ -6,6 +6,9 @@ export const REQUEST_TIMEOUT_MS = 20000;
 export const DEFAULT_EXECUTE_ACTION_TIMEOUT_MS = 15000;
 export const DEFAULT_TEST_DATA_SOURCE_TIMEOUT_MS = 30000;
 
+/** Replaces secret values in anything that may be shown or logged. */
+export const REDACTED_VALUE = "[redacted]";
+
 export const SHARE_TITLE = trans("share.title");
 
 export enum API_STATUS_CODES {
