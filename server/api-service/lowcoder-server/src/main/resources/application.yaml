@@ -143,6 +143,10 @@ management:
 # MongoDB command documents (stored datasource configs), and the Apache HTTP client headers and wire
 # (Authorization: Basic). They stay at INFO in every profile, including the `debug` profile whose `root: debug` would
 # otherwise enable them. Setting one of these names to DEBUG explicitly brings its output back.
+# The Elasticsearch REST client names the host and the request URI, which carries the stored path prefix, at DEBUG (each
+# response and failure) and at WARN (a response with a `Warning` header, such as a deprecation notice); it is held at ERROR,
+# which drops both, so that deprecation warnings of the Elasticsearch server are not logged by this client either.
+# Limit: the client's `tracer` logger (TRACE only) is not set here.
 logging:
   level:
     com.zaxxer.hikari.HikariConfig: INFO
@@ -150,3 +154,4 @@ logging:
     org.mongodb.driver.protocol.command: INFO
     org.apache.http.headers: INFO
     org.apache.http.wire: INFO
+    org.elasticsearch.client.RestClient: ERROR

@@ -232,6 +232,26 @@ public class OrganizationServiceImpl implements OrganizationService {
     }
 
     /**
+     * The active organization whose object id is exactly {@code objectId}: unlike {@link #getById} it never reads the key as
+     * a slug or a gid first, so a caller that has authorized one organization by its object id loads that organization even
+     * when another one's slug equals the id. A blank key is refused like {@link #getById} refuses it.
+     */
+    @Override
+    public Mono<Organization> getActiveByObjectId(String objectId) {
+        if (StringUtils.isBlank(objectId))
+            return noValidOrg();
+        return repository.findByIdAndState(objectId, ACTIVE).switchIfEmpty(noValidOrg());
+    }
+
+    /** {@link #getActiveByObjectId} for an organization in any state, deleted ones included. */
+    @Override
+    public Mono<Organization> getByObjectIdWithDeleted(String objectId) {
+        if (StringUtils.isBlank(objectId))
+            return noValidOrg();
+        return repository.findById(objectId).switchIfEmpty(noValidOrg());
+    }
+
+    /**
      * The common settings of the active organization named by an object id, a gid or a slug, in the order of
      * {@link #getById}. A blank key, as {@link #getById} defines it, is refused with UNABLE_TO_FIND_VALID_ORG before any
      * query (NEW-43).

@@ -243,6 +243,44 @@ class SqlBasedConfigMergeTest {
         }
     }
 
+    /** A config with a further public constructor declared before the ten-argument one: the merge and the reduced copy use the latter. */
+    public static class OverloadedConfig extends SqlBasedDatasourceConnectionConfig {
+
+        public OverloadedConfig(String database) {
+            super(database, null, null, null, null, false, null, false, false, null);
+        }
+
+        public OverloadedConfig(String database, String username, String password, String host, Long port, boolean usingSsl,
+                String serverTimezone, boolean isReadonly, boolean enableTurnOffPreparedStatement, Map<String, Object> extParams) {
+            super(database, username, password, host, port, usingSsl, serverTimezone, isReadonly, enableTurnOffPreparedStatement, extParams);
+        }
+
+        @Override
+        protected long defaultPort() {
+            return 1L;
+        }
+    }
+
+    /** Catches the merged and the reduced copy of a config with an additional public constructor losing the whole config. */
+    @Test
+    void aConfigWithAnotherPublicConstructorIsMergedAndReducedThroughTheTenArgumentOne() {
+        OverloadedConfig stored = new OverloadedConfig("db1", "user1", STORED_PASSWORD, "host1", 3306L, true, "tz1", true, true, Map.of("stored", "1"));
+        OverloadedConfig updated = new OverloadedConfig("db2", "user2", null, "host2", UPDATED_PORT, true, "UTC", true, true, Map.of("updated", "2"));
+
+        OverloadedConfig merged = (OverloadedConfig) stored.mergeWithUpdatedConfig(updated);
+        OverloadedConfig reduced = (OverloadedConfig) stored.withoutManagerOnlyValues();
+
+        assertThat(merged.getDatabase()).isEqualTo("db2");
+        assertThat(merged.getPort()).isEqualTo(UPDATED_PORT);
+        assertThat(merged.getPassword()).as("stored password kept").isEqualTo(STORED_PASSWORD);
+        assertThat(merged.getExtParams()).containsEntry("updated", "2");
+        assertThat(reduced.getDatabase()).isEqualTo("db1");
+        assertThat(reduced.getHost()).isEqualTo("host1");
+        assertThat(reduced.getPort()).isEqualTo(3306L);
+        assertThat(reduced.getPassword()).isNull();
+        assertThat(reduced.getExtParams()).isEmpty();
+    }
+
     private static TwoSecretsConfig twoSecrets(String password) {
         return new TwoSecretsConfig("db1", "user1", password, "host1", 1L, false, "tz1", false, false, Map.of()).withSecrets(SECRET_A, SECRET_B);
     }

@@ -35,6 +35,8 @@ public class RedisUriLogTest {
 
     private static final Duration TIMEOUT = Duration.ofSeconds(20);
     private static final String PASSWORD_MARK = "RD-PW-MARK";
+    private static final String USER_MARK = "RD-USER-MARK";
+    private static final String REDIS_URL_ERROR_TEXT = "The format of the URL error";
     private static final String ILLEGAL_CHARACTER = "Illegal character";
     private static final String LOG_PREFIX = "[RedisUriLogTest] ";
 
@@ -82,6 +84,30 @@ public class RedisUriLogTest {
     @Test
     public void anUnparsableFieldModeHostIsReportedWithoutThePassword() {
         assertTestFailsWithoutThePassword(RedisDatasourceConfig.buildFrom(Map.of("host", "bad host", "port", 6379, "password", PASSWORD_MARK)));
+    }
+
+    /**
+     * A URI with user info and no port parses as a URI, and Jedis then refuses it with an InvalidURIException that quotes the whole
+     * URI: the test result and every logged event (message and rendered throwable, causes included) lack the user name and the
+     * password.
+     */
+    @Test
+    public void aStoredUriWithoutAPortIsReportedWithoutItsUserNameAndPassword() {
+        DatasourceTestResult result = engine.testConnection(RedisDatasourceConfig.buildFrom(
+                Map.of("usingUri", true, "uri", "redis://" + USER_MARK + ":" + PASSWORD_MARK + "@redis.example"))).block(TIMEOUT);
+        String message = result.getInvalidMessage(Locale.ENGLISH);
+
+        System.out.println(LOG_PREFIX + "no-port result message: " + message);
+        assertFalse(result.isSuccess());
+        assertTrue(message.contains(REDIS_URL_ERROR_TEXT), message);
+        assertFalse(message.contains(PASSWORD_MARK) || message.contains(USER_MARK), message);
+        List<ILoggingEvent> errors = events.list.stream().filter(event -> event.getLevel() == Level.ERROR).toList();
+        assertFalse(errors.isEmpty(), "the test ERROR event exists");
+        for (ILoggingEvent event : events.list) {
+            String rendered = event.getFormattedMessage() + ThrowableProxyUtil.asString(event.getThrowableProxy());
+            System.out.println(LOG_PREFIX + event.getLevel() + " " + rendered);
+            assertFalse(rendered.contains(PASSWORD_MARK) || rendered.contains(USER_MARK), "rendered event: " + rendered);
+        }
     }
 
     @Test

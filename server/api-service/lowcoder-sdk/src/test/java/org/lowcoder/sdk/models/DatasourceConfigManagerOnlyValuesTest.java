@@ -1,6 +1,7 @@
 package org.lowcoder.sdk.models;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.lowcoder.sdk.contract.ManagerOnlyValuesAssertions.assertWithheld;
@@ -13,9 +14,17 @@ import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.lowcoder.sdk.config.JsonViews;
+import org.lowcoder.sdk.plugin.common.ssl.SslCertVerificationType;
+import org.lowcoder.sdk.plugin.common.ssl.VerifySelfSignedCertSslConfig;
 import org.lowcoder.sdk.plugin.graphql.GraphQLDatasourceConfig;
 import org.lowcoder.sdk.plugin.mysql.MysqlDatasourceConfig;
 import org.lowcoder.sdk.plugin.restapi.RestApiDatasourceConfig;
+import org.lowcoder.sdk.plugin.restapi.auth.BasicAuthConfig;
+import org.lowcoder.sdk.plugin.restapi.auth.RestApiAuthType;
+import org.lowcoder.sdk.util.JsonUtils;
+
+import tools.jackson.databind.JsonNode;
 
 /**
  * {@link DatasourceConnectionConfig#withoutManagerOnlyValues()} of the SDK's own configs: REST, GraphQL, the JS plugin
@@ -40,6 +49,18 @@ class DatasourceConfigManagerOnlyValuesTest {
     private static final String GRAPHQL_PARAM = "V-GQL-P";
     private static final String GRAPHQL_FORM = "V-GQL-F";
     private static final String GRAPHQL_BODY = "V-GQL-B";
+    private static final String REST_AUTH_PASSWORD = "V-REST-AUTH-PW";
+    private static final String REST_CERT = "V-REST-CERT";
+    private static final String GRAPHQL_AUTH_PASSWORD = "V-GQL-AUTH-PW";
+    private static final String REST_AUTH_USER = "rest-auth-user";
+    private static final String GRAPHQL_AUTH_USER = "gql-auth-user";
+    private static final String MEMBER_AUTH_CONFIG = "authConfig";
+    private static final String MEMBER_SSL_CONFIG = "sslConfig";
+    private static final String MEMBER_USERNAME = "username";
+    private static final String MEMBER_TYPE = "type";
+    private static final String MEMBER_PASSWORD = "password";
+    private static final String MEMBER_CERT = "selfSignedCert";
+    private static final String MEMBER_SSL_TYPE = "sslCertVerificationType";
     private static final String JS_PARAM = "V-JS-JP";
     private static final String JS_HEADER = "V-JS-JH";
     private static final String JS_DYNAMIC = "V-JS-JD";
@@ -47,6 +68,14 @@ class DatasourceConfigManagerOnlyValuesTest {
     private static final String SQL_EXTRA = "V-SQL-X";
     private static final String SQL_PASSWORD = "V-SQL-PW";
     private static final String JS_TYPE = "jsPlugin";
+
+    private static BasicAuthConfig basicAuth(String username, String password) {
+        return BasicAuthConfig.builder().type(RestApiAuthType.BASIC_AUTH).username(username).password(password).build();
+    }
+
+    private static JsonNode publicTree(DatasourceConnectionConfig config) {
+        return JsonUtils.readTree(JsonUtils.toJsonSafely(config, JsonViews.Public.class));
+    }
 
     private static List<Property> properties(String marker) {
         return List.of(new Property("key-" + marker, "value-" + marker));
@@ -62,6 +91,9 @@ class DatasourceConfigManagerOnlyValuesTest {
                 .body(REST_BODY)
                 .forwardCookies(Set.of("session-cookie"))
                 .forwardAllCookies(true)
+                .authConfig(basicAuth(REST_AUTH_USER, REST_AUTH_PASSWORD))
+                .sslConfig(VerifySelfSignedCertSslConfig.builder()
+                        .sslCertVerificationType(SslCertVerificationType.VERIFY_SELF_SIGNED_CERT).selfSignedCert(REST_CERT).build())
                 .build();
 
         DatasourceConnectionConfig result = assertWithheld(original, tree -> {
@@ -69,12 +101,21 @@ class DatasourceConfigManagerOnlyValuesTest {
             emptyList(tree, MEMBER_FORM_DATA);
             emptyList(tree, MEMBER_HEADERS);
             nullValue(tree, MEMBER_BODY);
-        }, REST_HEADER, REST_PARAM, REST_FORM, REST_BODY);
+        }, REST_HEADER, REST_PARAM, REST_FORM, REST_BODY, REST_AUTH_PASSWORD, REST_CERT);
 
         RestApiDatasourceConfig stripped = (RestApiDatasourceConfig) result;
         System.out.println(TAG + "REST kept: url " + stripped.getUrl() + ", cookies " + stripped.getForwardCookies());
         assertEquals(URL, stripped.getUrl());
         assertEquals(Set.of("session-cookie"), stripped.getForwardCookies());
+        // the nested secrets are Internal members, so the Public JSON of the kept objects holds their public metadata only
+        JsonNode publicJson = publicTree(stripped);
+        assertEquals(REST_AUTH_USER, publicJson.get(MEMBER_AUTH_CONFIG).get(MEMBER_USERNAME).asString());
+        assertEquals(RestApiAuthType.BASIC_AUTH.name(), publicJson.get(MEMBER_AUTH_CONFIG).get(MEMBER_TYPE).asString());
+        assertFalse(publicJson.get(MEMBER_AUTH_CONFIG).has(MEMBER_PASSWORD), "the nested auth password is not in the Public JSON");
+        assertEquals(SslCertVerificationType.VERIFY_SELF_SIGNED_CERT.name(), publicJson.get(MEMBER_SSL_CONFIG).get(MEMBER_SSL_TYPE).asString());
+        assertFalse(publicJson.get(MEMBER_SSL_CONFIG).has(MEMBER_CERT), "the nested certificate is not in the Public JSON");
+        assertSame(original.getAuthConfig(), stripped.getAuthConfig());
+        assertSame(original.getSslConfig(), stripped.getSslConfig());
     }
 
     @Test
@@ -86,6 +127,7 @@ class DatasourceConfigManagerOnlyValuesTest {
                 .headers(properties(GRAPHQL_HEADER))
                 .body(GRAPHQL_BODY)
                 .forwardCookies(Set.of("session-cookie"))
+                .authConfig(basicAuth(GRAPHQL_AUTH_USER, GRAPHQL_AUTH_PASSWORD))
                 .build();
 
         DatasourceConnectionConfig result = assertWithheld(original, tree -> {
@@ -93,9 +135,13 @@ class DatasourceConfigManagerOnlyValuesTest {
             emptyList(tree, MEMBER_FORM_DATA);
             emptyList(tree, MEMBER_HEADERS);
             nullValue(tree, MEMBER_BODY);
-        }, GRAPHQL_HEADER, GRAPHQL_PARAM, GRAPHQL_FORM, GRAPHQL_BODY);
+        }, GRAPHQL_HEADER, GRAPHQL_PARAM, GRAPHQL_FORM, GRAPHQL_BODY, GRAPHQL_AUTH_PASSWORD);
 
         assertEquals(URL, ((GraphQLDatasourceConfig) result).getUrl());
+        JsonNode publicJson = publicTree(result);
+        assertEquals(GRAPHQL_AUTH_USER, publicJson.get(MEMBER_AUTH_CONFIG).get(MEMBER_USERNAME).asString());
+        assertFalse(publicJson.get(MEMBER_AUTH_CONFIG).has(MEMBER_PASSWORD), "the nested auth password is not in the Public JSON");
+        assertSame(original.getAuthConfig(), ((GraphQLDatasourceConfig) result).getAuthConfig());
     }
 
     @Test

@@ -113,7 +113,9 @@ public class DatasourceApiServiceImpl implements DatasourceApiService {
     /**
      * The datasources of the application's organization the visitor may use: {@link #listOrgDataSources} of the application's
      * organization, so the same organization membership check and the same NOT_AUTHORIZED for a visitor who is not a member
-     * (no application permission is checked); an unknown application lists nothing.
+     * (no application permission is checked). An unknown application id is NO_RESOURCE_FOUND (from
+     * {@code ApplicationService.findById}); the id of an existing application of an organization the visitor does not belong
+     * to is NOT_AUTHORIZED, so a caller can tell the two apart, without any datasource having been read.
      */
     @Override
     public Flux<DatasourceView> listAppDataSources(String appId, String name, String type) {

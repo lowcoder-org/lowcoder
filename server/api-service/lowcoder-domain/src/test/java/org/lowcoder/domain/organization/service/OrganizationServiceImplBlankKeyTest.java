@@ -6,6 +6,8 @@ import static org.lowcoder.domain.organization.model.OrganizationState.ACTIVE;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -42,8 +44,8 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
- * NEW-43 without a database: {@code OrganizationServiceImpl.getById}, {@code getByIdWithDeleted} and
- * {@code getOrgCommonSettings} refuse a blank key (null, empty, only whitespace) with UNABLE_TO_FIND_VALID_ORG and the key
+ * NEW-43 without a database: {@code OrganizationServiceImpl.getById}, {@code getByIdWithDeleted},
+ * {@code getOrgCommonSettings}, {@code getActiveByObjectId} and {@code getByObjectIdWithDeleted} refuse a blank key (null, empty, only whitespace) with UNABLE_TO_FIND_VALID_ORG and the key
  * INVALID_ORG_ID before any query: the organization repository, a mock, is not touched. One invocation per lookup and key, so
  * that a lookup's refusal is checked whatever the other two do. The service's other collaborators are mocks that these
  * lookups do not use. What the real queries answer for such a key is
@@ -60,10 +62,12 @@ class OrganizationServiceImplBlankKeyTest {
     static final String MIXED_WHITESPACE_KEY = "\t \n";
     /** The message key of the refusal. */
     static final String INVALID_ORG_ID_KEY = "INVALID_ORG_ID";
-    /** The three lookups, by name. */
+    /** The lookups, by name. */
     static final String GET_BY_ID = "getById";
     static final String GET_BY_ID_WITH_DELETED = "getByIdWithDeleted";
     static final String GET_ORG_COMMON_SETTINGS = "getOrgCommonSettings";
+    static final String GET_ACTIVE_BY_OBJECT_ID = "getActiveByObjectId";
+    static final String GET_BY_OBJECT_ID_WITH_DELETED = "getByObjectIdWithDeleted";
 
     private final OrganizationRepository repository = mock(OrganizationRepository.class);
     private final OrganizationServiceImpl service = new OrganizationServiceImpl(mock(UserRepository.class), mock(AssetRepository.class),
@@ -71,11 +75,12 @@ class OrganizationServiceImplBlankKeyTest {
             mock(ApplicationContext.class), mock(CommonConfig.class), mock(ConfigCenter.class), mock(BiRelationService.class));
 
     private final Map<String, Function<String, Mono<?>>> lookups = Map.of(GET_BY_ID, service::getById,
-            GET_BY_ID_WITH_DELETED, service::getByIdWithDeleted, GET_ORG_COMMON_SETTINGS, service::getOrgCommonSettings);
+            GET_BY_ID_WITH_DELETED, service::getByIdWithDeleted, GET_ORG_COMMON_SETTINGS, service::getOrgCommonSettings,
+            GET_ACTIVE_BY_OBJECT_ID, service::getActiveByObjectId, GET_BY_OBJECT_ID_WITH_DELETED, service::getByObjectIdWithDeleted);
 
-    /** Every lookup with every blank key, the lookups in the order of the class's javadoc. */
+    /** Every lookup with every blank key. */
     static Stream<Arguments> lookupsAndBlankKeys() {
-        return Stream.of(GET_BY_ID, GET_BY_ID_WITH_DELETED, GET_ORG_COMMON_SETTINGS)
+        return Stream.of(GET_BY_ID, GET_BY_ID_WITH_DELETED, GET_ORG_COMMON_SETTINGS, GET_ACTIVE_BY_OBJECT_ID, GET_BY_OBJECT_ID_WITH_DELETED)
                 .flatMap(lookup -> Stream.of(NULL_KEY, EMPTY_KEY, WHITESPACE_KEY, MIXED_WHITESPACE_KEY).map(key -> Arguments.of(lookup, key)));
     }
 
@@ -96,6 +101,34 @@ class OrganizationServiceImplBlankKeyTest {
         BizException biz = (BizException) error;
         assertThat(biz.getError()).as(lookup).isEqualTo(BizError.UNABLE_TO_FIND_VALID_ORG);
         assertThat(biz.getMessageKey()).as(lookup).isEqualTo(INVALID_ORG_ID_KEY);
+    }
+
+    /**
+     * P3: catches the exact object id lookups resolving the key as a slug or a gid first: with another organization holding a
+     * slug equal to the key, {@code getById} answers that other one (the hazard), while {@code getActiveByObjectId} and
+     * {@code getByObjectIdWithDeleted} ask only the id queries and answer the organization with that object id.
+     */
+    @Test
+    void theObjectIdLookupsNeverResolveTheKeyAsASlugFirstP3() {
+        Organization byId = Organization.builder().name(ORG_NAME).build();
+        Organization bySlug = Organization.builder().name("slug-collider").build();
+        when(repository.findBySlugAndState(OBJECT_ID, ACTIVE)).thenReturn(Mono.just(bySlug));
+        when(repository.findByIdAndState(OBJECT_ID, ACTIVE)).thenReturn(Mono.just(byId));
+        when(repository.findById(OBJECT_ID)).thenReturn(Mono.just(byId));
+
+        Organization slugFirst = service.getById(OBJECT_ID).block(TIMEOUT);
+        Organization activeExact = service.getActiveByObjectId(OBJECT_ID).block(TIMEOUT);
+        Organization deletedExact = service.getByObjectIdWithDeleted(OBJECT_ID).block(TIMEOUT);
+
+        System.out.println(LOG_PREFIX + "getById -> " + slugFirst.getName() + ", getActiveByObjectId -> " + activeExact.getName()
+                + ", getByObjectIdWithDeleted -> " + deletedExact.getName());
+        assertThat(slugFirst.getName()).as("getById is slug-first").isEqualTo("slug-collider");
+        assertThat(activeExact.getName()).isEqualTo(ORG_NAME);
+        assertThat(deletedExact.getName()).isEqualTo(ORG_NAME);
+        verify(repository, times(1)).findBySlugAndState(OBJECT_ID, ACTIVE);
+        verify(repository, never()).findBySlug(any());
+        verify(repository, never()).findByGidAndState(any(), any());
+        verify(repository, never()).findByGid(any());
     }
 
     /** A valid object id, the key of the one organization the NEW-81 cases look up. */

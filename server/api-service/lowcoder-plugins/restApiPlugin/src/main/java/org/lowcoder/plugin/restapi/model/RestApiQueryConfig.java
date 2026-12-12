@@ -2,7 +2,7 @@ package org.lowcoder.plugin.restapi.model;
 
 import static org.apache.commons.collections4.ListUtils.emptyIfNull;
 import static org.lowcoder.sdk.exception.PluginCommonError.INVALID_QUERY_SETTINGS;
-import static org.lowcoder.sdk.util.JsonUtils.fromJson;
+import static org.lowcoder.sdk.util.JsonUtils.fromJsonQuietly;
 import static org.lowcoder.sdk.util.JsonUtils.toJson;
 
 import java.util.List;
@@ -48,8 +48,13 @@ public class RestApiQueryConfig {
      */
     private final String bodyType;
 
+    /**
+     * The query config bound from the editor's map. A map that cannot be bound is the fixed ERROR below and INVALID_RESTAPI; the
+     * parse failure itself is not logged ({@code fromJsonQuietly}: the Jackson message quotes the config text, which carries
+     * credentials). Limit: other bindings of stored configs keep their own logging.
+     */
     public static RestApiQueryConfig from(Map<String, Object> queryConfigs) {
-        RestApiQueryConfig queryConfig = fromJson(toJson(queryConfigs), RestApiQueryConfig.class);
+        RestApiQueryConfig queryConfig = fromJsonQuietly(toJson(queryConfigs), RestApiQueryConfig.class);
         if (queryConfig == null) {
             log.error("deserialize query config fail");
             throw new PluginException(INVALID_QUERY_SETTINGS, "INVALID_RESTAPI");

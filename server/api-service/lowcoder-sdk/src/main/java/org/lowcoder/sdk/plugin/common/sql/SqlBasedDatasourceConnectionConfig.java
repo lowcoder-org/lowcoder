@@ -27,6 +27,10 @@ import static org.lowcoder.sdk.util.ExceptionUtils.ofException;
 @SuperBuilder
 public abstract class SqlBasedDatasourceConnectionConfig implements DatasourceConnectionConfig {
 
+    /** The ten SQL fields, in order: the public constructor a config class builds its merged and its reduced copy with (port boxed). */
+    private static final Class<?>[] SQL_CONSTRUCTOR_PARAMETERS = {String.class, String.class, String.class, String.class, Long.class,
+            boolean.class, String.class, boolean.class, boolean.class, Map.class};
+
     /** The message of the failure of encrypting the secrets of a config that has additional secrets; it names no secret. */
     private static final String SECRETS_ENCRYPT_FAILURE = "fail to encrypt datasource secrets";
 
@@ -134,8 +138,10 @@ public abstract class SqlBasedDatasourceConnectionConfig implements DatasourceCo
     /**
      * Withheld: {@code extParams} (an empty map) and the password (null; it is a {@code JsonViews.Internal} member anyway).
      * Kept: every other field. Built through the public constructor, as {@link #mergeWithUpdatedConfig} builds the merged
-     * config. Limits: a config class without a public constructor of the ten SQL fields (or whose constructor takes other
-     * arguments) fails here with a runtime exception and overrides this method; so do the classes with secrets of their own.
+     * config. The constructor is looked up by its ten parameter types ({@link #SQL_CONSTRUCTOR_PARAMETERS}, the port a boxed
+     * {@code Long}), so a class with further public constructors is built through the right one. Limits: a config class without
+     * that public constructor fails here with a runtime exception and overrides this method; so do the classes with secrets of
+     * their own.
      */
     @Override
     public DatasourceConnectionConfig withoutManagerOnlyValues() {
@@ -164,11 +170,11 @@ public abstract class SqlBasedDatasourceConnectionConfig implements DatasourceCo
     private DatasourceConnectionConfig createMergedConnectionConfig(String database, String username, String password, String host,
             long port, boolean usingSsl, String serverTimezone, boolean readonly, boolean enableTurnOffPreparedStatement,
             Map<String, Object> extParams) {
-        Constructor<?>[] constructors = getClass().getConstructors();
         try {
-            return (DatasourceConnectionConfig) constructors[0].newInstance(database, username, password,
+            Constructor<?> constructor = getClass().getConstructor(SQL_CONSTRUCTOR_PARAMETERS);
+            return (DatasourceConnectionConfig) constructor.newInstance(database, username, password,
                     host, port, usingSsl, serverTimezone, readonly, enableTurnOffPreparedStatement, extParams);
-        } catch (InstantiationException | IllegalAccessException | InvocationTargetException e) {
+        } catch (NoSuchMethodException | InstantiationException | IllegalAccessException | InvocationTargetException e) {
             throw new ServerException("fail to create SQL data source: {0}", e.getMessage());
         }
     }

@@ -30,6 +30,12 @@ public interface OrganizationService {
 
     Mono<Organization> getByIdWithDeleted(String id);
 
+    /** The active organization with exactly this object id; a gid or a slug is never matched. */
+    Mono<Organization> getActiveByObjectId(String objectId);
+
+    /** The organization with exactly this object id, deleted ones included; a gid or a slug is never matched. */
+    Mono<Organization> getByObjectIdWithDeleted(String objectId);
+
     @NonEmptyMono
     Flux<Organization> getByIds(Collection<String> ids);
     @NonEmptyMono
