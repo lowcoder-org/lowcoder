@@ -1,8 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Page, TestInfo } from "@playwright/test";
-import { createDatasourceRaw, datasourceDetailRaw, listDatasourcesRaw, testDatasourceRaw, type RegisteredUser } from "../../src/api/client";
+import { apiRaw, createDatasourceRaw, datasourceDetailRaw, listDatasourcesRaw, testDatasourceRaw, type RegisteredUser } from "../../src/api/client";
 import {
-  ACCEPT_LANGUAGE_HEADER,
   API_ERRORS,
   API_OK,
   API_PATHS,
@@ -36,6 +35,8 @@ import { expectAnswer } from "../../src/security/assertions";
  * its passphrase are looked for as text (a body line of the key, the passphrase) in the answers read here, not in the stored document.
  */
 
+/** The query parameter the server resolves the language of its answers from (`CustomWebFluxConfiguration.localeContextResolver`). */
+const LANGUAGE_QUERY_PARAMETER = "lang";
 const CREATED = { status: 201, code: API_OK } as const;
 const UPDATED = { status: 200, code: API_OK } as const;
 const SNOWFLAKE_ACCOUNT = "e2e-account";
@@ -159,15 +160,18 @@ test.describe("Snowflake data source form: key-pair authentication", () => {
     expect(saved.id, "with no id").toBeUndefined();
     await expect(datasources.notices.last(), "Save shows the English message").toContainText(SNOWFLAKE_KEY_MESSAGES.NOT_PEM.en);
     expect(rowTextOf(await listDatasourcesRaw(page.request, apiUser.orgId), name), "nothing was saved").toBeUndefined();
-    const chinese = await createDatasourceRaw(
-      page.request,
-      snowflakeDatasourceBody({
+    // The language of a 4xx answer comes from the `lang` QUERY parameter, not from `Accept-Language`: `CustomWebFluxConfiguration.localeContextResolver`
+    // (server, lowcoder-server) reads `?lang=`, defaulting to en_US, and `GlobalExceptionHandler.catchBizException` renders with that locale.
+    // `Accept-Language` is read only by `CustomErrorWebExceptionHandler`, which answers 5xx errors (measured: a request with `Accept-Language: zh`
+    // got the English text, one with `?lang=zh` the Chinese one).
+    const chinese = await apiRaw(page.request, "POST", API_PATHS.DATASOURCES, {
+      data: snowflakeDatasourceBody({
         orgId: apiUser.orgId,
         name,
         config: { host: SNOWFLAKE_ACCOUNT, database: SNOWFLAKE_DATABASE, username: SNOWFLAKE_USER, authType: SNOWFLAKE_AUTH_TYPES.KEY_PAIR, privateKey: NOT_A_KEY_TEXT },
       }),
-      { [ACCEPT_LANGUAGE_HEADER]: CHINESE_LANGUAGE },
-    );
+      params: { [LANGUAGE_QUERY_PARAMETER]: CHINESE_LANGUAGE },
+    });
     expectAnswer(chinese, API_ERRORS.INVALID_DATASOURCE_CONFIGURATION, "the same refusal for a client that asks for Chinese");
     expect(chinese.body, "its message is the Chinese text").toContain(SNOWFLAKE_KEY_MESSAGES.NOT_PEM.zh);
     expect(chinese.body, "and not the English one").not.toContain(SNOWFLAKE_KEY_MESSAGES.NOT_PEM.en);
@@ -201,7 +205,8 @@ test.describe("Snowflake data source form: key-pair authentication", () => {
     expect(rowTextOf(await listDatasourcesRaw(page.request, apiUser.orgId), right.id as string), "listed once saved").toBeDefined();
   });
 
-  test("D17d the key-pair mode asks for a user name and a key before it sends anything", async ({ page }, testInfo) => {
+  test("D17d the key-pair mode asks for a user name and a key before it sends anything", async ({ page, apiUser: _user }, testInfo) => {
+    // `apiUser` signs a new user in on the page: without a session the data source page redirects to the login page and `#name` never shows
     const datasources = new DatasourcePage(page);
     await datasources.openNewForm("snowflake");
     await datasources.nameInput.fill(datasourceName(testInfo, "required"));

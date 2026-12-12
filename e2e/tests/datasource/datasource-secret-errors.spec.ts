@@ -77,6 +77,26 @@ async function openFilledRestForm(page: Page, echoUrl: string, secret: string, t
   return datasources;
 }
 
+const POSTGRES_TYPE = "postgres";
+/** Values for the required fields of the PostgreSQL form (`sqlDatasourceForm`); nothing connects to them, the test request is answered by the route. */
+const POSTGRES_FORM_VALUES = { host: "e2e-form-host.invalid", database: "e2e_form_db" } as const;
+
+/**
+ * Opens the PostgreSQL create form and fills it with `secret` as its password. The REST API and GraphQL forms have NO "Test Connection"
+ * button (`enableTest: false` in `datasourceFormRegistry.tsx`), so the Test Connection tests use a form that has one; the port field
+ * keeps its default (5432).
+ */
+async function openFilledPostgresForm(page: Page, secret: string, testName: string): Promise<DatasourcePage> {
+  const datasources = new DatasourcePage(page);
+  await datasources.openNewForm(POSTGRES_TYPE);
+  await datasources.nameInput.fill(`${FORM_NAME_PREFIX}-${testName}`);
+  await datasources.field("host").fill(POSTGRES_FORM_VALUES.host);
+  await datasources.field("database").fill(POSTGRES_FORM_VALUES.database);
+  await datasources.field("username").fill(DATASOURCE_USER);
+  await datasources.field("password").fill(secret);
+  return datasources;
+}
+
 /** The whole text of the notifications on the page, as one string (a boolean search over it keeps the secret out of messages). */
 async function noticesText(datasources: DatasourcePage): Promise<string> {
   return (await datasources.notices.allTextContents()).join("\n");
@@ -89,11 +109,11 @@ async function expectNothingLeaked(capture: ConsoleCapture, datasources: Datasou
 }
 
 test.describe("data source forms: a failed request leaks no secret", () => {
-  test("D18a Test Connection answered 502 shows the busy message and neither a notification nor the console holds the password", async ({ page, apiUser: _user, echo }, testInfo) => {
+  test("D18a Test Connection answered 502 shows the busy message and neither a notification nor the console holds the password", async ({ page, apiUser: _user }, testInfo) => {
     const secret = secretMarkers().formData;
     const capture = captureConsole(page);
     const attempts = await interceptRequest(page, "POST", API_PATHS.DATASOURCE_TEST, badGateway);
-    const datasources = await openFilledRestForm(page, echo.url, secret, `test502-w${testInfo.workerIndex}`);
+    const datasources = await openFilledPostgresForm(page, secret, `test502-w${testInfo.workerIndex}`);
     await expect(datasources.notices, "before: no notification").toHaveCount(0);
     expect(attempts.bodies, "before: no test request was made").toEqual([]);
 
@@ -103,11 +123,11 @@ test.describe("data source forms: a failed request leaks no secret", () => {
     await expectNothingLeaked(capture, datasources, secret, attempts, "502");
   });
 
-  test("D18b Test Connection without an answer shows the connection message and neither a notification nor the console holds the password", async ({ page, apiUser: _user, echo }, testInfo) => {
+  test("D18b Test Connection without an answer shows the connection message and neither a notification nor the console holds the password", async ({ page, apiUser: _user }, testInfo) => {
     const secret = secretMarkers().formData;
     const capture = captureConsole(page);
     const attempts = await interceptRequest(page, "POST", API_PATHS.DATASOURCE_TEST, abort);
-    const datasources = await openFilledRestForm(page, echo.url, secret, `testabort-w${testInfo.workerIndex}`);
+    const datasources = await openFilledPostgresForm(page, secret, `testabort-w${testInfo.workerIndex}`);
     await expect(datasources.notices, "before: no notification").toHaveCount(0);
 
     await datasources.testConnectionButton.click();
