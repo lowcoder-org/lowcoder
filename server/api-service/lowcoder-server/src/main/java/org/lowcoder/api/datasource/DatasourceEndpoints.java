@@ -2,6 +2,8 @@ package org.lowcoder.api.datasource;
 
 import com.fasterxml.jackson.annotation.JsonView;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import jakarta.annotation.Nullable;
 import jakarta.validation.Valid;
 import org.lowcoder.api.framework.view.PageResponseView;
@@ -185,10 +187,13 @@ public interface DatasourceEndpoints
 			tags = TAG_DATASOURCE_MANAGEMENT,
 		    operationId = "getDatasourceInfo",
 		    summary = "Get data source information",
-		    description = "Obtain information related to a data source within Lowcoder."
+		    description = "Pool statistics of one datasource: connection counts and `db`/`schema`/`warehouse`/`role` only. The caller must be able to manage the datasource."
 	)
     @GetMapping("/info")
-    public Mono<ResponseView<Object>> info(@RequestParam(required = false) String datasourceId);
+    public Mono<ResponseView<Object>> info(
+            @Parameter(name = "datasourceId", in = ParameterIn.QUERY, required = true,
+                    description = "id of the datasource; the caller must be able to manage it")
+            @RequestParam(required = false) String datasourceId);
 
     public record BatchAddPermissionRequest(String role, Set<String> userIds, Set<String> groupIds) {
     }
