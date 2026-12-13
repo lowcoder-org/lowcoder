@@ -88,9 +88,14 @@ const INITIAL_TEXTS: Record<TextName, string> = {
   transfer1Target: "[]",
 };
 
-/** The popup of an open antd select-like control: closed popups stay in the DOM, so only the visible one counts. */
+/**
+ * The popup of an open antd select-like control: closed popups stay in the DOM, so only the visible one counts. A popup
+ * that was just closed keeps `ant-slide-up-leave` for the length of its animation and has not yet received
+ * `ant-select-dropdown-hidden`; without the second exclusion the popup of the previous select and the one that opens
+ * next both match, and `getByText` fails on two elements.
+ */
 function openPopup(page: Page): Locator {
-  return page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden)");
+  return page.locator(".ant-select-dropdown:not(.ant-select-dropdown-hidden):not(.ant-slide-up-leave)");
 }
 
 async function expectTexts(view: AppViewPage, expected: Record<TextName, string>, step: string): Promise<void> {
