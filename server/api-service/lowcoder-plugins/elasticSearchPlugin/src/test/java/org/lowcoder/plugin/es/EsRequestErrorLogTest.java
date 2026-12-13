@@ -54,6 +54,11 @@ public class EsRequestErrorLogTest {
                     Map.of("connectionString", server.baseUrl() + "/" + PREFIX_MARK, "username", "elastic", "password", PASSWORD_MARK))).block(TIMEOUT);
 
             assertFalse(result.isSuccess());
+            // the text the form shows to the editor: the status, not the exception message with the host and the prefixed URI
+            String shown = result.getInvalidMessage(java.util.Locale.ENGLISH);
+            System.out.println(LOG_PREFIX + "message shown: " + shown);
+            assertFalse(shown.contains(PREFIX_MARK), shown);
+            assertTrue(shown.contains(String.valueOf(UNAUTHORIZED)), shown);
             assertFalse(server.requests().isEmpty(), "the server was asked, under the prefix");
             assertTrue(server.requests().get(0).pathAndQuery().contains(PREFIX_MARK), server.requests().get(0).pathAndQuery());
 

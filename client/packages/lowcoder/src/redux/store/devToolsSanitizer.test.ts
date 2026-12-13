@@ -335,3 +335,117 @@ describe("sanitizeDevToolsState", () => {
     expect(_.get(sanitized, "ui.users.apiKeys[0].token")).toBe(REDACTED_VALUE);
   });
 });
+
+describe("npm registry entries are redacted as a whole", () => {
+  const URL_SECRET = "URL-SECRET-1";
+  const PLAIN_URL = "https://registry.example.com/npm/";
+  const WITH_USER_INFO = `https://user:${URL_SECRET}@registry.example.com/npm/`;
+  const WITH_USER_ONLY = `https://${URL_SECRET}@registry.example.com/npm/`;
+  const WITH_QUERY = `https://registry.example.com/npm/?token=${URL_SECRET}`;
+  const WITH_BOTH = `https://user:${URL_SECRET}@registry.example.com:8443/npm/?token=${URL_SECRET}#frag`;
+  const UNPARSABLE_WITH_AT = `not a url ${URL_SECRET}@host`;
+  const UNPARSABLE_WITH_QUERY = `not a url?token=${URL_SECRET}`;
+  const UNPARSABLE_PLAIN = "not a url";
+
+  const entry = (url: string, credentials?: string) => ({
+    scope: { type: "global" },
+    registry: { url, auth: credentials === undefined ? { type: "none" } : { type: "bearer", credentials } },
+  });
+
+  /** One action per place the registries travel: the answer's data, the request value, and the success payload. */
+  const ACTIONS = [
+    { name: "FETCH_COMMON_SETTING_SUCCESS", make: (entries: unknown[]) => ({ type: ReduxActionTypes.FETCH_COMMON_SETTING_SUCCESS, payload: { success: true, data: { npmRegistries: entries } } }), registriesOf: (payload: any) => payload.data.npmRegistries },
+    { name: "SET_COMMON_SETTING", make: (entries: unknown[]) => ({ type: ReduxActionTypes.SET_COMMON_SETTING, payload: { orgId: HOME_ORG_ID, data: { key: "npmRegistries", value: entries } } }), registriesOf: (payload: any) => payload.data.value },
+  ];
+  const stateWith = (entries: unknown[]) => ({ ui: { commonSettings: { settings: { npmRegistries: entries } } } });
+
+  describe.each(ACTIONS)("$name", ({ make, registriesOf }) => {
+    test.each([
+      ["a url with user:password@", WITH_USER_INFO, `https://${REDACTED_VALUE}@registry.example.com/npm/`],
+      ["a url with a user name only", WITH_USER_ONLY, `https://${REDACTED_VALUE}@registry.example.com/npm/`],
+      ["a url with a query", WITH_QUERY, `https://registry.example.com/npm/?${REDACTED_VALUE}`],
+      ["a url with user-info, port, query and fragment", WITH_BOTH, `https://${REDACTED_VALUE}@registry.example.com:8443/npm/?${REDACTED_VALUE}#frag`],
+      ["an unparsable string with @", UNPARSABLE_WITH_AT, REDACTED_VALUE],
+      ["an unparsable string with ?", UNPARSABLE_WITH_QUERY, REDACTED_VALUE],
+    ])("%s is redacted, with its credentials, and the input is untouched", (_name, url, expectedUrl) => {
+      const action = deepFreeze(make([entry(url, DEV_TOOLS_SECRET)]));
+      const before = _.cloneDeep(action);
+
+      const sanitized = sanitizeDevToolsAction(action);
+      console.log("[devToolsSanitizer] registry url", JSON.stringify(registriesOf(sanitized.payload)));
+
+      const [registry] = registriesOf(sanitized.payload);
+      expect(registry.registry.url).toBe(expectedUrl);
+      expect(registry.registry.auth).toEqual({ type: "bearer", credentials: REDACTED_VALUE });
+      expect(JSON.stringify(sanitized)).not.toContain(URL_SECRET);
+      expect(JSON.stringify(sanitized)).not.toContain(DEV_TOOLS_SECRET);
+      expect(action).toEqual(before);
+      expect(JSON.stringify(action)).toContain(URL_SECRET);
+    });
+
+    test.each([
+      ["a plain url", PLAIN_URL],
+      ["a plain unparsable string", UNPARSABLE_PLAIN],
+    ])("%s without credentials is returned by identity", (_name, url) => {
+      const registry = entry(url);
+      const action = deepFreeze(make([registry]));
+
+      const sanitized = sanitizeDevToolsAction(action);
+
+      expect(registriesOf(sanitized.payload)[0]).toBe(registry);
+      expect(registriesOf(sanitized.payload)[0].registry.url).toBe(url);
+    });
+
+    test("only the registry that holds a secret is copied; the others stay the same objects", () => {
+      const clean = entry(PLAIN_URL);
+      const dirty = entry(WITH_QUERY, DEV_TOOLS_SECRET);
+      const action = deepFreeze(make([clean, dirty]));
+
+      const sanitized = sanitizeDevToolsAction(action);
+
+      const [first, second] = registriesOf(sanitized.payload);
+      expect(first).toBe(clean);
+      expect(second).not.toBe(dirty);
+      expect(second.registry.url).toBe(`https://registry.example.com/npm/?${REDACTED_VALUE}`);
+    });
+  });
+
+  describe("the state sanitizer (ui.commonSettings.settings.npmRegistries)", () => {
+    const initial = initialAppState() as any;
+    const withRegistries = (entries: unknown[]) => ({ ...initial, ui: { ...initial.ui, commonSettings: { ...initial.ui.commonSettings, settings: { npmRegistries: entries } } } });
+
+    test.each([
+      ["a url with user:password@", WITH_USER_INFO, `https://${REDACTED_VALUE}@registry.example.com/npm/`],
+      ["a url with a query", WITH_QUERY, `https://registry.example.com/npm/?${REDACTED_VALUE}`],
+      ["an unparsable string with @", UNPARSABLE_WITH_AT, REDACTED_VALUE],
+    ])("%s is redacted with its credentials and the state is not mutated", (_name, url, expectedUrl) => {
+      const state = deepFreeze(withRegistries([entry(url, DEV_TOOLS_SECRET)]));
+      const before = _.cloneDeep(state);
+
+      const sanitized = sanitizeDevToolsState(state) as any;
+      console.log("[devToolsSanitizer] state registries", JSON.stringify(sanitized.ui.commonSettings.settings.npmRegistries));
+
+      const [registry] = sanitized.ui.commonSettings.settings.npmRegistries;
+      expect(registry.registry.url).toBe(expectedUrl);
+      expect(registry.registry.auth.credentials).toBe(REDACTED_VALUE);
+      expect(JSON.stringify(sanitized)).not.toContain(URL_SECRET);
+      expect(state).toEqual(before);
+    });
+
+    test("a state whose registry has a plain url and no credentials is returned as the same object", () => {
+      const state = deepFreeze(withRegistries([entry(PLAIN_URL)]));
+      expect(sanitizeDevToolsState(state)).toBe(state);
+    });
+
+    test("a state-like value with a registry of the wrong shape is left alone", () => {
+      const state = deepFreeze({ ui: { commonSettings: { settings: { npmRegistries: [null, "text", { registry: "text" }] } } } });
+      expect(sanitizeDevToolsState(state)).toBe(state);
+    });
+  });
+
+  test("a registry without a url keeps its shape and still has its credentials redacted", () => {
+    const registry = { scope: { type: "global" }, registry: { auth: { type: "bearer", credentials: DEV_TOOLS_SECRET } } };
+    const sanitized = sanitizeDevToolsAction(deepFreeze(ACTIONS[0].make([registry])));
+    expect(ACTIONS[0].registriesOf(sanitized.payload)[0]).toEqual({ scope: { type: "global" }, registry: { auth: { type: "bearer", credentials: REDACTED_VALUE } } });
+  });
+});

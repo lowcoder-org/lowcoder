@@ -1368,6 +1368,7 @@ export const zh = {
   "privateKey": "私钥",
   "privateKeyRequireMsg": "请输入私钥",
   "privateKeyPassphrase": "私钥密码",
+  "privateKeyPassphraseNeedsKeyMsg": "请同时输入新的私钥：已保存的密码属于已保存的私钥。",
   "userNameRequireMsg": "请输入用户名",
   },
   "lowcoderQuery": {

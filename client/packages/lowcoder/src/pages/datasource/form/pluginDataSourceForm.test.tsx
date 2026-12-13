@@ -1,7 +1,8 @@
 import "@testing-library/jest-dom";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import React from "react";
 import { OUTBOUND_HEADERS_UNSUPPORTED } from "constants/datasourceConstants";
+import { trans } from "i18n";
 import { PluginDataSourceForm } from "./pluginDataSourceForm";
 import { useDatasourceForm } from "./useDatasourceForm";
 
@@ -62,5 +63,94 @@ describe("PluginDataSourceForm and the Headers field", () => {
     render(<Harness unsupported edited />);
     expect(screen.queryByText("Headers")).not.toBeInTheDocument();
     expect(savedConfig().headers).toEqual(STORED);
+  });
+});
+
+/** Which authentication controls the form shows, and whether a blank password is accepted, for a saved data source and a plugin default. */
+describe("PluginDataSourceForm and the saved authentication", () => {
+  const BASIC_AUTH = "BASIC_AUTH";
+  const DIGEST_AUTH = "DIGEST_AUTH";
+  const NO_AUTH = "NO_AUTH";
+  const PASSWORD_FIELD = "password";
+  const USERNAME_FIELD = "username";
+  const USER = "svc";
+
+  type SavedAuth = { type?: string } | undefined;
+
+  function AuthHarness({ saved, pluginDefault }: { saved: SavedAuth | "new"; pluginDefault?: string }) {
+    form = useDatasourceForm();
+    const pluginDefinition = {
+      id: "duckdb",
+      dataSourceConfig: { type: "dataSource", params: [], ...(pluginDefault ? { authConfig: { type: pluginDefault } } : {}) },
+    };
+    const isNew = saved === "new";
+    const datasource = isNew ? undefined : { name: "d", pluginDefinition, datasourceConfig: saved ? { authConfig: saved } : {} };
+    return (
+      <PluginDataSourceForm
+        form={form.form}
+        datasource={datasource as any}
+        dataSourceTypeInfo={isNew ? ({ id: "duckdb", definition: pluginDefinition } as any) : undefined}
+        onFormReadyStatusChange={() => undefined}
+      />
+    );
+  }
+
+  const hasPasswordInput = (container: HTMLElement) => !!container.querySelector(`input#${PASSWORD_FIELD}`);
+
+  /** The names of the fields the validation rejected; the always-required name and user name are filled in. */
+  const rejectedFields = async (): Promise<string[]> => {
+    act(() => form.form.setFieldsValue({ name: "d", [USERNAME_FIELD]: USER }));
+    try {
+      await act(async () => {
+        await form.form.validateFields();
+      });
+      return [];
+    } catch (error: any) {
+      return error.errorFields.map((field: { name: string[] }) => field.name[0]);
+    }
+  };
+
+  test.each([
+    ["saved BASIC_AUTH over a NO_AUTH plugin default", { type: BASIC_AUTH }, NO_AUTH, true],
+    ["saved DIGEST_AUTH over a NO_AUTH plugin default", { type: DIGEST_AUTH }, NO_AUTH, true],
+    ["saved NO_AUTH over a BASIC_AUTH plugin default", { type: NO_AUTH }, BASIC_AUTH, false],
+    ["a saved source without an authConfig falls back to the BASIC_AUTH plugin default", undefined, BASIC_AUTH, true],
+  ])("the controls of %s", (_name, saved, pluginDefault, showsPassword) => {
+    const { container } = render(<AuthHarness saved={saved} pluginDefault={pluginDefault} />);
+    console.log("[pluginDataSourceForm] auth controls", _name, "password input", hasPasswordInput(container));
+    expect(hasPasswordInput(container)).toBe(showsPassword);
+  });
+
+  test("a new data source takes the authentication type of the plugin definition", () => {
+    const { container } = render(<AuthHarness saved="new" pluginDefault={BASIC_AUTH} />);
+    expect(hasPasswordInput(container)).toBe(true);
+  });
+
+  test.each([
+    ["saved BASIC_AUTH", { type: BASIC_AUTH }, BASIC_AUTH, false],
+    ["saved DIGEST_AUTH", { type: DIGEST_AUTH }, BASIC_AUTH, false],
+    ["a new data source", "new" as const, BASIC_AUTH, true],
+    ["a saved source without an authConfig", undefined, BASIC_AUTH, true],
+  ])("blank password validation of %s", async (_name, saved, pluginDefault, rejects) => {
+    render(<AuthHarness saved={saved} pluginDefault={pluginDefault} />);
+    const rejected = await rejectedFields();
+    console.log("[pluginDataSourceForm] rejected fields", _name, rejected);
+    expect(rejected.includes(PASSWORD_FIELD)).toBe(rejects);
+  });
+
+  test("the password placeholder marks a stored password only for a saved basic or digest source", () => {
+    const { container, unmount } = render(<AuthHarness saved={{ type: BASIC_AUTH }} />);
+    const stored = container.querySelector<HTMLInputElement>(`input#${PASSWORD_FIELD}`)!.placeholder;
+    unmount();
+    const fresh = render(<AuthHarness saved="new" pluginDefault={BASIC_AUTH} />);
+    const empty = fresh.container.querySelector<HTMLInputElement>(`input#${PASSWORD_FIELD}`)!.placeholder;
+    console.log("[pluginDataSourceForm] placeholders", JSON.stringify({ stored, empty }));
+    expect(stored).not.toBe(empty);
+  });
+
+  test("the user name and password labels are the translated ones", () => {
+    render(<AuthHarness saved={{ type: BASIC_AUTH }} />);
+    expect(screen.getByText(trans("query.userName"))).toBeInTheDocument();
+    expect(screen.getByText(trans("query.password"))).toBeInTheDocument();
   });
 });

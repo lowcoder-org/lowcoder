@@ -11,8 +11,10 @@ import org.apache.http.auth.UsernamePasswordCredentials;
 import org.apache.http.client.CredentialsProvider;
 import org.apache.http.impl.client.BasicCredentialsProvider;
 import org.apache.http.message.BasicHeader;
+import org.apache.http.StatusLine;
 import org.elasticsearch.client.Request;
 import org.elasticsearch.client.Response;
+import org.elasticsearch.client.ResponseException;
 import org.elasticsearch.client.RestClient;
 import org.elasticsearch.client.RestClientBuilder;
 import org.lowcoder.plugin.es.model.EsConnection;
@@ -172,6 +174,11 @@ public class EsConnector implements DatasourceConnector<EsConnection, EsDatasour
                 })
                 .onErrorResume(throwable -> {
                     log.error(TEST_ERROR_LOG, throwable.getClass().getName());
+                    if (throwable instanceof ResponseException responseException) {
+                        // its own message names the request host and URI, which carries the stored address prefix; the form shows this text
+                        StatusLine status = responseException.getResponse().getStatusLine();
+                        return Mono.just(DatasourceTestResult.testFail(status.getStatusCode() + " " + status.getReasonPhrase()));
+                    }
                     return Mono.just(DatasourceTestResult.testFail(throwable));
                 })
                 .subscribeOn(QueryExecutionUtils.querySharedScheduler());

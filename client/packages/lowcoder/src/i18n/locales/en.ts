@@ -1450,6 +1450,7 @@ export const en = {
     "privateKey": "Private key",
     "privateKeyRequireMsg": "Please Enter the Private Key",
     "privateKeyPassphrase": "Passphrase",
+    "privateKeyPassphraseNeedsKeyMsg": "Enter the new private key as well: the stored passphrase belongs to the stored key.",
     "userNameRequireMsg": "Please Enter a User Name"
   },
   "lowcoderQuery": {

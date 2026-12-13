@@ -290,6 +290,31 @@ describe("toLoggableApiError", () => {
     expect(JSON.stringify(loggable)).not.toContain(SECRET_MARKER);
   });
 
+  describe("the invitation id in the path", () => {
+    const INVITATION_SECRET = "SECRET123";
+    test.each([
+      ["a rooted path", "/invitation/SECRET123/invite", "/invitation/:id/invite"],
+      ["a full https URL with query and fragment", "https://host.example:8443/invitation/SECRET123/invite?x=1#f", "/invitation/:id/invite"],
+      ["a relative path", "invitation/SECRET123/invite", "invitation/:id/invite"],
+      ["a path under a prefix", "/api/invitation/SECRET123/invite", "/api/invitation/:id/invite"],
+      ["a path that ends at the id", "/invitation/SECRET123", "/invitation/:id"],
+    ])("%s", (_name, url, expectedPath) => {
+      const loggable = toLoggableApiError({ message: "failed", config: { url } });
+      console.log("[toLoggableApiError] invitation", JSON.stringify(loggable));
+      expect(loggable).toEqual({ message: "failed", path: expectedPath });
+      expect(JSON.stringify(loggable)).not.toContain(INVITATION_SECRET);
+    });
+
+    test.each([
+      ["a path without an invitation", "/datasources/test"],
+      ["a segment that only ends in invitation", "/reinvitation/SECRET123/invite"],
+      ["a path that stops at invitation", "/invitation"],
+      ["a relative path of another route", "orgs/SECRET123/members"],
+    ])("%s is unchanged", (_name, url) => {
+      expect(toLoggableApiError({ message: "failed", config: { url } })).toEqual({ message: "failed", path: url });
+    });
+  });
+
   test("a plain Error and a string are reduced to their text", () => {
     expect(toLoggableApiError(new Error("plain"))).toEqual({ message: "plain" });
     expect(toLoggableApiError("just text")).toEqual({ message: "just text" });

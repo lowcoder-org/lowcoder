@@ -1,5 +1,7 @@
 import "@testing-library/jest-dom";
 import { render, waitFor } from "@testing-library/react";
+import { default as Form } from "antd/es/form";
+import { default as Input } from "antd/es/input";
 import { act } from "react-dom/test-utils";
 import React from "react";
 import log from "loglevel";
@@ -18,6 +20,7 @@ import {
   timeoutAxiosError,
   whileOffline,
 } from "api/datasourceFailureFixtures";
+import { ReduxActionTypes } from "constants/reduxActionConstants";
 import { useDatasourceForm } from "./useDatasourceForm";
 
 jest.mock("lowcoder-design/src/components/GlobalInstances", () => ({
@@ -26,9 +29,12 @@ jest.mock("lowcoder-design/src/components/GlobalInstances", () => ({
   modalInstance: {},
 }));
 
+// the prefix `mock` lets the factory refer to it; the jest configuration resets its implementation before each test
+const mockDispatch = jest.fn();
+
 jest.mock("react-redux", () => ({
   useSelector: () => ({ currentOrgId: "org", connections: [] }),
-  useDispatch: () => () => undefined,
+  useDispatch: () => mockDispatch,
 }));
 
 // antd's grid asks the window for media queries, which jsdom lacks
@@ -120,5 +126,114 @@ describe("Test connection", () => {
   test("a literal 500 response shows the server message", async () => {
     await runTest(settlesLike(literalServerErrorAxiosError(SERVER_FAILURE_MESSAGE)));
     expectOnlyError(SERVER_FAILURE_MESSAGE);
+  });
+});
+
+describe("Test connection, malformed answers", () => {
+  test.each([
+    ["no message", { code: FAILURE_CODE }],
+    ["an empty message", { code: FAILURE_CODE, message: "" }],
+    ["a message that is not text", { code: FAILURE_CODE, message: { html: "<html>502</html>" } }],
+    ["a null message", { code: FAILURE_CODE, message: null }],
+  ])("a failure with %s shows the localized generic text", async (_name, data) => {
+    await runTest((api) => api.mockResolvedValue({ data }));
+    expectOnlyError(createMessage(ERROR_0));
+  });
+});
+
+const REJECTED_VALUES = { values: { password: SECRET_MARKER, privateKey: SECRET_MARKER } };
+
+describe("a rejected form validation", () => {
+  async function runWithRejectedValidation(action: () => void) {
+    const api = jest.spyOn(DatasourceApi, "testDatasource");
+    render(<Harness />);
+    const validate = jest.spyOn(form.form, "validateFields").mockRejectedValue(REJECTED_VALUES);
+    const unhandled = jest.fn();
+    process.on("unhandledRejection", unhandled);
+    await act(async () => {
+      action();
+      // let the rejected promise and any unhandled-rejection event settle
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    process.off("unhandledRejection", unhandled);
+    console.log("[useDatasourceForm] rejected validation: validate calls", validate.mock.calls.length, "unhandled", unhandled.mock.calls.length);
+    expect(validate).toHaveBeenCalledTimes(1);
+    expect(unhandled).not.toHaveBeenCalled();
+    return api;
+  }
+
+  test("resolveTest swallows the rejection, makes no API call and shows no message", async () => {
+    const api = await runWithRejectedValidation(() => form.resolveTest(datasourceRequest()));
+    expect(api).not.toHaveBeenCalled();
+    expect(form.testLoading).toBe(false);
+    expect(messageInstance.error).not.toHaveBeenCalled();
+    expect(messageInstance.success).not.toHaveBeenCalled();
+    expect(log.error).not.toHaveBeenCalled();
+  });
+
+  test("resolveCreate swallows the rejection and dispatches nothing", async () => {
+    await runWithRejectedValidation(() => form.resolveCreate({ request: datasourceRequest() }));
+    expect(mockDispatch).not.toHaveBeenCalled();
+    expect(form.createLoading).toBe(false);
+  });
+});
+
+describe("resolveCreate with a valid form", () => {
+  test.each([
+    ["without an id creates", undefined, ReduxActionTypes.CREATE_DATASOURCE_INIT],
+    ["with an id updates", "ds-1", ReduxActionTypes.UPDATE_DATASOURCE_INIT],
+  ])("%s", async (_name, datasourceId, type) => {
+    render(<Harness />);
+    await act(async () => {
+      form.resolveCreate({ datasourceId, request: datasourceRequest() });
+    });
+    console.log("[useDatasourceForm] dispatched", JSON.stringify(mockDispatch.mock.calls.map((call) => call[0].type)));
+    expect(mockDispatch).toHaveBeenCalledTimes(1);
+    expect(mockDispatch.mock.calls[0][0].type).toBe(type);
+  });
+});
+
+describe("genRequest and blank passwords", () => {
+  const EXISTING_ID = "ds-1";
+  const TYPED_PASSWORD = "typed";
+
+  function FieldsHarness({ values }: { values: Record<string, unknown> }) {
+    form = useDatasourceForm();
+    return (
+      <Form form={form.form} initialValues={values}>
+        {Object.keys(values).map((name) => (
+          <Form.Item key={name} name={name}>
+            <Input />
+          </Form.Item>
+        ))}
+      </Form>
+    );
+  }
+
+  const request = (datasourceId?: string) => form.genRequest({ datasourceId, datasourceType: "restApi" });
+
+  test("an edit leaves out a blank password, top-level and in authConfig", () => {
+    render(<FieldsHarness values={{ name: "d", url: "https://example.com", authConfigType: "BASIC_AUTH", username: "u", password: "" }} />);
+    const config = request(EXISTING_ID).datasourceConfig as Record<string, any>;
+    console.log("[useDatasourceForm] edit config", JSON.stringify(config));
+    expect(config).not.toHaveProperty("password");
+    expect(config.authConfig).not.toHaveProperty("password");
+    expect(config.authConfig).toMatchObject({ type: "BASIC_AUTH", username: "u" });
+    expect(config.url).toBe("https://example.com");
+  });
+
+  test("an edit keeps a typed password", () => {
+    render(<FieldsHarness values={{ name: "d", authConfigType: "BASIC_AUTH", username: "u", password: TYPED_PASSWORD }} />);
+    const config = request(EXISTING_ID).datasourceConfig as Record<string, any>;
+    expect(config.password).toBe(TYPED_PASSWORD);
+    expect(config.authConfig.password).toBe(TYPED_PASSWORD);
+  });
+
+  test("a creation keeps the blank password entries", () => {
+    render(<FieldsHarness values={{ name: "d", authConfigType: "BASIC_AUTH", username: "u", password: "" }} />);
+    const config = request().datasourceConfig as Record<string, any>;
+    console.log("[useDatasourceForm] create config", JSON.stringify(config));
+    expect(config).toHaveProperty("password", "");
+    expect(config.authConfig).toHaveProperty("password", "");
   });
 });

@@ -22,6 +22,7 @@ import {
   TacoMarkDown,
 } from "lowcoder-design";
 import { DatasourceFormProps } from "./datasourceFormRegistry";
+import { hasStoredAuthPassword } from "./storedAuthPassword";
 import { AdvancedSettingFormSectionLabel, CertValidationFormItem, DatasourceNameFormInputItem, ForwardCookiesFormItem, GeneralSettingFormSectionLabel, encryptedPlaceholder } from "../form";
 import {
   DataSourceParamConfig,
@@ -139,8 +140,10 @@ export const PluginDataSourceForm = (props: DatasourceFormProps) => {
   const isEditing = !!datasource;
   const hasDynamicConfig = !!pluginDef?.dataSourceConfig?.extra;
   
-  const [authType, setAuthType] = useState(pluginDef?.dataSourceConfig?.authConfig?.type);
-  const [authId, setAuthId] = useState(pluginDef?.dataSourceConfig?.authConfig?.authId);
+  // the saved data source decides which controls are shown; the plugin definition only gives the defaults of a new one
+  const savedAuthConfig = (datasource?.datasourceConfig as any)?.authConfig;
+  const [authType, setAuthType] = useState(savedAuthConfig?.type ?? pluginDef?.dataSourceConfig?.authConfig?.type);
+  const [authId, setAuthId] = useState(savedAuthConfig?.authId ?? pluginDef?.dataSourceConfig?.authConfig?.authId);
 
   const readyStatusCallbackRef = useRef(onFormReadyStatusChange);
   readyStatusCallbackRef.current = onFormReadyStatusChange;
@@ -221,7 +224,7 @@ export const PluginDataSourceForm = (props: DatasourceFormProps) => {
   const UsernameFormItem = (
     <FormInputItem
       name={"username"}
-      label="Username"
+      label={trans("query.userName")}
       initialValue={(dataSourceConfig?.authConfig as any)?.username}
       required={true}
       rules={[{ required: true, message: trans("query.userNameRequiredMessage") }]}
@@ -232,13 +235,13 @@ export const PluginDataSourceForm = (props: DatasourceFormProps) => {
   const PasswordFormItem = (
     <FormInputPasswordItem
       name={"password"}
-      label="Password"
+      label={trans("query.password")}
       initialValue={(dataSourceConfig?.authConfig as any)?.password}
       required={true}
-      rules={[{ required: !dataSourceConfig, message: trans("query.passwordRequiredMessage") }]}
+      rules={[{ required: !hasStoredAuthPassword(datasource?.datasourceConfig as any), message: trans("query.passwordRequiredMessage") }]}
       labelWidth={142}
       // eslint-disable-next-line only-ascii/only-ascii
-      placeholder={props.datasource ? encryptedPlaceholder : "••••••••••••"}
+      placeholder={hasStoredAuthPassword(datasource?.datasourceConfig as any) ? encryptedPlaceholder : "••••••••••••"}
     />
   );
 
@@ -328,7 +331,7 @@ export const PluginDataSourceForm = (props: DatasourceFormProps) => {
           name={"authConfigType"}
           label={trans("query.authenticationType")}
           options={authTypeOptions()}
-          initialValue={dataSourceConfig?.authConfig?.type ?? "NO_AUTH"}
+          initialValue={savedAuthConfig?.type ?? dataSourceConfig?.authConfig?.type ?? "NO_AUTH"}
           afterChange={(value) => setAuthType(value)}
           labelWidth={122}
         />

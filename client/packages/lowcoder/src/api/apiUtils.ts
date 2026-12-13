@@ -258,6 +258,21 @@ const PATH_URL_PROTOCOLS: readonly string[] = ["http:", "https:"];
 const IGNORED_BY_URL_PARSER = /[\t\n\r]|^[\u0000-\u0020]+/g;
 
 /**
+ * Routes that carry a credential in a path segment (the invitation id is the credential of `/invitation/{id}/invite`): the
+ * segment is replaced by a placeholder in the logged path. Limit: only the listed routes are covered; an id that is not a
+ * credential stays in the path.
+ */
+const CREDENTIAL_PATH_SEGMENTS: ReadonlyArray<RegExp> = [/(^|\/)(invitation\/)[^/]+/];
+const PATH_SEGMENT_PLACEHOLDER = ":id";
+
+function withoutCredentialSegments(path: string): string {
+  return CREDENTIAL_PATH_SEGMENTS.reduce(
+    (result, pattern) => result.replace(pattern, (_whole, lead, route) => `${lead}${route}${PATH_SEGMENT_PLACEHOLDER}`),
+    path
+  );
+}
+
+/**
  * The path of a request URL, without scheme, user-info, host, query string and fragment. The result is always the pathname of
  * the parsed URL, never raw text: a pattern on the raw text misses what the parser accepts (leading whitespace, tabs and
  * newlines, `\` for `/`), and the user-info would be logged with it. A relative URL keeps its form (`datasources/test`
@@ -271,7 +286,7 @@ function pathOfRequestUrl(url: string): string | undefined {
       return undefined;
     }
     const isRooted = /^[\\/]/.test(url.replace(IGNORED_BY_URL_PARSER, ""));
-    return isAbsolute || isRooted ? parsed.pathname : parsed.pathname.slice(1);
+    return withoutCredentialSegments(isAbsolute || isRooted ? parsed.pathname : parsed.pathname.slice(1));
   } catch {
     return undefined;
   }
