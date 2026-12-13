@@ -205,6 +205,19 @@ public class SnowflakeDatasourceConfigTest {
     }
 
     @Test
+    public void aPassphraseWithoutAKeyIsEncryptedAndAKeyWithoutAPassphraseStaysWithoutOne() {
+        SnowflakeDatasourceConfig passphraseOnly = base().authType(KEY_PAIR).privateKeyPassphrase(STORED_PASSPHRASE).build();
+        passphraseOnly.doEncrypt(ENCRYPT);
+        assertNull(passphraseOnly.getPrivateKey());
+        assertEquals(MARK + STORED_PASSPHRASE, passphraseOnly.getPrivateKeyPassphrase());
+
+        SnowflakeDatasourceConfig keyOnly = base().authType(KEY_PAIR).privateKey(STORED_KEY).build();
+        keyOnly.doEncrypt(ENCRYPT);
+        assertEquals(MARK + STORED_KEY, keyOnly.getPrivateKey());
+        assertNull(keyOnly.getPrivateKeyPassphrase(), "an absent passphrase is not made one by the hook");
+    }
+
+    @Test
     public void aFailureOfAnyOfTheThreeSecretsChangesNothingAndEncryptionThrows() {
         for (String failing : new String[] {STORED_PASSWORD, STORED_KEY, STORED_PASSPHRASE}) {
             SnowflakeDatasourceConfig config = storedKeyPair();

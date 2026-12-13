@@ -53,7 +53,9 @@ import org.lowcoder.plugin.snowflake.SnowflakePrivateKeyException.Reason;
  * Limits: RSA only; the encrypted PKCS#8 forms the JDK can decrypt (PBES2 with PBKDF2 and PBES1 as the JDK names them), with
  * at most {@link #MAX_PBE_ITERATIONS} iterations; encrypted PKCS#1 ({@code Proc-Type}/{@code DEK-Info}) is refused, not
  * converted. A passphrase given for an unencrypted key is ignored. Only the first PEM block is read, and nothing after it.
- * Not checked: that the key belongs to the public key registered for the Snowflake user.
+ * Not checked: that the key belongs to the public key registered for the Snowflake user. An unchecked exception of a JDK parser
+ * is not translated into a refusal: every DER structure is checked before the JDK reads it, and {@code SnowflakePrivateKeysMutationTest}
+ * found no damaged input that makes the JDK throw one, but that is a test of the inputs tried, not a proof.
  */
 public final class SnowflakePrivateKeys {
 
@@ -120,13 +122,8 @@ public final class SnowflakePrivateKeys {
         if (keyText.isBlank()) {
             throw new SnowflakePrivateKeyException(EMPTY);
         }
-        try {
-            String text = normaliseLineBreaks(keyText).trim();
-            return text.startsWith(PEM_BEGIN) ? fromPem(text, passphrase) : fromBare(text, passphrase);
-        } catch (RuntimeException e) {
-            // the JDK's key parsers signal some malformed DER with unchecked exceptions; none of them is reported, as it may quote the input
-            throw new SnowflakePrivateKeyException(MALFORMED);
-        }
+        String text = normaliseLineBreaks(keyText).trim();
+        return text.startsWith(PEM_BEGIN) ? fromPem(text, passphrase) : fromBare(text, passphrase);
     }
 
     /** Line breaks as written in the text (real CR, CRLF, or the literal characters backslash and n or r) become LF. */
