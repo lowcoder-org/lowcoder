@@ -322,7 +322,15 @@ function parsePackageInfoFromPath(path: string): {packageId: string, organizatio
     return {packageId, organization, name, version, file};
 }
 
-function fetchFromRegistry(urlOrPath: string, config: NpmRegistryConfigEntry): Promise<Response> {
+export function isSameOrigin(url: string, registryUrl: string | undefined): boolean {
+    try {
+        return !!registryUrl && new URL(url).origin === new URL(registryUrl).origin;
+    } catch {
+        return false;
+    }
+}
+
+export function fetchFromRegistry(urlOrPath: string, config: NpmRegistryConfigEntry): Promise<Response> {
     const registryUrl = config?.registry.url;
     const headers: {[key: string]: string} = {}; 
     switch (config?.registry.auth.type) {
@@ -342,9 +350,13 @@ function fetchFromRegistry(urlOrPath: string, config: NpmRegistryConfigEntry): P
     if (!urlOrPath.startsWith("http")) {
         const separator = urlOrPath.startsWith("/") ? "" : "/";
         url = `${registryUrl}${separator}${urlOrPath}`;
+    } else if (!isSameOrigin(urlOrPath, registryUrl)) {
+        // an absolute URL out of package metadata (a tarball) can point to another host: the registry's credential is not sent there
+        delete headers["Authorization"];
     }
 
-    logger.debug(`Fetch from registry: ${url}, ${JSON.stringify(headers)}`);
+    // the header values are credentials: only their names are logged
+    logger.debug(`Fetch from registry: ${url}, headers: ${Object.keys(headers).join(",")}`);
     return fetch(url, {headers});
 }
 
