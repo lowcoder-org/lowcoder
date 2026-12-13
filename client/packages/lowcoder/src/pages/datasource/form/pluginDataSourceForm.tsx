@@ -22,7 +22,7 @@ import {
   TacoMarkDown,
 } from "lowcoder-design";
 import { DatasourceFormProps } from "./datasourceFormRegistry";
-import { hasStoredAuthPassword } from "./storedAuthPassword";
+import { hasStoredAuthPassword, savedAuthIdOf, savedAuthTypeOf, SavedAuthShape } from "./storedAuthPassword";
 import { AdvancedSettingFormSectionLabel, CertValidationFormItem, DatasourceNameFormInputItem, ForwardCookiesFormItem, GeneralSettingFormSectionLabel, encryptedPlaceholder } from "../form";
 import {
   DataSourceParamConfig,
@@ -141,9 +141,10 @@ export const PluginDataSourceForm = (props: DatasourceFormProps) => {
   const hasDynamicConfig = !!pluginDef?.dataSourceConfig?.extra;
   
   // the saved data source decides which controls are shown; the plugin definition only gives the defaults of a new one
-  const savedAuthConfig = (datasource?.datasourceConfig as any)?.authConfig;
-  const [authType, setAuthType] = useState(savedAuthConfig?.type ?? pluginDef?.dataSourceConfig?.authConfig?.type);
-  const [authId, setAuthId] = useState(savedAuthConfig?.authId ?? pluginDef?.dataSourceConfig?.authConfig?.authId);
+  const savedType = savedAuthTypeOf(datasource?.datasourceConfig as SavedAuthShape | undefined);
+  const savedId = savedAuthIdOf(datasource?.datasourceConfig as SavedAuthShape | undefined);
+  const [authType, setAuthType] = useState(savedType ?? pluginDef?.dataSourceConfig?.authConfig?.type);
+  const [authId, setAuthId] = useState(savedId ?? pluginDef?.dataSourceConfig?.authConfig?.authId);
 
   const readyStatusCallbackRef = useRef(onFormReadyStatusChange);
   readyStatusCallbackRef.current = onFormReadyStatusChange;
@@ -331,7 +332,7 @@ export const PluginDataSourceForm = (props: DatasourceFormProps) => {
           name={"authConfigType"}
           label={trans("query.authenticationType")}
           options={authTypeOptions()}
-          initialValue={savedAuthConfig?.type ?? dataSourceConfig?.authConfig?.type ?? "NO_AUTH"}
+          initialValue={savedType ?? dataSourceConfig?.authConfig?.type ?? "NO_AUTH"}
           afterChange={(value) => setAuthType(value)}
           labelWidth={122}
         />

@@ -56,6 +56,16 @@ export class DatasourcePage {
     return this.page.locator(".ant-form-item-explain-error");
   }
 
+  /** The form item (antd `Form.Item`) that holds the field `name`: the handle of its own validation state. */
+  fieldItem(name: string): Locator {
+    return this.page.locator(".ant-form-item").filter({ has: this.page.locator(`#${name}`) });
+  }
+
+  /** The validation messages shown under the field `name` only (not those of the other fields). */
+  fieldErrors(name: string): Locator {
+    return this.fieldItem(name).locator(".ant-form-item-explain-error");
+  }
+
   /**
    * The select of a form field, found by the field's label: the design system's selects carry no field id. Matches the
    * `taco-form-item-wrapper` of `lowcoder-design`'s form items.

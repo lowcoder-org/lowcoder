@@ -877,6 +877,12 @@ export const BUNDLE_RECYCLE_LIST_PATH = "/api/bundles/recycle/list";
  */
 export const PASSWORD_RESET_EMAIL_TEMPLATE_KEY = "PASSWORD_RESET_EMAIL_TEMPLATE";
 
+/**
+ * The key that holds when the password-reset template was last written (`OrganizationCommonSettings.updateTimeKey`): `sanitized()`
+ * removes it with the template, so a member's or a visitor's answer must hold neither.
+ */
+export const PASSWORD_RESET_EMAIL_TEMPLATE_UPDATE_TIME_KEY = `${PASSWORD_RESET_EMAIL_TEMPLATE_KEY}_updateTime`;
+
 /** An origin that is not the app's, sent as `Origin` to read the server's CORS answer (SEC-A12). Never contacted. */
 export const FOREIGN_ORIGIN = "https://evil.example.test";
 

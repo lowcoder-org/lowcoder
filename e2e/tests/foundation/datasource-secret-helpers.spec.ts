@@ -25,19 +25,25 @@ import {
 import {
   SEARCH_MAX_DEPTH,
   SEARCH_MAX_NODES,
+  REJECTION_LOG_PREFIX,
+  UNREADABLE_ARGUMENT,
   captureConsole,
   consoleMessageText,
+  installRejectionLogger,
   serializeForSearch,
   type ReadableConsoleMessage,
 } from "../../src/datasource/console-capture";
 import {
   POSTGRES_SECRET_EXT_PARAM,
   REST_SECRET_NAMES,
+  configOfRow,
   listedRows,
   postgresSecretExtParams,
   restSecretConfig,
+  rowOfName,
   rowTextOf,
   secretMarkers,
+  successfulRows,
 } from "../../src/datasource/secret-config";
 import {
   generateEncryptedRsaPrivateKeyPem,
@@ -130,6 +136,34 @@ test.describe("data source secret helpers: markers and configs", () => {
     expect(listedRows({ status: 401, code: 5001, body: "{}", json: { code: 5001 }, headers: {} }), "a denial lists nothing").toEqual([]);
     expect(listedRows({ status: 200, code: undefined, body: "x", json: undefined, headers: {} }), "a body that is no JSON lists nothing").toEqual([]);
   });
+
+  test("rowTextOf compares the datasource id exactly: another data source that mentions the id is not the row", () => {
+    const answer = answerOf([
+      { datasource: { id: OTHER_ID, name: `mentions ${DATASOURCE_ID}`, datasourceConfig: { note: DATASOURCE_ID } }, edit: true },
+      { datasource: { id: DATASOURCE_ID, name: "the one" }, edit: false },
+    ]);
+
+    expect(rowTextOf(answer, DATASOURCE_ID), "the row whose datasource.id it is").toContain('"name":"the one"');
+    expect(rowTextOf(answerOf([{ datasource: { id: OTHER_ID, name: `mentions ${DATASOURCE_ID}`, datasourceConfig: { note: DATASOURCE_ID } }, edit: true }]), DATASOURCE_ID), "a row that only mentions the id is not it").toBeUndefined();
+    expect(rowOfName(answer, "the one"), "the row by exact name").toBeDefined();
+    expect(rowOfName(answer, "the"), "a part of a name is not a match").toBeUndefined();
+    expect(configOfRow({ datasource: { datasourceConfig: {} } }), "an empty config map").toEqual({});
+    expect(configOfRow({ datasource: { datasourceConfig: null } }), "a null config").toBeUndefined();
+  });
+
+  test("successfulRows returns the rows of a successful list and throws, without the body, for a denial or a broken list", () => {
+    expect(successfulRows(answerOf([{ datasource: { id: OTHER_ID } }]), "list"), "a successful list").toHaveLength(1);
+    const denial: RawAnswer = { status: 401, code: 5001, body: "secret-in-the-body", json: { code: 5001 }, headers: {} };
+    expect(() => successfulRows(denial, "list"), "a denial").toThrow(/not a successful list envelope \(status 401/);
+    expect(() => successfulRows({ ...answerOf([]), json: { code: 1, data: {} } }, "list"), "data that is no array").toThrow(/data is object/);
+    let message = "";
+    try {
+      successfulRows(denial, "list");
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message.includes("secret-in-the-body"), "the diagnostic does not repeat the body").toBe(false);
+  });
 });
 
 test.describe("data source secret helpers: raw calls", () => {
@@ -192,7 +226,7 @@ test.describe("data source secret helpers: Snowflake keys", () => {
     expect(first.trim().split("\n").length, "several lines").toBeGreaterThan(3);
     expect(isPkcs8Pem(first)).toBe(true);
     expect(createPrivateKey(first).asymmetricKeyType, "an RSA key Node can read without a passphrase").toBe("rsa");
-    expect(second, "a new key on every call").not.toBe(first);
+    expect(second === first, "a new key on every call").toBe(false);
   });
 
   test("generateEncryptedRsaPrivateKeyPem needs its passphrase", () => {
@@ -218,9 +252,9 @@ test.describe("data source secret helpers: Snowflake keys", () => {
 
     const probe = pemBodyProbe(pem);
 
-    expect(pem, "a line of this key").toContain(probe);
+    expect(pem.includes(probe), "a line of this key").toBe(true);
     expect(probe.length, "long enough to be found nowhere by accident").toBeGreaterThanOrEqual(32);
-    expect(generateRsaPrivateKeyPem(), "not of another key").not.toContain(probe);
+    expect(generateRsaPrivateKeyPem().includes(probe), "not of another key").toBe(false);
     expect(() => pemBodyProbe("-----BEGIN PRIVATE KEY-----\nab\n-----END PRIVATE KEY-----"), "a key without a long body line").toThrow(/long enough/);
   });
 
@@ -302,7 +336,7 @@ test.describe("data source secret helpers: console capture", () => {
     expect(lines, "and a wide object is read up to it").toBeGreaterThan(SEARCH_MAX_NODES);
   });
 
-  test("consoleMessageText joins the level, the text and every flattened argument, and a failing argument reads as empty", async () => {
+  test("consoleMessageText joins the level, the text and every flattened argument, and a failing argument is marked unreadable", async () => {
     const message: ReadableConsoleMessage = {
       type: () => "error",
       text: () => "create datasource error:  JSHandle@object",
@@ -317,11 +351,19 @@ test.describe("data source secret helpers: console capture", () => {
     expect(text.split("\n")[0], "the level").toBe("error");
     expect(text).toContain("create datasource error:");
     expect(text, "the object behind the JSHandle").toContain("read-from-the-object");
+    expect(text, "the failing argument leaves the unreadable marker, not an empty string").toContain(UNREADABLE_ARGUMENT);
+    expect(text.includes("handle disposed"), "and nothing of its error").toBe(false);
   });
 
   test("captureConsole reads console messages and page errors logged after it started, and answers as booleans", async () => {
     const handlers = new Map<string, (event: never) => void>();
-    const page = { on: (name: string, handler: (event: never) => void) => handlers.set(name, handler) } as unknown as Page;
+    const injected: unknown[] = [];
+    const page = {
+      on: (name: string, handler: (event: never) => void) => handlers.set(name, handler),
+      addInitScript: async (script: unknown) => {
+        injected.push(script);
+      },
+    } as unknown as Page;
     const capture = captureConsole(page);
     expect(await capture.includes("late-secret"), "before: nothing logged").toBe(false);
 
@@ -333,5 +375,49 @@ test.describe("data source secret helpers: console capture", () => {
     expect(await capture.includes("boom"), "and the uncaught error").toBe(true);
     expect(await capture.includes("never-logged"), "and an absent text is absent").toBe(false);
     expect((await capture.texts()).length, "two messages").toBe(2);
+    expect(injected, "the rejection logger was added to the page's init scripts").toEqual([installRejectionLogger]);
+  });
+
+  test("includes throws instead of answering false when an argument was unreadable and nothing matched", async () => {
+    const handlers = new Map<string, (event: never) => void>();
+    const page = {
+      on: (name: string, handler: (event: never) => void) => handlers.set(name, handler),
+      addInitScript: async () => undefined,
+    } as unknown as Page;
+    const capture = captureConsole(page);
+    const unreadable: ReadableConsoleMessage = { type: () => "error", text: () => "create datasource error", args: () => [{ evaluate: async () => Promise.reject(new Error("handle disposed")) }] };
+    handlers.get("console")?.(unreadable as never);
+
+    expect(await capture.includes("create datasource error"), "a match in the readable text is still found").toBe(true);
+    await expect(capture.includes("the-secret"), "no match and an unreadable argument: the absence is unproven").rejects.toThrow(/could not be read/);
+    await expect(capture.includes("the-secret").catch((error: Error) => error.message.includes("the-secret")), "the diagnostic never repeats the searched text").resolves.toBe(false);
+  });
+
+  test("installRejectionLogger logs a flattened JSON of the rejection reason, nested values and an Error's members included", () => {
+    const listeners = new Map<string, (event: unknown) => void>();
+    const logged: unknown[][] = [];
+    const globals = globalThis as unknown as { window?: unknown; console: { error: (...args: unknown[]) => void } };
+    const originalWindow = globals.window;
+    const originalError = globals.console.error;
+    globals.window = { addEventListener: (name: string, handler: (event: unknown) => void) => listeners.set(name, handler) };
+    globals.console.error = (...args: unknown[]) => void logged.push(args);
+    try {
+      installRejectionLogger();
+      const reason = Object.assign(new Error("validation failed"), { values: { password: "typed-secret", nested: { deeper: "deep-value" } } });
+      (reason as unknown as { self: unknown }).self = reason;
+      listeners.get("unhandledrejection")?.({ reason });
+      listeners.get("unhandledrejection")?.({ reason: undefined });
+    } finally {
+      globals.window = originalWindow;
+      globals.console.error = originalError;
+    }
+
+    expect(listeners.has("unhandledrejection"), "the listener is installed").toBe(true);
+    expect(logged[0]?.[0], "the prefix").toBe(REJECTION_LOG_PREFIX);
+    const json = String(logged[0]?.[1]);
+    expect(json.includes("typed-secret"), "the nested value is visible to the capture").toBe(true);
+    expect(json.includes("deep-value"), "at any depth").toBe(true);
+    expect(json.includes("validation failed"), "the Error's own non-enumerable message").toBe(true);
+    expect(logged[1]?.[1], "an empty reason still logs a valid JSON").toBe("null");
   });
 });

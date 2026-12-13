@@ -1,4 +1,4 @@
-import { hasStoredAuthPassword, withoutBlankPasswords } from "./storedAuthPassword";
+import { hasStoredAuthPassword, savedAuthIdOf, savedAuthTypeOf, withoutBlankPasswords } from "./storedAuthPassword";
 
 const BASIC_AUTH = "BASIC_AUTH";
 const DIGEST_AUTH = "DIGEST_AUTH";
@@ -28,6 +28,53 @@ describe("hasStoredAuthPassword", () => {
     ["an auth config without a type", { authConfig: {} }],
   ])("%s has no stored password", (_name, config) => {
     expect(hasStoredAuthPassword(config as never)).toBe(false);
+  });
+});
+
+describe("savedAuthTypeOf and savedAuthIdOf", () => {
+  const NESTED_ID = "nested-id";
+  const TOP_ID = "top-id";
+
+  test("the nested authConfig is read", () => {
+    const config = { authConfig: { type: BASIC_AUTH, authId: NESTED_ID } };
+    console.log("[savedAuth] nested", savedAuthTypeOf(config), savedAuthIdOf(config));
+    expect(savedAuthTypeOf(config)).toBe(BASIC_AUTH);
+    expect(savedAuthIdOf(config)).toBe(NESTED_ID);
+  });
+
+  test("the top-level authConfigType and authId of the plugin form are read", () => {
+    const config = { authConfigType: OAUTH2_INHERIT, authId: TOP_ID };
+    console.log("[savedAuth] top-level", savedAuthTypeOf(config), savedAuthIdOf(config));
+    expect(savedAuthTypeOf(config)).toBe(OAUTH2_INHERIT);
+    expect(savedAuthIdOf(config)).toBe(TOP_ID);
+  });
+
+  test("when both are present the nested one wins", () => {
+    const config = { authConfig: { type: DIGEST_AUTH, authId: NESTED_ID }, authConfigType: BASIC_AUTH, authId: TOP_ID };
+    expect(savedAuthTypeOf(config)).toBe(DIGEST_AUTH);
+    expect(savedAuthIdOf(config)).toBe(NESTED_ID);
+  });
+
+  test("a nested config without a type falls back to the top-level one", () => {
+    const config = { authConfig: {}, authConfigType: BASIC_AUTH, authId: TOP_ID };
+    expect(savedAuthTypeOf(config)).toBe(BASIC_AUTH);
+    expect(savedAuthIdOf(config)).toBe(TOP_ID);
+  });
+
+  test.each([
+    ["an empty config", {}],
+    ["null", null],
+    ["undefined", undefined],
+  ])("%s has neither type nor id", (_name, config) => {
+    expect(savedAuthTypeOf(config)).toBeUndefined();
+    expect(savedAuthIdOf(config)).toBeUndefined();
+  });
+
+  test("hasStoredAuthPassword follows the top-level type too", () => {
+    expect(hasStoredAuthPassword({ authConfigType: BASIC_AUTH })).toBe(true);
+    expect(hasStoredAuthPassword({ authConfigType: DIGEST_AUTH })).toBe(true);
+    expect(hasStoredAuthPassword({ authConfigType: OAUTH2_INHERIT })).toBe(false);
+    expect(hasStoredAuthPassword({ authConfig: { type: NO_AUTH }, authConfigType: BASIC_AUTH })).toBe(false);
   });
 });
 

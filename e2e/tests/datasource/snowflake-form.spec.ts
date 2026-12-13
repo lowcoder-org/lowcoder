@@ -5,11 +5,11 @@ import {
   API_ERRORS,
   API_OK,
   API_PATHS,
-  NEGATIVE_EVENT_WINDOW_MS,
   SNOWFLAKE_AUTH_TYPES,
   datasourcePath,
 } from "../../src/constants";
-import { rowTextOf } from "../../src/datasource/secret-config";
+import { watchRequests } from "../../src/datasource/request-watch";
+import { rowOfDatasource, rowOfName, successfulRows } from "../../src/datasource/secret-config";
 import {
   CHINESE_LANGUAGE,
   NOT_A_KEY_TEXT,
@@ -49,6 +49,15 @@ const PASSPHRASE_BYTES = 6;
 const ENCRYPTED_PLACEHOLDER = "-------- Encrypted on the Server Side --------";
 /** A member name or text the answers must not carry: the field names of the two secrets. */
 const SECRET_MEMBER_NAMES = /private.?key|passphrase/i;
+/** Whether `text` names a key or passphrase member: a boolean, so a failed check never prints the text (it may hold the key). */
+const namesSecretMember = (text: string): boolean => SECRET_MEMBER_NAMES.test(text);
+
+/** The row of a data source in the manager's list, read from a SUCCESSFUL list answer (a denial or a broken list throws, it never reads as "not listed"); `by` is the id or, for `name`, the exact name. */
+async function listedRow(page: Page, orgId: string, by: { id: string } | { name: string }): Promise<unknown> {
+  const answer = await listDatasourcesRaw(page.request, orgId);
+  successfulRows(answer, "the manager's data source list");
+  return "id" in by ? rowOfDatasource(answer, by.id) : rowOfName(answer, by.name);
+}
 
 const isCreate = (method: string, url: string): boolean => method === "POST" && new URL(url).pathname === API_PATHS.DATASOURCES;
 const isTest = (method: string, url: string): boolean => method === "POST" && new URL(url).pathname === API_PATHS.DATASOURCE_TEST;
@@ -127,17 +136,19 @@ test.describe("Snowflake data source form: key-pair authentication", () => {
     expect(saved, "the form's create").toMatchObject(CREATED);
     expect(saved.id, "with an id").toBeTruthy();
     const created = await (await createAnswer).text();
-    expect(created, "the create answer names no key or passphrase member").not.toMatch(SECRET_MEMBER_NAMES);
+    expect(namesSecretMember(created), "the create answer names no key or passphrase member").toBe(false);
     expect(created.includes(pemBodyProbe(encrypted)), "the create answer holds no key text").toBe(false);
     expect(created.includes(passphrase), "the create answer holds no passphrase").toBe(false);
-    const listed = rowTextOf(await listDatasourcesRaw(page.request, apiUser.orgId), saved.id as string);
-    expect(listed, "the data source is listed").toBeDefined();
-    expect(listed, "with its mode").toContain(SNOWFLAKE_AUTH_TYPES.KEY_PAIR);
-    expect(listed, "no key or passphrase member in the list").not.toMatch(SECRET_MEMBER_NAMES);
-    expect((listed as string).includes(pemBodyProbe(encrypted)), "no key text in the list").toBe(false);
+    const row = await listedRow(page, apiUser.orgId, { id: saved.id as string });
+    expect(row, "the data source is listed").toBeDefined();
+    const listed = JSON.stringify(row);
+    expect(listed.includes(SNOWFLAKE_AUTH_TYPES.KEY_PAIR), "with its mode").toBe(true);
+    expect(namesSecretMember(listed), "no key or passphrase member in the list").toBe(false);
+    expect(listed.includes(pemBodyProbe(encrypted)), "no key text in the list").toBe(false);
+    expect(listed.includes(passphrase), "no passphrase in the list").toBe(false);
     const stored = await storedConfig(page, saved.id as string);
     expect(stored.authType, "the manager's read: the mode").toBe(SNOWFLAKE_AUTH_TYPES.KEY_PAIR);
-    expect(stored.text, "the manager's read names no key or passphrase member").not.toMatch(SECRET_MEMBER_NAMES);
+    expect(namesSecretMember(stored.text), "the manager's read names no key or passphrase member").toBe(false);
     expect(stored.text.includes(pemBodyProbe(encrypted)), "the manager's read holds no key text").toBe(false);
     expect(stored.text.includes(passphrase), "the manager's read holds no passphrase").toBe(false);
   });
@@ -153,13 +164,15 @@ test.describe("Snowflake data source form: key-pair authentication", () => {
     const tested = await testAnswer;
     expect({ status: tested.status(), code: ((await tested.json()) as { code: number }).code }, "Test Connection is refused by the server's validation, without a connection").toEqual(API_ERRORS.INVALID_DATASOURCE_CONFIGURATION);
     await expect(datasources.notices, "Test Connection shows the English message").toContainText(SNOWFLAKE_KEY_MESSAGES.NOT_PEM.en);
+    // The first notice carries the same text as the one Save must show: wait until it is gone, so the notice read below is Save's own.
+    await expect(datasources.notices, "the Test Connection notice has closed").toHaveCount(0);
 
     const saved = await datasources.saveNew();
 
     expect({ status: saved.status, code: saved.code }, "Save is refused the same way").toEqual(API_ERRORS.INVALID_DATASOURCE_CONFIGURATION);
     expect(saved.id, "with no id").toBeUndefined();
     await expect(datasources.notices.last(), "Save shows the English message").toContainText(SNOWFLAKE_KEY_MESSAGES.NOT_PEM.en);
-    expect(rowTextOf(await listDatasourcesRaw(page.request, apiUser.orgId), name), "nothing was saved").toBeUndefined();
+    expect(await listedRow(page, apiUser.orgId, { name }), "nothing was saved: a successful list holds no data source of that name").toBeUndefined();
     // The language of a 4xx answer comes from the `lang` QUERY parameter, not from `Accept-Language`: `CustomWebFluxConfiguration.localeContextResolver`
     // (server, lowcoder-server) reads `?lang=`, defaulting to en_US, and `GlobalExceptionHandler.catchBizException` renders with that locale.
     // `Accept-Language` is read only by `CustomErrorWebExceptionHandler`, which answers 5xx errors (measured: a request with `Accept-Language: zh`
@@ -173,8 +186,8 @@ test.describe("Snowflake data source form: key-pair authentication", () => {
       params: { [LANGUAGE_QUERY_PARAMETER]: CHINESE_LANGUAGE },
     });
     expectAnswer(chinese, API_ERRORS.INVALID_DATASOURCE_CONFIGURATION, "the same refusal for a client that asks for Chinese");
-    expect(chinese.body, "its message is the Chinese text").toContain(SNOWFLAKE_KEY_MESSAGES.NOT_PEM.zh);
-    expect(chinese.body, "and not the English one").not.toContain(SNOWFLAKE_KEY_MESSAGES.NOT_PEM.en);
+    expect(chinese.body.includes(SNOWFLAKE_KEY_MESSAGES.NOT_PEM.zh), "its message is the Chinese text").toBe(true);
+    expect(chinese.body.includes(SNOWFLAKE_KEY_MESSAGES.NOT_PEM.en), "and not the English one").toBe(false);
   });
 
   test("D17c an encrypted key needs its passphrase: missing and wrong ones are refused, the right one saves", async ({ page, apiUser }, testInfo) => {
@@ -202,7 +215,7 @@ test.describe("Snowflake data source form: key-pair authentication", () => {
     expect(stored.authType, "the mode").toBe(SNOWFLAKE_AUTH_TYPES.KEY_PAIR);
     expect(stored.text.includes(passphrase), "the manager's read holds no passphrase").toBe(false);
     expect(stored.text.includes(pemBodyProbe(encrypted)), "and no key text").toBe(false);
-    expect(rowTextOf(await listDatasourcesRaw(page.request, apiUser.orgId), right.id as string), "listed once saved").toBeDefined();
+    expect(await listedRow(page, apiUser.orgId, { id: right.id as string }), "listed once saved").toBeDefined();
   });
 
   test("D17d the key-pair mode asks for a user name and a key before it sends anything", async ({ page, apiUser: _user }, testInfo) => {
@@ -213,11 +226,20 @@ test.describe("Snowflake data source form: key-pair authentication", () => {
     await datasources.field("host").fill(SNOWFLAKE_ACCOUNT);
     await datasources.field("database").fill(SNOWFLAKE_DATABASE);
     await datasources.chooseOption(SNOWFLAKE_FORM_LABELS.AUTH_TYPE, SNOWFLAKE_FORM_LABELS.KEY_PAIR);
-    const sent = page.waitForRequest((request) => isCreate(request.method(), request.url()), { timeout: NEGATIVE_EVENT_WINDOW_MS });
+    // The listener is attached before the click and stays on through the validation result and a corrected submit: a late request is seen,
+    // and the corrected submit's own create proves the listener recognises the route.
+    const creates = watchRequests(page, "POST", API_PATHS.DATASOURCES);
 
-    await Promise.all([expect(sent, "no save request").rejects.toThrow("Timeout"), datasources.saveButton.click()]);
+    await datasources.saveButton.click();
 
     await expect(datasources.formErrors, "the two messages of the mode").toHaveText([SNOWFLAKE_FORM_LABELS.USER_NAME_REQUIRED, SNOWFLAKE_FORM_LABELS.PRIVATE_KEY_REQUIRED]);
+    expect(creates.bodies(), "no save request while the form is invalid").toHaveLength(0);
+    await datasources.field("username").fill(SNOWFLAKE_USER);
+    await datasources.field("privateKey").fill(generateRsaPrivateKeyPem());
+    const corrected = await datasources.saveNew();
+    creates.stop();
+    expect(corrected, "control: the corrected form saves").toMatchObject(CREATED);
+    expect(creates.bodies(), "and exactly that save was seen by the listener").toHaveLength(1);
   });
 
   test("D17e a stored key-pair data source saves again without its key being typed in", async ({ page, apiUser }, testInfo) => {
@@ -256,18 +278,26 @@ test.describe("Snowflake data source form: key-pair authentication", () => {
     expect(saved, "the form's save").toEqual(UPDATED);
     const stored = await storedConfig(page, datasourceId);
     expect(stored.authType, "after: the mode is Password").toBe(SNOWFLAKE_AUTH_TYPES.PASSWORD);
-    expect(stored.text, "and the read has no key or passphrase member").not.toMatch(SECRET_MEMBER_NAMES);
-    expect(rowTextOf(await listDatasourcesRaw(page.request, apiUser.orgId), datasourceId), "the list shows the new mode").toContain(SNOWFLAKE_AUTH_TYPES.PASSWORD);
+    expect(namesSecretMember(stored.text), "and the read has no key or passphrase member").toBe(false);
+    expect(JSON.stringify(await listedRow(page, apiUser.orgId, { id: datasourceId })).includes(SNOWFLAKE_AUTH_TYPES.PASSWORD), "the list shows the new mode").toBe(true);
 
     await datasources.openEditForm(datasourceId);
     await datasources.chooseOption(SNOWFLAKE_FORM_LABELS.AUTH_TYPE, SNOWFLAKE_FORM_LABELS.KEY_PAIR);
     await expect(datasources.field("privateKey"), "back in the key-pair mode: no stored key is shown as stored").not.toHaveAttribute("placeholder", ENCRYPTED_PLACEHOLDER);
-    const sent = page.waitForRequest((request) => request.method() === "PUT" && new URL(request.url()).pathname === datasourcePath(datasourceId), { timeout: NEGATIVE_EVENT_WINDOW_MS });
+    // Attached before the click, kept through the validation result and a corrected submit (see D17d).
+    const updates = watchRequests(page, "PUT", datasourcePath(datasourceId));
 
-    await Promise.all([expect(sent, "no save request without a key").rejects.toThrow("Timeout"), datasources.saveButton.click()]);
+    await datasources.saveButton.click();
 
     await expect(datasources.formErrors, "the form asks for the key").toHaveText([SNOWFLAKE_FORM_LABELS.PRIVATE_KEY_REQUIRED]);
+    expect(updates.bodies(), "no save request without a key").toHaveLength(0);
     expect((await storedConfig(page, datasourceId)).authType, "the stored mode is unchanged").toBe(SNOWFLAKE_AUTH_TYPES.PASSWORD);
+    await datasources.field("privateKey").fill(generateRsaPrivateKeyPem());
+    const corrected = await datasources.saveEdited(datasourceId);
+    updates.stop();
+    expect(corrected, "control: the corrected form saves").toEqual(UPDATED);
+    expect(updates.bodies(), "and exactly that save was seen by the listener").toHaveLength(1);
+    expect((await storedConfig(page, datasourceId)).authType, "after: the key-pair mode is stored").toBe(SNOWFLAKE_AUTH_TYPES.KEY_PAIR);
   });
 
   test("D17g the server refuses a key-pair data source without a user name or without a key, before any connection", async ({ page, apiUser }, testInfo) => {
@@ -284,8 +314,8 @@ test.describe("Snowflake data source form: key-pair authentication", () => {
     const noKey = await createDatasourceRaw(page.request, body({ username: SNOWFLAKE_USER }));
 
     expectAnswer(noUser, API_ERRORS.INVALID_DATASOURCE_CONFIGURATION, "Test Connection without a user name");
-    expect(noUser.body, "names the missing user name").toContain(SNOWFLAKE_KEY_MESSAGES.USERNAME_EMPTY.en);
+    expect(noUser.body.includes(SNOWFLAKE_KEY_MESSAGES.USERNAME_EMPTY.en), "names the missing user name").toBe(true);
     expectAnswer(noKey, API_ERRORS.INVALID_DATASOURCE_CONFIGURATION, "a save without a key");
-    expect(noKey.body, "names the missing key").toContain(SNOWFLAKE_KEY_MESSAGES.EMPTY.en);
+    expect(noKey.body.includes(SNOWFLAKE_KEY_MESSAGES.EMPTY.en), "names the missing key").toBe(true);
   });
 });

@@ -6,9 +6,24 @@ const PASSWORD_AUTH_TYPES: readonly string[] = ["BASIC_AUTH", "DIGEST_AUTH"];
  * on an edit (the server keeps the stored one). A new data source, and an existing one saved with another authentication
  * type (for example NO_AUTH, switched to BASIC_AUTH in this form), has none to keep: the password is required.
  */
-export function hasStoredAuthPassword(datasourceConfig?: { authConfig?: { type?: string } } | null): boolean {
-  const type = datasourceConfig?.authConfig?.type;
+export function hasStoredAuthPassword(datasourceConfig?: SavedAuthShape | null): boolean {
+  const type = savedAuthTypeOf(datasourceConfig);
   return !!type && PASSWORD_AUTH_TYPES.includes(type);
+}
+
+/**
+ * The saved authentication of a data source has two shapes: the nested `authConfig` (REST, GraphQL, and plugin data sources
+ * created through the API) and the top-level `authConfigType` and `authId` that the plugin form sends (`useDatasourceForm`
+ * spreads the registered fields into the config). Both are read, the nested one first.
+ */
+export type SavedAuthShape = { authConfig?: { type?: string; authId?: string }; authConfigType?: string; authId?: string };
+
+export function savedAuthTypeOf(datasourceConfig?: SavedAuthShape | null): string | undefined {
+  return datasourceConfig?.authConfig?.type ?? datasourceConfig?.authConfigType;
+}
+
+export function savedAuthIdOf(datasourceConfig?: SavedAuthShape | null): string | undefined {
+  return datasourceConfig?.authConfig?.authId ?? datasourceConfig?.authId;
 }
 
 /**

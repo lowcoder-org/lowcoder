@@ -118,7 +118,7 @@ export function useDatasourceForm() {
             const message = response.data.message;
             response.data.code === 1
               ? messageInstance.success(trans("query.connectSuccessfully"))
-              : messageInstance.error(typeof message === "string" && message ? message : createMessage(ERROR_0));
+              : messageInstance.error(typeof message === "string" && message.trim() ? message : createMessage(ERROR_0));
           })
           .catch((e) => {
             messageInstance.error(getSafeErrorMessage(e));

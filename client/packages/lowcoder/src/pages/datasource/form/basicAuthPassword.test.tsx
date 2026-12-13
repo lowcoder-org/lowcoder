@@ -219,6 +219,27 @@ describe("REST and GraphQL forms: stored password, labels and hidden fields", ()
     expect(sentConfig("graphql").bodyFormData).toEqual(SAVED_FORM_DATA);
   });
 
+  describe("create forms", () => {
+    function CreateHarness({ kind }: { kind: Kind }) {
+      const Form = FORMS[kind];
+      return <Form {...useFormProps(NO_DATASOURCE_YET)} />;
+    }
+
+    test.each(["restApi", "graphql"] as Kind[])("%s: the hidden body is not registered", (kind) => {
+      render(<CreateHarness kind={kind} />);
+      const fields = form.form.getFieldsValue();
+      console.log("[basicAuthPassword]", kind, "create fields", Object.keys(fields));
+      expect(Object.keys(fields)).not.toContain("body");
+      expect(sentConfig(kind).body).toBeUndefined();
+    });
+
+    test("GraphQL: the hidden bodyFormData is not registered", () => {
+      render(<CreateHarness kind="graphql" />);
+      expect(Object.keys(form.form.getFieldsValue())).not.toContain("bodyFormData");
+      expect(sentConfig("graphql").bodyFormData).toBeUndefined();
+    });
+  });
+
   test("a data source without a saved body sends none", () => {
     render(<SavedHarness kind="restApi" config={{ authConfig: { type: BASIC_AUTH, username: "u" } }} />);
     expect(sentConfig("restApi").body).toBeUndefined();

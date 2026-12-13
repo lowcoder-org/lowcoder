@@ -83,6 +83,9 @@ class PrivateNpmRegistryEndpointContractTest {
     static final String NODE_SERVICE_PATH = "/node-service/api/";
     static final String WITH_REGISTRIES = "boundary/npm-outbound/with-registries.json";
     static final String DEFAULT_REGISTRIES = "boundary/npm-outbound/default-registries.json";
+    static final String NO_MEMBERSHIP = "boundary/npm-outbound/no-membership.json";
+    /** The literal id a visitor without membership used to be given; a real workspace may carry it. */
+    static final String LITERAL_DEFAULT_ORG = "default";
     static final String NPM_REGISTRIES = "npmRegistries";
     static final byte[] METADATA = "{\"name\":\"lowcoder-comps\",\"dist-tags\":{\"latest\":\"2.6.4\"}}".getBytes(StandardCharsets.UTF_8);
     static final byte[] TARBALL_BYTES = {0x1f, (byte) 0x8b, 0x08, 0x00, (byte) 0xe9, 0x7f, 0x00, (byte) 0xff};
@@ -126,6 +129,31 @@ class PrivateNpmRegistryEndpointContractTest {
         EntityExchangeResult<byte[]> result = exchange(wireMock, "getNpmPackageMeta", NONE, PACKAGE, METADATA_PREFIX, METADATA, MediaType.APPLICATION_JSON);
         EndpointContract.assertBytes(result, HttpStatus.OK, MediaType.APPLICATION_JSON, METADATA);
         GOLDEN.assertJson(DEFAULT_REGISTRIES, recordedBody(wireMock, METADATA_PREFIX + PACKAGE));
+    }
+
+    /** The membership lookup fails: no registries, and a workspace id of its own (never a real workspace's, not the legacy default). */
+    @Test
+    void getNpmPackageMetaWithoutMembership(WireMockRuntimeInfo wireMock) {
+        Mockito.when(builder.mock(SessionUserService.class).getVisitorOrgMemberCache())
+                .thenReturn(Mono.error(new IllegalStateException("PrivateNpmRegistryEndpointContractTest: no membership")));
+        EntityExchangeResult<byte[]> result = exchange(wireMock, "getNpmPackageMeta", NONE, PACKAGE, METADATA_PREFIX, METADATA, MediaType.APPLICATION_JSON);
+        EndpointContract.assertBytes(result, HttpStatus.OK, MediaType.APPLICATION_JSON, METADATA);
+        GOLDEN.assertJson(NO_MEMBERSHIP, recordedBody(wireMock, METADATA_PREFIX + PACKAGE));
+        Mockito.verify(organizationService, Mockito.never()).getOrgCommonSettings(Mockito.any());
+        Mockito.verify(organizationService, Mockito.never()).getActiveByObjectId(Mockito.any());
+    }
+
+    /** A member of a workspace whose object id is the literal {@code default} keeps its registries. */
+    @Test
+    void getNpmPackageMetaOfAMemberOfTheLiteralDefaultWorkspace(WireMockRuntimeInfo wireMock) {
+        Mockito.when(builder.mock(SessionUserService.class).getVisitorOrgMemberCache())
+                .thenReturn(Mono.just(OrgMember.builder().orgId(LITERAL_DEFAULT_ORG).build()));
+        Mockito.when(organizationService.getActiveByObjectId(LITERAL_DEFAULT_ORG))
+                .thenReturn(Mono.just(Organization.builder().id(LITERAL_DEFAULT_ORG).commonSettings(settingsWithRegistries()).build()));
+        EntityExchangeResult<byte[]> result = exchange(wireMock, "getNpmPackageMeta", NONE, PACKAGE, METADATA_PREFIX, METADATA, MediaType.APPLICATION_JSON);
+        EndpointContract.assertBytes(result, HttpStatus.OK, MediaType.APPLICATION_JSON, METADATA);
+        String body = recordedBody(wireMock, METADATA_PREFIX + PACKAGE);
+        org.assertj.core.api.Assertions.assertThat(body).contains("\"workspaceId\":\"" + LITERAL_DEFAULT_ORG + "\"").contains("registry");
     }
 
     @Test

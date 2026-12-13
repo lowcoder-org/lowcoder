@@ -1,5 +1,5 @@
 import type { TestInfo } from "@playwright/test";
-import { setPasswordRaw } from "../../src/api/client";
+import { apiRaw, setPasswordRaw } from "../../src/api/client";
 import { API_ERRORS, API_OK, API_PATHS, CHANGED_PASSWORD, PASSWORD_TOO_WEAK_MESSAGE, TEST_PASSWORD, UI_PATHS } from "../../src/constants";
 import { expect, test, uniqueEmail, type UserSession } from "../../src/fixtures";
 import { answerToken, answerUser, providerLogin, saveMockProvider } from "../../src/lifecycle/mock-idp";
@@ -45,9 +45,18 @@ async function providerOnlySession(fixtures: ProviderFixtures, testInfo: TestInf
   return session;
 }
 
-/** Whether the account holds a password: the route refuses a second set, with the answer of a user who has one. */
-async function expectHasPassword(session: UserSession, why: string): Promise<void> {
-  expectAnswer(await setPasswordRaw(session.page.request, { body: CHANGED_PASSWORD }), API_ERRORS.INVALID_PASSWORD, `${why}: a second set is refused, the account has a password`);
+/**
+ * Whether the account holds exactly the `submitted` password. A refusal of a second set shows only that SOME password exists, so
+ * the stored one is proved by a successful change that names `submitted` as the old password (`PUT /api/users/password`, which
+ * needs no e-mail connection); the second set is then refused too, as the account has a password. The change leaves `CHANGED_PASSWORD`.
+ */
+async function expectHasPassword(session: UserSession, submitted: string, why: string): Promise<void> {
+  expectAnswer(
+    await apiRaw(session.page.request, "PUT", API_PATHS.USER_PASSWORD, { data: { oldPassword: submitted, newPassword: CHANGED_PASSWORD } }),
+    OK,
+    `${why}: changing the password with the submitted one as the old password succeeds, so it is the stored one`,
+  );
+  expectAnswer(await setPasswordRaw(session.page.request, { body: TEST_PASSWORD }), API_ERRORS.INVALID_PASSWORD, `${why}: a second set is refused, the account has a password`);
 }
 
 test.describe("lifecycle: setting a first password", () => {
@@ -57,7 +66,7 @@ test.describe("lifecycle: setting a first password", () => {
     const answer = await setPasswordRaw(session.page.request, { body: TEST_PASSWORD });
 
     expectAnswer(answer, OK, "the set with the password in the body");
-    await expectHasPassword(session, "after");
+    await expectHasPassword(session, TEST_PASSWORD, "after");
   });
 
   test("LC-PR16b the deprecated query parameter still sets the password, and the body wins when both are sent", lifecycleTestDetails("LC-PR16b"), async ({ actor, newUserSession, echo, baseURL }, testInfo) => {
@@ -68,9 +77,9 @@ test.describe("lifecycle: setting a first password", () => {
     const bodyWins = await setPasswordRaw(both.page.request, { body: WEAK_PASSWORD, query: TEST_PASSWORD });
 
     expectAnswer(answer, OK, "the set with the password in the query parameter");
-    await expectHasPassword(queryOnly, "after the query set");
+    await expectHasPassword(queryOnly, TEST_PASSWORD, "after the query set");
     expectAnswer(bodyWins, API_ERRORS.INVALID_PASSWORD, "with both, the weak body is the one judged (the good query parameter is not used)");
-    expect(bodyWins.body, "the refusal names the rule").toContain(PASSWORD_TOO_WEAK_MESSAGE);
+    expect(bodyWins.body.includes(PASSWORD_TOO_WEAK_MESSAGE), "the refusal names the rule").toBe(true);
     expectAnswer(await setPasswordRaw(both.page.request, { body: TEST_PASSWORD }), OK, "control: the same account sets a password that meets the rule, so the refusal stored nothing");
   });
 
@@ -112,9 +121,10 @@ test.describe("lifecycle: setting a first password", () => {
     await modal.submitButton.click();
     const request = await sent;
 
-    expect(new URL(request.url()).search, "the URL carries no query at all").toBe("");
-    expect(request.postDataJSON(), "the password is the body's `password`").toEqual({ password: TEST_PASSWORD });
+    expect(new URL(request.url()).search === "", "the URL carries no query at all").toBe(true);
+    // Booleans: a failure names the check and never prints the query string or the password-bearing body.
+    expect(JSON.stringify(request.postDataJSON()) === JSON.stringify({ password: TEST_PASSWORD }), "the body is exactly { password } with the typed password").toBe(true);
     expect((await request.response())?.status(), "the server accepts it").toBe(OK.status);
-    await expectHasPassword(session, "after the form's submit");
+    await expectHasPassword(session, TEST_PASSWORD, "after the form's submit");
   });
 });
