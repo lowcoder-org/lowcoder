@@ -35,15 +35,15 @@ const INVALID_UPSTREAM_VERSION_MESSAGE = "Invalid latest version from registry";
 const DOT_DOT_SEGMENT = /^(\.|%2e){2}$/i;
 const MISSING_REGISTRIES_MESSAGE = "Missing or invalid npmRegistries: expected an array";
 const INVALID_PACKAGE_PATH_MESSAGE = "Invalid package path";
-const PLAIN_TEXT_TYPE = "text/plain";
 const STATUS_BAD_REQUEST = 400;
 
 /**
- * The 400 answer for a path that names no package. The answer repeats the path, which the caller chose, so it is sent as plain
- * text: with the default type of a string, `text/html`, a path holding markup would be rendered by a browser.
+ * The 400 answer for a path that names no package: JSON, `{"error": "Invalid package path", "path": "<the path>"}`. The path is
+ * the caller's own text, so it travels as a JSON string value, which a browser does not render as markup, and not as the body
+ * of a text answer.
  */
 function refuseInvalidPackagePath(response: ServerResponse, path: string) {
-    return response.status(STATUS_BAD_REQUEST).type(PLAIN_TEXT_TYPE).send(`${INVALID_PACKAGE_PATH_MESSAGE}: ${path}`);
+    return response.status(STATUS_BAD_REQUEST).json({error: INVALID_PACKAGE_PATH_MESSAGE, path});
 }
 
 function hasRegistryArray(body: {npmRegistries?: unknown}): boolean {

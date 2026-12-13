@@ -36,6 +36,12 @@ const STATUS_BAD_GATEWAY = 502;
 const STATUS_SERVICE_UNAVAILABLE = 503;
 const HTML_ERROR_BODY = "<html><body><script>alert(1)</script></body></html>";
 const PLAIN_TEXT_TYPE = "text/plain; charset=utf-8";
+const JSON_TYPE = "application/json; charset=utf-8";
+const INVALID_PACKAGE_PATH_ERROR = "Invalid package path";
+/** The body of the 400 answer for a path that names no package. */
+function invalidPathBody(path: string): string {
+  return JSON.stringify({ error: INVALID_PACKAGE_PATH_ERROR, path });
+}
 const STATUS_MULTIPLE_CHOICES = 300;
 const STATUS_ABOVE_HTTP_ERROR_RANGE = 600;
 const INTERNAL_ERROR_MESSAGE = "Internal server error";
@@ -342,12 +348,12 @@ afterAll(async () => {
 // ---------------------------------------------------------------- fetchRegistryWithConfig
 
 describe("POST /npm/registry/* (fetchRegistryWithConfig)", () => {
-  test("an empty path or an upper-case package name gives 400 Invalid package path", async () => {
+  test("an empty path or an upper-case package name gives 400 with the invalid-path JSON", async () => {
     const empty = await post(appBase, `${REGISTRY_BASE}/`, { workspaceId: "w", npmRegistries: registries() });
-    expect(empty).toEqual({ status: STATUS_BAD_REQUEST, text: "Invalid package path: /" });
+    expect(empty).toEqual({ status: STATUS_BAD_REQUEST, text: invalidPathBody("/") });
 
     const upper = await post(appBase, `${REGISTRY_BASE}/UPPER`, { workspaceId: "w", npmRegistries: registries() });
-    expect(upper).toEqual({ status: STATUS_BAD_REQUEST, text: "Invalid package path: /UPPER" });
+    expect(upper).toEqual({ status: STATUS_BAD_REQUEST, text: invalidPathBody("/UPPER") });
     expect(recorded).toEqual([]);
   });
 
@@ -432,7 +438,7 @@ describe("POST /npm/registry/* (fetchRegistryWithConfig)", () => {
     const body = { workspaceId: uniqueWorkspace(), npmRegistries: registries() };
     for (const tail of ["/../-/whoami", "/%2e%2e/-/whoami", "/..\\-/whoami"]) {
       const result = await rawPost(appBase, `${REGISTRY_BASE}/${name}${tail}`, body);
-      expect(result).toEqual({ status: STATUS_BAD_REQUEST, text: `Invalid package path: /${name}${tail}` });
+      expect(result).toEqual({ status: STATUS_BAD_REQUEST, text: invalidPathBody(`/${name}${tail}`) });
     }
     expect(recorded).toEqual([]);
   });
@@ -453,15 +459,15 @@ describe("POST /npm/registry/* (fetchRegistryWithConfig)", () => {
 // ---------------------------------------------------------------- fetchPackageFileWithConfig
 
 describe("POST /npm/package/* (fetchPackageFileWithConfig)", () => {
-  test("an empty path or an upper-case package name gives 400 Invalid package path", async () => {
+  test("an empty path or an upper-case package name gives 400 with the invalid-path JSON", async () => {
     const body = { workspaceId: uniqueWorkspace(), npmRegistries: registries() };
     expect(await post(appBase, `${PACKAGE_BASE}/`, body)).toEqual({
       status: STATUS_BAD_REQUEST,
-      text: "Invalid package path: /",
+      text: invalidPathBody("/"),
     });
     expect(await post(appBase, `${PACKAGE_BASE}/UPPER`, body)).toEqual({
       status: STATUS_BAD_REQUEST,
-      text: "Invalid package path: /UPPER",
+      text: invalidPathBody("/UPPER"),
     });
   });
 
@@ -1287,7 +1293,7 @@ describe("fetchRegistry and fetchPackageFile (exported, not routed) use the sing
   test("fetchRegistry: invalid path gives 400, upstream 404 is passed through", async () => {
     expect(await get(unroutedBase, `${REGISTRY_BASE}/UPPER`)).toEqual({
       status: STATUS_BAD_REQUEST,
-      text: "Invalid package path: /UPPER",
+      text: invalidPathBody("/UPPER"),
     });
     const name = uniqueName();
     routes[`/${name}`] = (_req, res) => {
@@ -1385,13 +1391,13 @@ describe("the answer to a path that names no package", () => {
     { name: "fetchPackageFile", method: "GET", base: () => unroutedBase, prefix: PACKAGE_BASE },
   ] as const;
 
-  test.each(ENTRY_POINTS)("$name repeats the path as plain text, which a browser does not render as markup", async (entryPoint) => {
+  test.each(ENTRY_POINTS)("$name repeats the path in a JSON answer, which a browser does not render as markup", async (entryPoint) => {
     const result = await rawRequest(entryPoint.base(), entryPoint.method, `${entryPoint.prefix}${MARKUP_PATH}`);
     console.log(`[npm.test] ${entryPoint.name}: ${result.status} ${result.type} ${result.text}`);
     expect(result).toEqual({
       status: STATUS_BAD_REQUEST,
-      text: `Invalid package path: ${MARKUP_PATH}`,
-      type: PLAIN_TEXT_TYPE,
+      text: invalidPathBody(MARKUP_PATH),
+      type: JSON_TYPE,
     });
   });
 });
