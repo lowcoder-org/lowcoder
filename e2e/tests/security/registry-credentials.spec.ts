@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { applicationHomeRaw, orgCommonSettingsRaw, setNpmRegistry, setOrgCommonSetting } from "../../src/api/client";
-import { API_OK, NPM_REGISTRIES_SETTING_KEY, PASSWORD_RESET_EMAIL_TEMPLATE_KEY } from "../../src/constants";
+import { API_OK, NPM_REGISTRIES_SETTING_KEY, PASSWORD_RESET_EMAIL_TEMPLATE_KEY, PASSWORD_RESET_EMAIL_TEMPLATE_UPDATE_TIME_KEY } from "../../src/constants";
 import { expect, test } from "../../src/fixtures";
 import { adminOfApiUser, makeAdmin } from "../../src/security/actors";
 import { expectAnswer } from "../../src/security/assertions";
@@ -43,22 +43,25 @@ test.describe("security: the npm registry credentials in the workspace settings"
     const m = await memberOf(a, actor, "member");
     const adminAnswer = await orgCommonSettingsRaw(a.request, a.orgId);
     expectAnswer(adminAnswer, ALLOWED, "before: the admin reads the settings");
-    expect(adminAnswer.body, "before: they hold the registry credential").toContain(token);
-    expect(adminAnswer.body, "before: and the reset template").toContain(template);
+    expect(adminAnswer.body.includes(token), "before: they hold the registry credential").toBe(true);
+    expect(adminAnswer.body.includes(template), "before: and the reset template").toBe(true);
+    expect(adminAnswer.body.includes(PASSWORD_RESET_EMAIL_TEMPLATE_UPDATE_TIME_KEY), "before: and the time the template was written").toBe(true);
 
     const answer = await orgCommonSettingsRaw(m.request, a.orgId);
 
     expectAnswer(answer, ALLOWED, "the member's read of the settings");
-    expect(answer.body, "the member's answer is the workspace's settings: a setting that stays is there").toContain(VISIBLE_SETTING_VALUE);
-    expect(answer.body, "no registry credential").not.toContain(token);
-    expect(answer.body, "no npm registry entry at all, nor the time it was written").not.toContain(NPM_REGISTRIES_SETTING_KEY);
-    expect(answer.body, "no reset template").not.toContain(template);
+    expect(answer.body.includes(VISIBLE_SETTING_VALUE), "the member's answer is the workspace's settings: a setting that stays is there").toBe(true);
+    expect(answer.body.includes(token), "no registry credential").toBe(false);
+    expect(answer.body.includes(NPM_REGISTRIES_SETTING_KEY), "no npm registry entry at all, nor the time it was written").toBe(false);
+    expect(answer.body.includes(template), "no reset template").toBe(false);
+    expect(answer.body.includes(PASSWORD_RESET_EMAIL_TEMPLATE_KEY), "no reset template key, even with an empty value").toBe(false);
+    expect(answer.body.includes(PASSWORD_RESET_EMAIL_TEMPLATE_UPDATE_TIME_KEY), "no reset template update time").toBe(false);
 
     await makeAdmin(a, m);
     const promoted = await orgCommonSettingsRaw(m.request, a.orgId);
 
     expectAnswer(promoted, ALLOWED, "after: the promoted member's read");
-    expect(promoted.body, "an admin keeps the credential: the answer depends on the role").toContain(token);
+    expect(promoted.body.includes(token), "an admin keeps the credential: the answer depends on the role").toBe(true);
   });
 
   test("SEC-R22b the home answer carries no registry credentials for a member or for an admin", securityTestDetails("SEC-R22b"), async ({ page, apiUser, actor, echo }) => {
@@ -69,7 +72,7 @@ test.describe("security: the npm registry credentials in the workspace settings"
     await setOrgCommonSetting(a.request, a.orgId, PASSWORD_RESET_EMAIL_TEMPLATE_KEY, template);
     await setOrgCommonSetting(a.request, a.orgId, VISIBLE_SETTING_KEY, VISIBLE_SETTING_VALUE);
     const m = await memberOf(a, actor, "member");
-    expect((await orgCommonSettingsRaw(a.request, a.orgId)).body, "before: the admin's settings route holds the credential, so it is there to leak").toContain(token);
+    expect((await orgCommonSettingsRaw(a.request, a.orgId)).body.includes(token), "before: the admin's settings route holds the credential, so it is there to leak").toBe(true);
 
     for (const [who, request] of [["the member", m.request], ["the admin", a.request]] as const) {
       const answer = await applicationHomeRaw(request);
@@ -77,9 +80,11 @@ test.describe("security: the npm registry credentials in the workspace settings"
       expectAnswer(answer, ALLOWED, `${who}'s home answer`);
       const settings = (answer.json as HomeView).data.organization.commonSettings;
       expect(settings[VISIBLE_SETTING_KEY], `${who}: the home answer is the workspace's, with its other settings`).toBe(VISIBLE_SETTING_VALUE);
-      expect(answer.body, `${who}: no registry credential`).not.toContain(token);
-      expect(answer.body, `${who}: no npm registry entry`).not.toContain(NPM_REGISTRIES_SETTING_KEY);
-      expect(answer.body, `${who}: no reset template`).not.toContain(template);
+      expect(answer.body.includes(token), `${who}: no registry credential`).toBe(false);
+      expect(answer.body.includes(NPM_REGISTRIES_SETTING_KEY), `${who}: no npm registry entry`).toBe(false);
+      expect(answer.body.includes(template), `${who}: no reset template`).toBe(false);
+      expect(Object.keys(settings).includes(PASSWORD_RESET_EMAIL_TEMPLATE_KEY), `${who}: no reset template key, even with an empty value`).toBe(false);
+      expect(Object.keys(settings).includes(PASSWORD_RESET_EMAIL_TEMPLATE_UPDATE_TIME_KEY), `${who}: no reset template update time`).toBe(false);
     }
   });
 });

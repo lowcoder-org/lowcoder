@@ -135,6 +135,7 @@ describe("Test connection, malformed answers", () => {
     ["an empty message", { code: FAILURE_CODE, message: "" }],
     ["a message that is not text", { code: FAILURE_CODE, message: { html: "<html>502</html>" } }],
     ["a null message", { code: FAILURE_CODE, message: null }],
+    ["a whitespace-only message", { code: FAILURE_CODE, message: "  " }],
   ])("a failure with %s shows the localized generic text", async (_name, data) => {
     await runTest((api) => api.mockResolvedValue({ data }));
     expectOnlyError(createMessage(ERROR_0));

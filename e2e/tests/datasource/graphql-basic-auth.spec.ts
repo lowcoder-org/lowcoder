@@ -1,6 +1,7 @@
 import type { Page, TestInfo } from "@playwright/test";
 import { datasourceDetailRaw } from "../../src/api/client";
-import { API_OK, datasourcePath } from "../../src/constants";
+import { API_OK, API_PATHS, datasourcePath } from "../../src/constants";
+import { watchRequests } from "../../src/datasource/request-watch";
 import { secretMarkers } from "../../src/datasource/secret-config";
 import { expect, test } from "../../src/fixtures";
 import { DatasourcePage } from "../../src/pages/DatasourcePage";
@@ -53,8 +54,15 @@ async function createThroughForm(page: Page, testInfo: TestInfo): Promise<{ data
   await datasources.chooseOption(AUTH_TYPE_LABEL, BASIC_OPTION);
   await datasources.field("username").fill(BASIC_USER);
   await datasources.field("password").fill(password);
+  const creates = watchRequests(page, "POST", API_PATHS.DATASOURCES);
   const saved = await datasources.saveNew();
+  creates.stop();
   expect({ status: saved.status, code: saved.code }, "the form's save").toEqual(CREATED);
+  // The create request carries the typed password inside authConfig (as a boolean: a failure never prints the secret), so the redaction checks that follow have a password to redact.
+  expect(creates.bodies(), "one create request was sent").toHaveLength(1);
+  const sentAuth = (JSON.parse(creates.bodies()[0] ?? "{}") as { datasourceConfig?: { authConfig?: StoredAuthConfig } }).datasourceConfig?.authConfig;
+  expect(sentAuth?.username === BASIC_USER, "the create request carries authConfig.username").toBe(true);
+  expect(sentAuth?.password === password, "the create request carries authConfig.password equal to the typed marker").toBe(true);
   expect(saved.id, "the save answers the new id").toBeTruthy();
   return { datasourceId: saved.id as string, password };
 }

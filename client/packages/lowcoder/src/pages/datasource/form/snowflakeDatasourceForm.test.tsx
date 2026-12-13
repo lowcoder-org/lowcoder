@@ -192,6 +192,23 @@ describe("SnowflakeDatasourceForm key passphrase", () => {
     expect(await passphraseErrors()).toEqual([]);
   });
 
+  test.each([
+    ["spaces and a line break", "   \n "],
+    ["only spaces", "   "],
+  ])("a new passphrase with a whitespace-only key (%s) is rejected like a missing key", async (_name, blank) => {
+    render(<Harness config={{ authType: "KEY_PAIR" }} />);
+    act(() => form.setFieldsValue({ [PASSPHRASE_FIELD]: NEW_PASSPHRASE, [PRIVATE_KEY_FIELD]: blank }));
+    const errors = await passphraseErrors();
+    console.log("[snowflakeDatasourceForm] whitespace key errors", _name, errors);
+    expect(errors).toEqual([trans("snowflake.privateKeyPassphraseNeedsKeyMsg")]);
+  });
+
+  test("a new passphrase with a real key typed passes", async () => {
+    render(<Harness config={{ authType: "KEY_PAIR" }} />);
+    act(() => form.setFieldsValue({ [PASSPHRASE_FIELD]: NEW_PASSPHRASE, [PRIVATE_KEY_FIELD]: `  ${PEM}` }));
+    expect(await passphraseErrors()).toEqual([]);
+  });
+
   test("a passphrase without a key is accepted while the key is being entered for the first time", async () => {
     const { container } = render(<Harness />);
     chooseAuthType(container, KEY_PAIR_LABEL);

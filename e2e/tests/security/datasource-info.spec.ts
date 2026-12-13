@@ -5,6 +5,7 @@ import {
   datasourceInfoRaw,
   executeAppQueryRaw,
   grantDatasourcePermission,
+  listDatasourcesRaw,
   type RawAnswer,
   type RegisteredUser,
 } from "../../src/api/client";
@@ -19,7 +20,7 @@ import {
   POSTGRES,
   type ApiRoutePrefix,
 } from "../../src/constants";
-import { postgresSecretExtParams, secretMarkers, type SecretMarkers } from "../../src/datasource/secret-config";
+import { postgresSecretExtParams, rowOfDatasource, secretMarkers, type SecretMarkers } from "../../src/datasource/secret-config";
 import { expect, test } from "../../src/fixtures";
 import { postgresConnection } from "../../src/postgres";
 import { adminOfApiUser, seedPrivateApp, type ApiUserAsOwner, type SeededApp } from "../../src/security/actors";
@@ -126,7 +127,10 @@ test.describe("security: the data source pool info route", () => {
     for (const prefix of PREFIXES) {
       expectAnswer(await datasourceInfoRaw(m.request, seeded.datasourceId, prefix), API_ERRORS.NOT_AUTHORIZED, `the member without a grant (${prefix})`);
     }
+    expect(rowOfDatasource(await listDatasourcesRaw(m.request, a.orgId), seeded.datasourceId), "before: the member cannot list (USE) the data source").toBeUndefined();
     await grantDatasourcePermission(a.request, seeded.datasourceId, { role: APP_ROLES.VIEWER, userIds: [m.userId] });
+    // The grant took effect: the member now lists the data source (USE), so the denial below is the route's MANAGE check, not a grant that did nothing.
+    expect(rowOfDatasource(await listDatasourcesRaw(m.request, a.orgId), seeded.datasourceId), "after: the member may USE the data source (it is listed)").toBeDefined();
     for (const prefix of PREFIXES) {
       const answer = await datasourceInfoRaw(m.request, seeded.datasourceId, prefix);
 
@@ -190,10 +194,11 @@ test.describe("security: the data source pool info route", () => {
           expect(Object.values(entry.connections).every((count) => typeof count === "number"), `${how}: each counter is a number (${prefix})`).toBe(true);
           expect(Object.keys(entry.datasource).filter((key) => !(DATASOURCE_INFO_TARGET_KEYS as readonly string[]).includes(key)), `${how}: no property outside db, schema, warehouse and role (${prefix})`).toEqual([]);
         }
-        expect(answer.body, `${how}: the extra parameter's value is not in the answer (${prefix})`).not.toContain(markers.extParam);
+        // Booleans, so a failure names the check and never prints the answer or the searched secret.
+        expect(answer.body.includes(markers.extParam), `${how}: the extra parameter's value is not in the answer (${prefix})`).toBe(false);
         expect(answer.body.includes(POSTGRES.PASSWORD), `${how}: the password is not in the answer (${prefix})`).toBe(false);
-        expect(answer.body, `${how}: no password member of any name (${prefix})`).not.toMatch(/password/i);
-        expect(answer.body, `${how}: no health-check properties (${prefix})`).not.toContain("healthCheck");
+        expect(/password/i.test(answer.body), `${how}: no password member of any name (${prefix})`).toBe(false);
+        expect(answer.body.includes("healthCheck"), `${how}: no health-check properties (${prefix})`).toBe(false);
       }
     }
   });

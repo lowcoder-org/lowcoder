@@ -102,6 +102,15 @@ async function noticesText(datasources: DatasourcePage): Promise<string> {
   return (await datasources.notices.allTextContents()).join("\n");
 }
 
+/**
+ * Waits for exactly one notification and compares its text as a boolean: a notification that dumped the password-bearing request would
+ * otherwise be printed in full by `toHaveText`'s failure report.
+ */
+async function expectOnlyNotice(datasources: DatasourcePage, expected: string, what: string): Promise<void> {
+  await expect(datasources.notices, `${what}: one notification`).toHaveCount(1);
+  expect((await noticesText(datasources)) === expected, `${what}: it is exactly the expected message`).toBe(true);
+}
+
 async function expectNothingLeaked(capture: ConsoleCapture, datasources: DatasourcePage, secret: string, attempts: Attempts, what: string): Promise<void> {
   expect(attempts.bodies.some((body) => body.includes(secret)), `${what}: control: the request that was answered did carry the typed secret`).toBe(true);
   expect((await noticesText(datasources)).includes(secret), `${what}: no notification holds the secret`).toBe(false);
@@ -119,7 +128,7 @@ test.describe("data source forms: a failed request leaks no secret", () => {
 
     await datasources.testConnectionButton.click();
 
-    await expect(datasources.notices, "the notification is the busy message, not a dump of the error").toHaveText([NETWORK_MESSAGES.BUSY]);
+    await expectOnlyNotice(datasources, NETWORK_MESSAGES.BUSY, "the notification is the busy message, not a dump of the error");
     await expectNothingLeaked(capture, datasources, secret, attempts, "502");
   });
 
@@ -132,7 +141,7 @@ test.describe("data source forms: a failed request leaks no secret", () => {
 
     await datasources.testConnectionButton.click();
 
-    await expect(datasources.notices, "the notification is the connection message").toHaveText([NETWORK_MESSAGES.NO_CONNECTION]);
+    await expectOnlyNotice(datasources, NETWORK_MESSAGES.NO_CONNECTION, "the notification is the connection message");
     await expectNothingLeaked(capture, datasources, secret, attempts, "aborted");
   });
 
@@ -146,7 +155,7 @@ test.describe("data source forms: a failed request leaks no secret", () => {
 
     await datasources.saveButton.click();
 
-    await expect(datasources.notices, "the notification is the busy message").toHaveText([NETWORK_MESSAGES.BUSY]);
+    await expectOnlyNotice(datasources, NETWORK_MESSAGES.BUSY, "the notification is the busy message");
     await expect.poll(() => capture.includes(CREATE_LOG_PREFIX), "the failure is logged (so the search below has something to find)").toBe(true);
     await expectNothingLeaked(capture, datasources, secret, attempts, "502 on save");
   });
@@ -160,7 +169,7 @@ test.describe("data source forms: a failed request leaks no secret", () => {
 
     await datasources.saveButton.click();
 
-    await expect(datasources.notices, "the notification is the connection message").toHaveText([NETWORK_MESSAGES.NO_CONNECTION]);
+    await expectOnlyNotice(datasources, NETWORK_MESSAGES.NO_CONNECTION, "the notification is the connection message");
     await expect.poll(() => capture.includes(CREATE_LOG_PREFIX), "the failure is logged (so the search below has something to find)").toBe(true);
     await expectNothingLeaked(capture, datasources, secret, attempts, "aborted save");
   });
@@ -175,7 +184,8 @@ test.describe("data source forms: password fields are masked", () => {
 
       await datasources.chooseOption(AUTH_TYPE_LABEL, BASIC_OPTION);
 
-      await expect(datasources.field("username"), "control: the user name is a plain text input").not.toHaveAttribute("type", "password");
+      await expect(datasources.field("username"), "control: the user name is a visible input").toBeVisible();
+      await expect(datasources.field("username"), "control: and a plain text input (not a masked one, not a hidden one)").toHaveAttribute("type", "text");
       await expect(datasources.field("password"), "the password is masked").toHaveAttribute("type", "password");
     });
   }

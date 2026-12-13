@@ -127,7 +127,7 @@ export const SnowflakeDatasourceForm = (props: DatasourceFormProps) => {
               rules={[
                 ({ getFieldValue }) => ({
                   validator: (_, value) =>
-                    value && storesKey && !getFieldValue("privateKey")
+                    value && storesKey && !String(getFieldValue("privateKey") ?? "").trim()
                       ? Promise.reject(new Error(trans("snowflake.privateKeyPassphraseNeedsKeyMsg")))
                       : Promise.resolve(),
                 }),

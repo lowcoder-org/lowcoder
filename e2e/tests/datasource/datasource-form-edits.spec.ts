@@ -2,8 +2,9 @@ import type { Page, TestInfo } from "@playwright/test";
 import { createDatasourceRaw, datasourceDetailRaw } from "../../src/api/client";
 import { API_OK, API_PATHS, SNOWFLAKE_AUTH_TYPES, datasourcePath } from "../../src/constants";
 import { captureConsole } from "../../src/datasource/console-capture";
+import { watchRequests } from "../../src/datasource/request-watch";
 import { secretMarkers } from "../../src/datasource/secret-config";
-import { SNOWFLAKE_FORM_LABELS, generateEncryptedRsaPrivateKeyPem, snowflakeDatasourceBody } from "../../src/datasource/snowflake";
+import { generateEncryptedRsaPrivateKeyPem, snowflakeDatasourceBody } from "../../src/datasource/snowflake";
 import { expect, test } from "../../src/fixtures";
 import { DatasourcePage } from "../../src/pages/DatasourcePage";
 import { expectAnswer } from "../../src/security/assertions";
@@ -38,8 +39,10 @@ const RENAMED_SUFFIX = "-renamed";
 const SNOWFLAKE_PASSPHRASE = "e2e passphrase for the stored key";
 const NEW_PASSPHRASE = "a different passphrase";
 const PASSPHRASE_NEEDS_KEY = "Enter the new private key as well: the stored passphrase belongs to the stored key.";
-/** How long the tests wait for a request that must NOT be sent (the validation message is already shown by then). */
-const NO_REQUEST_WINDOW_MS = 1_000;
+/** `query.datasourceNameRuleMessage` of `i18n/locales/en.ts`: the message of the name field's required rule (`pages/datasource/form.tsx`). */
+const NAME_REQUIRED = "Please Enter a Data Source Name";
+/** The class antd puts on a form item whose validation failed. */
+const ERROR_ITEM_CLASS = /ant-form-item-has-error/;
 const HTML_PROXY_PAGE = "<html><body>502 from a proxy</body></html>";
 
 const nameOf = (testInfo: TestInfo, tag: string): string => `${NAME_PREFIX}-${tag}-w${testInfo.workerIndex}-${Date.now()}`;
@@ -95,13 +98,19 @@ test.describe("data source forms: edits of secret fields", () => {
     await datasources.openEditForm(datasourceId);
     await datasources.chooseOption(AUTH_TYPE_LABEL, BASIC_OPTION);
     await datasources.field("username").fill(BASIC_USER);
-    const updates = recordUpdates(page, datasourceId);
+    // Watched from before the click through the validation result and a corrected submit: a delayed request is seen, and the
+    // corrected submit's own update proves the watch recognises the route.
+    const updates = watchRequests(page, "PUT", datasourcePath(datasourceId));
 
     await datasources.saveButton.click();
 
-    await expect(datasources.formErrors.filter({ hasText: PASSWORD_REQUIRED }), "the password is required: nothing is stored to keep").toBeVisible();
-    await page.waitForTimeout(NO_REQUEST_WINDOW_MS);
-    expect(updates, "no update was sent").toHaveLength(0);
+    await expect(datasources.fieldErrors("password").filter({ hasText: PASSWORD_REQUIRED }), "the password field itself asks for the password: nothing is stored to keep").toBeVisible();
+    expect(updates.bodies(), "no update was sent while the password is missing").toHaveLength(0);
+    await datasources.field("password").fill(secretMarkers().formData);
+    const corrected = await datasources.saveEdited(datasourceId);
+    updates.stop();
+    expect(corrected, "control: with a password the form saves").toEqual(UPDATED);
+    expect(updates.bodies(), "and that save is the one update the watch saw").toHaveLength(1);
   });
 
   test("D21 renaming an API-created data source keeps its stored body", async ({ page, apiUser }, testInfo) => {
@@ -156,17 +165,22 @@ test.describe("data source forms: edits of secret fields", () => {
     const datasources = new DatasourcePage(page);
     await datasources.openEditForm(datasourceId);
     await datasources.field("privateKeyPassphrase").fill(NEW_PASSPHRASE);
-    const updates = recordUpdates(page, datasourceId);
+    const updates = watchRequests(page, "PUT", datasourcePath(datasourceId));
 
     await datasources.saveButton.click();
 
-    await expect(datasources.formErrors.filter({ hasText: PASSPHRASE_NEEDS_KEY }), "the form asks for the key too").toBeVisible();
-    await page.waitForTimeout(NO_REQUEST_WINDOW_MS);
-    expect(updates, "no update was sent").toHaveLength(0);
-    expect(SNOWFLAKE_FORM_LABELS.PRIVATE_KEY_REQUIRED, "control: the key field's own message is another text").not.toBe(PASSPHRASE_NEEDS_KEY);
+    await expect(datasources.fieldErrors("privateKeyPassphrase"), "the PASSPHRASE field itself shows the message that asks for the key too").toHaveText([PASSPHRASE_NEEDS_KEY]);
+    await expect(datasources.fieldItem("privateKey"), "the private key field is not in error: the stored key is kept, only the passphrase is refused").not.toHaveClass(ERROR_ITEM_CLASS);
+    await expect(datasources.fieldItem("privateKeyPassphrase"), "the passphrase field is in error").toHaveClass(ERROR_ITEM_CLASS);
+    expect(updates.bodies(), "no update was sent while the key is missing").toHaveLength(0);
+    await datasources.field("privateKey").fill(generateEncryptedRsaPrivateKeyPem(NEW_PASSPHRASE));
+    const corrected = await datasources.saveEdited(datasourceId);
+    updates.stop();
+    expect(corrected, "control: with the new key the form saves").toEqual(UPDATED);
+    expect(updates.bodies(), "and that save is the one update the watch saw").toHaveLength(1);
   });
 
-  test("D23 a rejected validation leaves the typed password out of the console", async ({ page, apiUser: _user }) => {
+  test("D23 a rejected validation leaves the typed password out of the console", async ({ page, apiUser: _user }, testInfo) => {
     const secret = secretMarkers().formData;
     const capture = captureConsole(page);
     const datasources = new DatasourcePage(page);
@@ -175,19 +189,20 @@ test.describe("data source forms: edits of secret fields", () => {
     await datasources.chooseOption(AUTH_TYPE_LABEL, BASIC_OPTION);
     await datasources.field("username").fill(BASIC_USER);
     await datasources.field("password").fill(secret);
-    const creates: string[] = [];
-    page.on("request", (request) => {
-      if (request.method() === "POST" && new URL(request.url()).pathname === API_PATHS.DATASOURCES) {
-        creates.push(request.postData() ?? "");
-      }
-    });
+    const creates = watchRequests(page, "POST", API_PATHS.DATASOURCES);
 
     await datasources.saveButton.click();
 
-    await expect(datasources.formErrors.first(), "control: the form refused the empty name").toBeVisible();
-    await page.waitForTimeout(NO_REQUEST_WINDOW_MS);
-    expect(creates, "control: no create was sent").toHaveLength(0);
-    expect(await capture.includes(secret), "no console message or uncaught error holds the typed password").toBe(false);
+    // The NAME field's own required message: any other visible form error (the URL, the authentication) must not stand in for it.
+    await expect(datasources.fieldErrors("name"), "control: the form refused the empty name").toHaveText([NAME_REQUIRED]);
+    expect(creates.bodies(), "control: no create was sent while the name is empty").toHaveLength(0);
+    // `captureConsole` also logs the unhandled rejection of the validation with its nested values (`values.password`).
+    expect(await capture.includes(secret), "no console message, uncaught error or unhandled rejection holds the typed password").toBe(false);
+    await datasources.nameInput.fill(nameOf(testInfo, "named"));
+    const corrected = await datasources.saveNew();
+    creates.stop();
+    expect({ status: corrected.status, code: corrected.code }, "control: with a name the form saves").toEqual(CREATED);
+    expect(creates.bodies(), "and that save is the one create the watch saw").toHaveLength(1);
   });
 
   test("D24 a Test Connection answered by a proxy page shows the generic connection message, not an empty notice", async ({ page, apiUser: _user }, testInfo) => {
@@ -203,8 +218,15 @@ test.describe("data source forms: edits of secret fields", () => {
       (route) => route.fulfill({ status: 200, contentType: "text/html", body: HTML_PROXY_PAGE }),
     );
 
+    const proxied = page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === API_PATHS.DATASOURCE_TEST);
+
     await datasources.testConnectionButton.click();
 
+    // The intercepted POST was answered with the configured 200 HTML page, so the notice below comes from the HTML branch and not from a transport failure.
+    const answer = await proxied;
+    expect(answer.status(), "the proxy page answered the test request with 200").toBe(200);
+    expect(answer.headers()["content-type"]?.includes("text/html"), "as HTML").toBe(true);
+    expect((await answer.text()) === HTML_PROXY_PAGE, "with the configured page").toBe(true);
     await expect(datasources.notices.filter({ hasText: NO_CONNECTION_MESSAGE }), "the localized fallback is shown").toBeVisible();
   });
 });

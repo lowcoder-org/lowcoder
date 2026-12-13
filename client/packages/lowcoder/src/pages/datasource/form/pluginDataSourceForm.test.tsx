@@ -76,15 +76,17 @@ describe("PluginDataSourceForm and the saved authentication", () => {
   const USER = "svc";
 
   type SavedAuth = { type?: string } | undefined;
+  const OAUTH2_INHERIT = "OAUTH2_INHERIT_FROM_LOGIN";
+  const OAUTH_ID = "oauth-source-id";
 
-  function AuthHarness({ saved, pluginDefault }: { saved: SavedAuth | "new"; pluginDefault?: string }) {
+  function AuthHarness({ saved, pluginDefault, topLevel }: { saved: SavedAuth | "new"; pluginDefault?: string; topLevel?: Record<string, string> }) {
     form = useDatasourceForm();
     const pluginDefinition = {
       id: "duckdb",
       dataSourceConfig: { type: "dataSource", params: [], ...(pluginDefault ? { authConfig: { type: pluginDefault } } : {}) },
     };
     const isNew = saved === "new";
-    const datasource = isNew ? undefined : { name: "d", pluginDefinition, datasourceConfig: saved ? { authConfig: saved } : {} };
+    const datasource = isNew ? undefined : { name: "d", pluginDefinition, datasourceConfig: topLevel ?? (saved ? { authConfig: saved } : {}) };
     return (
       <PluginDataSourceForm
         form={form.form}
@@ -136,6 +138,27 @@ describe("PluginDataSourceForm and the saved authentication", () => {
     const rejected = await rejectedFields();
     console.log("[pluginDataSourceForm] rejected fields", _name, rejected);
     expect(rejected.includes(PASSWORD_FIELD)).toBe(rejects);
+  });
+
+  test("a saved top-level authConfigType BASIC_AUTH shows the inputs, the Basic choice, and does not require the password", async () => {
+    const { container } = render(<AuthHarness saved={undefined} pluginDefault={NO_AUTH} topLevel={{ authConfigType: BASIC_AUTH }} />);
+    const selected = container.querySelector(".ant-select-selection-item")?.textContent;
+    console.log("[pluginDataSourceForm] top-level basic", { selected, password: hasPasswordInput(container), user: !!container.querySelector(`input#${USERNAME_FIELD}`) });
+    expect(hasPasswordInput(container)).toBe(true);
+    expect(container.querySelector(`input#${USERNAME_FIELD}`)).not.toBeNull();
+    expect(selected).toBe(trans("query.authTypeBasic"));
+    expect(form.form.getFieldValue("authConfigType")).toBe(BASIC_AUTH);
+    const rejected = await rejectedFields();
+    console.log("[pluginDataSourceForm] top-level basic rejected", rejected);
+    expect(rejected.includes(PASSWORD_FIELD)).toBe(false);
+  });
+
+  test("a saved top-level authId with OAUTH2_INHERIT_FROM_LOGIN shows the inherit choice without password inputs", () => {
+    const { container } = render(<AuthHarness saved={undefined} pluginDefault={NO_AUTH} topLevel={{ authConfigType: OAUTH2_INHERIT, authId: OAUTH_ID }} />);
+    console.log("[pluginDataSourceForm] top-level oauth", { type: form.form.getFieldValue("authConfigType"), authId: form.form.getFieldValue("authId") });
+    expect(hasPasswordInput(container)).toBe(false);
+    expect(form.form.getFieldValue("authConfigType")).toBe(OAUTH2_INHERIT);
+    expect(form.form.getFieldValue("authId")).toBe(OAUTH_ID);
   });
 
   test("the password placeholder marks a stored password only for a saved basic or digest source", () => {

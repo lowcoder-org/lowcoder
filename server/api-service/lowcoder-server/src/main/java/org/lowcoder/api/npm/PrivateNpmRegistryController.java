@@ -24,6 +24,7 @@ import reactor.core.publisher.Mono;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 @RequiredArgsConstructor
 @RestController
@@ -50,20 +51,25 @@ public class PrivateNpmRegistryController implements PrivateNpmRegistryEndpoint{
     }
 
     /**
+     * The workspace id (the cache namespace of node-service) of a visitor whose membership lookup failed. It is a safe path
+     * segment of its own: never the id of a workspace, and not the legacy {@code default}, under which packages of the
+     * default workspace may have been cached with its credentials.
+     */
+    static final String VISITOR_WITHOUT_MEMBERSHIP_WORKSPACE = "visitor-without-workspace";
+
+    /**
      * The common settings of the visitor's workspace, looked up by exactly the object id the visitor's membership names: the
      * generic lookup tries a slug first, so another workspace whose slug equals this id would hand over its registry
      * credentials. A visitor without a membership (the lookup failed, the route is open to anonymous callers) has no
-     * workspace: it gets no registries, never the {@code default} workspace's credentialed ones.
+     * workspace: it gets no registries, never those of the {@code default} workspace.
      */
-    private static final String VISITOR_WITHOUT_MEMBERSHIP_ORG = "default";
-
-    private Mono<Organization.OrganizationCommonSettings> registrySettings(OrgMember orgMember) {
-        if (VISITOR_WITHOUT_MEMBERSHIP_ORG.equals(orgMember.getOrgId())) {
+    private Mono<Organization.OrganizationCommonSettings> registrySettings(Optional<OrgMember> membership) {
+        if (membership.isEmpty()) {
             Organization.OrganizationCommonSettings none = new Organization.OrganizationCommonSettings();
             none.put("npmRegistries", new ArrayList<>(0));
             return Mono.just(none);
         }
-        return organizationService.getActiveByObjectId(orgMember.getOrgId()).map(Organization::getCommonSettings);
+        return organizationService.getActiveByObjectId(membership.get().getOrgId()).map(Organization::getCommonSettings);
     }
 
     /**
@@ -82,8 +88,9 @@ public class PrivateNpmRegistryController implements PrivateNpmRegistryEndpoint{
         String withoutLeadingSlash = path.startsWith("/") ? path.substring(1) : path;
         if(applicationId.equals("none")) {
             return sessionUserService.getVisitorOrgMemberCache()
-                    .onErrorResume(e -> Mono.just(OrgMember.builder().orgId(VISITOR_WITHOUT_MEMBERSHIP_ORG).build()))
-                    .flatMap(orgMember -> registrySettings(orgMember)
+                    .map(Optional::of)
+                    .onErrorResume(e -> Mono.just(Optional.<OrgMember>empty()))
+                    .flatMap(membership -> registrySettings(membership)
                             .onErrorResume(e -> {
                                 // Handle errors fetching organization settings and provide defaults
                                 Organization.OrganizationCommonSettings defaultSettings = new Organization.OrganizationCommonSettings();
@@ -96,7 +103,7 @@ public class PrivateNpmRegistryController implements PrivateNpmRegistryEndpoint{
                                                 organizationCommonSettings.get("npmRegistries"),
                                                 new ArrayList<>(0)
                                         ),
-                                        "workspaceId", orgMember.getOrgId()
+                                        "workspaceId", membership.map(OrgMember::getOrgId).orElse(VISITOR_WITHOUT_MEMBERSHIP_WORKSPACE)
                                 );
                                 return WebClientBuildHelper.builder()
                                         .systemProxy()

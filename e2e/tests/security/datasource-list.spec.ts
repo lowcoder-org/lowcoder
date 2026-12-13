@@ -17,7 +17,7 @@ import {
 } from "../../src/api/client";
 import { API_ERRORS, API_OK, API_ROUTE_PREFIXES, APP_ROLES, ORG_ROLES, PRODUCTS, SNOWFLAKE_AUTH_TYPES, TAGS } from "../../src/constants";
 import { generateRsaPrivateKeyPem, pemBodyProbe, snowflakeDatasourceBody } from "../../src/datasource/snowflake";
-import { listedRows, postgresSecretExtParams, restSecretConfig, rowTextOf, secretMarkers, type SecretMarkers } from "../../src/datasource/secret-config";
+import { configOfRow, postgresSecretExtParams, restSecretConfig, rowOfDatasource, rowTextOf, secretMarkers, type SecretMarkers } from "../../src/datasource/secret-config";
 import { recordedPluginDatasource } from "../../src/dsl/recorded";
 import { expect, test } from "../../src/fixtures";
 import { AppViewPage } from "../../src/pages/AppViewPage";
@@ -56,6 +56,13 @@ const SNOWFLAKE_USER = "E2E_USER";
 const PLUGIN_ID = "gitlab";
 const PLUGIN_ENDPOINT_PATH = "/api/graphql";
 
+/** The three Snowflake `extParams` members, each with a value of its own, so a loss of one is not hidden by another. */
+const SNOWFLAKE_EXT_PARAMS = (markers: SecretMarkers): Record<string, string> => ({
+  warehouse: `${markers.extParam}-warehouse`,
+  role: `${markers.extParam}-role`,
+  schema: `${markers.extParam}-schema`,
+});
+
 interface ListScene {
   a: ApiUserAsOwner;
   v: Actor;
@@ -91,20 +98,21 @@ function rowOf(answer: RawAnswer, datasourceId: string, what: string): string {
 function expectManagerRows(answer: RawAnswer, scene: ListScene, who: string): void {
   const pg = rowOf(answer, scene.pgId, `${who}, PostgreSQL`);
   const rest = rowOf(answer, scene.restId, `${who}, REST API`);
-  expect(pg, `${who}: the extra parameter's value`).toContain(scene.markers.extParam);
-  expect(rest, `${who}: the header's value`).toContain(scene.markers.header);
-  expect(rest, `${who}: the parameter's value`).toContain(scene.markers.param);
-  expect(rest, `${who}: the body`).toContain(scene.markers.body);
-  expect(rest, `${who}: the extra body's value`).toContain(scene.markers.formData);
+  // Booleans: a failed expectation names the place and never prints the row or the marker.
+  expect(pg.includes(scene.markers.extParam), `${who}: the extra parameter's value`).toBe(true);
+  expect(rest.includes(scene.markers.header), `${who}: the header's value`).toBe(true);
+  expect(rest.includes(scene.markers.param), `${who}: the parameter's value`).toBe(true);
+  expect(rest.includes(scene.markers.body), `${who}: the body`).toBe(true);
+  expect(rest.includes(scene.markers.formData), `${who}: the extra body's value`).toBe(true);
 }
 
 /** The user's whole answer holds none of the markers; one expectation per place, so a failure names it. */
 function expectNoSecrets(answer: RawAnswer, markers: SecretMarkers, who: string): void {
-  expect(answer.body, `${who}: no PostgreSQL extra parameter`).not.toContain(markers.extParam);
-  expect(answer.body, `${who}: no REST header value`).not.toContain(markers.header);
-  expect(answer.body, `${who}: no REST parameter value`).not.toContain(markers.param);
-  expect(answer.body, `${who}: no REST body`).not.toContain(markers.body);
-  expect(answer.body, `${who}: no REST extra body value`).not.toContain(markers.formData);
+  expect(answer.body.includes(markers.extParam), `${who}: no PostgreSQL extra parameter`).toBe(false);
+  expect(answer.body.includes(markers.header), `${who}: no REST header value`).toBe(false);
+  expect(answer.body.includes(markers.param), `${who}: no REST parameter value`).toBe(false);
+  expect(answer.body.includes(markers.body), `${who}: no REST body`).toBe(false);
+  expect(answer.body.includes(markers.formData), `${who}: no REST extra body value`).toBe(false);
 }
 
 test.describe("security: what the data source lists show a user who may only use a data source", () => {
@@ -135,6 +143,8 @@ test.describe("security: what the data source lists show a user who may only use
     await grantUse(a, scene.pgId, { groupIds: [groupId] });
     await grantUse(a, scene.restId, { groupIds: [groupId] });
     const outside = await listDatasourcesRaw(v.request, a.orgId);
+    expectAnswer(outside, ALLOWED, "before: the outside member's list answers (not a denial)");
+    expect(Array.isArray((outside.json as { data?: unknown }).data), "before: and it is a list").toBe(true);
     expect(rowTextOf(outside, scene.pgId), "before: V is not in the group, the data source is not listed").toBeUndefined();
     expect(rowTextOf(outside, scene.restId), "before: nor the REST API one").toBeUndefined();
 
@@ -171,12 +181,13 @@ test.describe("security: what the data source lists show a user who may only use
     // A signed-in non-member gets an empty list, not a denial (a 401 logged the user out of the web client), on both mounts.
     for (const [mount, answerOf] of [["/api", outsiderCurrent], ["/api/v1", outsiderV1]] as const) {
       expectAnswer(answerOf, ALLOWED, `the list of an app of another workspace on ${mount} answers, not a denial`);
-      expect(listedRows(answerOf), `the non-member's list on ${mount} is empty`).toEqual([]);
+      // The RAW `data`: a missing, null or object-valued one is not "an empty list" (`listedRows` would read it as one).
+      expect((answerOf.json as { data?: unknown } | undefined)?.data, `the non-member's list on ${mount} is an empty array`).toEqual([]);
       expect(rowTextOf(answerOf, scene.pgId), `${mount}: the PostgreSQL data source is not listed`).toBeUndefined();
       expect(rowTextOf(answerOf, scene.restId), `${mount}: nor the REST API one`).toBeUndefined();
       expectNoSecrets(answerOf, scene.markers, `the outsider's list of the app on ${mount}`);
-      expect(answerOf.body, `${mount}: no data source name`).not.toContain(POSTGRES_NAME);
-      expect(answerOf.body, `${mount}: no data source id`).not.toContain(scene.pgId);
+      expect(answerOf.body.includes(POSTGRES_NAME), `${mount}: no data source name`).toBe(false);
+      expect(answerOf.body.includes(scene.pgId), `${mount}: no data source id`).toBe(false);
     }
     expectAnswer(unknownApp, API_ERRORS.NO_RESOURCE_FOUND, "an unknown app id is still not found");
   });
@@ -186,7 +197,10 @@ test.describe("security: what the data source lists show a user who may only use
     const { a, v, seeded } = scene;
     await grantUse(a, scene.pgId, { userIds: [v.userId] });
     await grantApp(a, seeded.appId, v, APP_ROLES.VIEWER);
-    expectNoSecrets(await listDatasourcesRaw(v.request, a.orgId), scene.markers, "setup: the viewer's list holds no secret");
+    const viewerList = await listDatasourcesRaw(v.request, a.orgId);
+    expectAnswer(viewerList, ALLOWED, "setup: the viewer's list answers");
+    rowOf(viewerList, scene.pgId, "setup: the viewer's list holds the PostgreSQL data source, so the sanitising ran on it");
+    expectNoSecrets(viewerList, scene.markers, "setup: the viewer's list holds no secret");
     expect(await viewAppRaw(v.request, seeded.appId), "the viewer reads the published app").toEqual(ALLOWED);
 
     const run = await executeAppQueryRaw(v.request, { applicationId: seeded.appId, queryId: seeded.queryId, viewMode: true });
@@ -201,8 +215,8 @@ test.describe("security: what the data source lists show a user who may only use
     expectAnswer(read, API_ERRORS.NOT_AUTHORIZED, "the viewer still cannot read the data source itself (MANAGE)");
     expectNoSecrets(read, scene.markers, "the viewer's read denial");
     const stored = await datasourceDetailRaw(a.request, scene.pgId);
-    expect(stored.body, "after the viewer's lists: the stored extra parameter is unchanged").toContain(scene.markers.extParam);
-    expect((await datasourceDetailRaw(a.request, scene.restId)).body, "and the stored REST header").toContain(scene.markers.header);
+    expect(stored.body.includes(scene.markers.extParam), "after the viewer's lists: the stored extra parameter is unchanged").toBe(true);
+    expect((await datasourceDetailRaw(a.request, scene.restId)).body.includes(scene.markers.header), "and the stored REST header").toBe(true);
   });
 
   test("SEC-R21e a viewer's list withholds every entry of a node-service plugin data source", securityTestDetails("SEC-R21e", [TAGS.NODE_SERVICE]), async ({ page, apiUser, actor, echo }) => {
@@ -215,14 +229,17 @@ test.describe("security: what the data source lists show a user who may only use
       recorded: recordedPluginDatasource(PLUGIN_ID),
       config: { endpoint: `${echo.url}/${markers.pluginEndpoint}${PLUGIN_ENDPOINT_PATH}` },
     });
-    expect(rowOf(await listDatasourcesRaw(a.request, a.orgId), pluginId, "before: the admin"), "before: the admin's row holds the endpoint").toContain(markers.pluginEndpoint);
+    expect(rowOf(await listDatasourcesRaw(a.request, a.orgId), pluginId, "before: the admin").includes(markers.pluginEndpoint), "before: the admin's row holds the endpoint").toBe(true);
 
     await grantUse(a, pluginId, { userIds: [v.userId] });
     const answer = await listDatasourcesRaw(v.request, a.orgId);
 
     expectAnswer(answer, ALLOWED, "the viewer's list");
     rowOf(answer, pluginId, "the viewer, plugin data source");
-    expect(answer.body, "no entry of the plugin's config").not.toContain(markers.pluginEndpoint);
+    expect(answer.body.includes(markers.pluginEndpoint), "no entry of the plugin's config").toBe(false);
+    // The recorded GitLab config also holds `token`, `authConfigType` and `sslCertVerificationType`: the whole map is withheld
+    // (`JsDatasourceConnectionConfig.withoutManagerOnlyValues`), not only the endpoint.
+    expect(configOfRow(rowOfDatasource(answer, pluginId)), "the viewer's row carries an empty datasourceConfig map").toEqual({});
   });
 
   test("SEC-R21f a viewer's list of a Snowflake data source keeps its authentication mode and withholds its warehouse, role, schema and key", securityTestDetails("SEC-R21f"), async ({ page, apiUser, actor }) => {
@@ -234,24 +251,31 @@ test.describe("security: what the data source lists show a user who may only use
       snowflakeDatasourceBody({
         orgId: a.orgId,
         name: SNOWFLAKE_NAME,
-        config: { host: SNOWFLAKE_ACCOUNT, database: SNOWFLAKE_DATABASE, username: SNOWFLAKE_USER, authType: SNOWFLAKE_AUTH_TYPES.KEY_PAIR, privateKey: key, extParams: { warehouse: markers.extParam, role: markers.extParam, schema: markers.extParam } },
+        config: { host: SNOWFLAKE_ACCOUNT, database: SNOWFLAKE_DATABASE, username: SNOWFLAKE_USER, authType: SNOWFLAKE_AUTH_TYPES.KEY_PAIR, privateKey: key, extParams: SNOWFLAKE_EXT_PARAMS(markers) },
       }),
     );
     expectAnswer(created, CREATED, "setup: the key-pair data source is saved (the checks need no Snowflake account)");
     const snowflakeId = (created.json as { data: { id: string } }).data.id;
     const v = await memberOf(a, actor, "viewer");
-    const managerRow = rowOf(await listDatasourcesRaw(a.request, a.orgId), snowflakeId, "before: the admin");
-    expect(managerRow, "before: the admin's row holds the warehouse").toContain(markers.extParam);
-    expect(managerRow, "before: and the mode").toContain(SNOWFLAKE_AUTH_TYPES.KEY_PAIR);
+    const managerList = await listDatasourcesRaw(a.request, a.orgId);
+    const managerRow = rowOf(managerList, snowflakeId, "before: the admin");
+    const storedParams = (configOfRow(rowOfDatasource(managerList, snowflakeId))?.extParams ?? {}) as Record<string, unknown>;
+    for (const [member, value] of Object.entries(SNOWFLAKE_EXT_PARAMS(markers))) {
+      expect(storedParams[member] === value, `before: the admin's row stores extParams.${member}`).toBe(true);
+    }
+    expect(managerRow.includes(SNOWFLAKE_AUTH_TYPES.KEY_PAIR), "before: and the mode").toBe(true);
 
     await grantUse(a, snowflakeId, { userIds: [v.userId] });
     const answer = await listDatasourcesRaw(v.request, a.orgId);
 
     expectAnswer(answer, ALLOWED, "the viewer's list");
     const row = rowOf(answer, snowflakeId, "the viewer");
-    expect(row, "the mode survives: the answer still tells how the data source logs in").toContain(SNOWFLAKE_AUTH_TYPES.KEY_PAIR);
-    expect(answer.body, "no warehouse, role or schema").not.toContain(markers.extParam);
-    expect(answer.body, "no key text").not.toContain(pemBodyProbe(key));
-    expect(managerRow, "the manager's row has no key text either (the key is never returned)").not.toContain(pemBodyProbe(key));
+    expect(row.includes(SNOWFLAKE_AUTH_TYPES.KEY_PAIR), "the mode survives: the answer still tells how the data source logs in").toBe(true);
+    // One check per stored member (each has its own value), so losing one is named.
+    for (const [member, value] of Object.entries(SNOWFLAKE_EXT_PARAMS(markers))) {
+      expect(answer.body.includes(value), `no extParams.${member} in the viewer's answer`).toBe(false);
+    }
+    expect(answer.body.includes(pemBodyProbe(key)), "no key text").toBe(false);
+    expect(managerRow.includes(pemBodyProbe(key)), "the manager's row has no key text either (the key is never returned)").toBe(false);
   });
 });

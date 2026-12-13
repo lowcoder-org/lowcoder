@@ -114,13 +114,17 @@ export const GraphqlDatasourceForm = (props: DatasourceFormProps) => {
 
   return (
     <DatasourceForm form={form} preserve={false}>
-      {/* fields of an API-created data source that this form has no input for: registered, so an edit sends them back unchanged */}
-      <Form.Item noStyle name="body" initialValue={(datasourceConfig as any)?.body}>
-        <Input hidden />
-      </Form.Item>
-      <Form.Item noStyle name="bodyFormData" initialValue={(datasourceConfig as any)?.bodyFormData}>
-        <Input hidden />
-      </Form.Item>
+      {/* fields of an API-created data source that this form has no input for: registered only when a saved data source is edited (a create form must not inherit them), so an edit sends them back unchanged */}
+      {datasource && (
+        <Form.Item noStyle name="body" initialValue={(datasourceConfig as any)?.body}>
+          <Input hidden />
+        </Form.Item>
+      )}
+      {datasource && (
+        <Form.Item noStyle name="bodyFormData" initialValue={(datasourceConfig as any)?.bodyFormData}>
+          <Input hidden />
+        </Form.Item>
+      )}
       <FormSection $size={props.size}>
         <DatasourceNameFormInputItem
           placeholder={"My Graphql1"}
