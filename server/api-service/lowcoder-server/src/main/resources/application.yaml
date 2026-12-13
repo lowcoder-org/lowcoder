@@ -146,6 +146,8 @@ management:
 # The Elasticsearch REST client names the host and the request URI, which carries the stored path prefix, at DEBUG (each
 # response and failure) and at WARN (a response with a `Warning` header, such as a deprecation notice); it is held at ERROR,
 # which drops both, so that deprecation warnings of the Elasticsearch server are not logged by this client either.
+# Spring's reactive WebClient logs "HTTP <method> <uri>" at DEBUG (`ExchangeFunctions`); the URI of a REST or GraphQL query
+# carries the stored datasource parameters (an API key in the query string), so it is held at INFO as well.
 # Limit: the client's `tracer` logger (TRACE only) is not set here.
 logging:
   level:
@@ -155,3 +157,4 @@ logging:
     org.apache.http.headers: INFO
     org.apache.http.wire: INFO
     org.elasticsearch.client.RestClient: ERROR
+    org.springframework.web.reactive.function.client.ExchangeFunctions: INFO

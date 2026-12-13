@@ -160,14 +160,14 @@ public class EsQueryExecutor implements QueryExecutor<EsDatasourceConfig, EsConn
                         Map<String, Object> map = JsonUtils.fromJsonMap(EntityUtils.toString(entity));
                         return QueryExecutionResult.success(map);
                     } catch (IOException e) {
-                        return QueryExecutionResult.error(ES_EXECUTION_ERROR, "ES_EXECUTION_ERROR", e.getMessage());
+                        return QueryExecutionResult.error(ES_EXECUTION_ERROR, "ES_EXECUTION_ERROR", e.getClass().getSimpleName());
                     }
                 })
                 .onErrorResume(throwable -> {
                     if (throwable instanceof TimeoutException) {
                         return Mono.just(QueryExecutionResult.error(QUERY_EXECUTION_ERROR, "EXECUTION_TIMEOUT"));
                     }
-                    return Mono.just(QueryExecutionResult.error(ES_EXECUTION_ERROR, "ES_QUERY_ERROR", throwable.getMessage()));
+                    return Mono.just(QueryExecutionResult.error(ES_EXECUTION_ERROR, "ES_QUERY_ERROR", throwable.getClass().getSimpleName()));
                 });
     }
 

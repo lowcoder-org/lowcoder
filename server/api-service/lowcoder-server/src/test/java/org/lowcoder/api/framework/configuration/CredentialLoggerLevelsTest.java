@@ -53,7 +53,8 @@ class CredentialLoggerLevelsTest {
             "org.mongodb.driver.protocol.command",
             "org.apache.http.headers",
             "org.apache.http.wire",
-            ES_CLIENT_LOGGER);
+            ES_CLIENT_LOGGER,
+            "org.springframework.web.reactive.function.client.ExchangeFunctions");
     private static final String DUMMY_JDBC_URL = "jdbc:p12a://localhost/db";
     private static final String SECRET_PROPERTY = "private_key_pwd";
     private static final String LOG_MARK = "LOG-MARK-1";

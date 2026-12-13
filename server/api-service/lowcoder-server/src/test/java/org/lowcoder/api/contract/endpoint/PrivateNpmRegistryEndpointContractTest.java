@@ -46,9 +46,11 @@ import static org.mockito.ArgumentMatchers.anyString;
 
 /**
  * Codec-level tests of the 2 {@link PrivateNpmRegistryEndpoint}s (docs/API_PAYLOAD_TEST_PLAN.md §4.9, §5.2, task T7.2),
- * through the production {@link PrivateNpmRegistryController}, and group {@code npm-outbound}: the controller posts
+ * through the production {@link PrivateNpmRegistryController}, and the recorded outbound body (the former group
+ * {@code npm-outbound}; its two sites are now the one {@code PayloadLogging.withoutPayloadLogging} site of group
+ * {@code node-service}): the controller posts
  * {@code {"npmRegistries": <the organization's registries>, "workspaceId": <its id>}} to the node service, encoded by
- * the client codecs of a {@code WebClientBuildHelper} client ({@code BodyInserters.fromValue}), and passes the node
+ * the client codecs of a {@code WebClientBuildHelper} client ({@code PayloadLogging.withoutPayloadLogging}), and passes the node
  * service's answer through as bytes (§1.4, Appendix A).
  *
  * <p>The mocked {@link NodeServerHelper} answers URIs of WireMock, which records each request body and answers fixed
@@ -107,7 +109,6 @@ class PrivateNpmRegistryEndpointContractTest {
         CONTRACT.assertComplete(PrivateNpmRegistryEndpointContractTest.class);
     }
 
-    @BoundarySites("lowcoder-server/src/main/java/org/lowcoder/api/npm/PrivateNpmRegistryController.java#PrivateNpmRegistryController.forwardToNodeService#BodyInserters.fromValue#1")
     @Test
     void getNpmPackageMeta(WireMockRuntimeInfo wireMock) {
         visitorOrganizationHas(settingsWithRegistries());
@@ -116,19 +117,17 @@ class PrivateNpmRegistryEndpointContractTest {
         GOLDEN.assertJson(WITH_REGISTRIES, recordedBody(wireMock, METADATA_PREFIX + PACKAGE));
     }
 
-    /** {@code getOrgCommonSettings} fails: the controller's default settings, with an empty registry list. */
-    @BoundarySites("lowcoder-server/src/main/java/org/lowcoder/api/npm/PrivateNpmRegistryController.java#PrivateNpmRegistryController.forwardToNodeService#BodyInserters.fromValue#1")
+    /** {@code getActiveByObjectId} fails: the controller's default settings, with an empty registry list. */
     @Test
     void getNpmPackageMetaWithDefaultRegistries(WireMockRuntimeInfo wireMock) {
         Mockito.when(builder.mock(SessionUserService.class).getVisitorOrgMemberCache()).thenReturn(Mono.just(orgMember()));
-        Mockito.when(organizationService.getOrgCommonSettings(ORG_ID))
+        Mockito.when(organizationService.getActiveByObjectId(ORG_ID))
                 .thenReturn(Mono.error(new IllegalStateException("PrivateNpmRegistryEndpointContractTest: no settings")));
         EntityExchangeResult<byte[]> result = exchange(wireMock, "getNpmPackageMeta", NONE, PACKAGE, METADATA_PREFIX, METADATA, MediaType.APPLICATION_JSON);
         EndpointContract.assertBytes(result, HttpStatus.OK, MediaType.APPLICATION_JSON, METADATA);
         GOLDEN.assertJson(DEFAULT_REGISTRIES, recordedBody(wireMock, METADATA_PREFIX + PACKAGE));
     }
 
-    @BoundarySites("lowcoder-server/src/main/java/org/lowcoder/api/npm/PrivateNpmRegistryController.java#PrivateNpmRegistryController.forwardToNodeService#BodyInserters.fromValue#2")
     @Test
     void getNpmPackageMetaForApplication(WireMockRuntimeInfo wireMock) {
         applicationOrganizationHas(settingsWithRegistries());
@@ -138,7 +137,6 @@ class PrivateNpmRegistryEndpointContractTest {
         GOLDEN.assertJson(WITH_REGISTRIES, recordedBody(wireMock, METADATA_PREFIX + PACKAGE));
     }
 
-    @BoundarySites("lowcoder-server/src/main/java/org/lowcoder/api/npm/PrivateNpmRegistryController.java#PrivateNpmRegistryController.forwardToNodeService#BodyInserters.fromValue#1")
     @Test
     void getNpmPackageAsset(WireMockRuntimeInfo wireMock) {
         visitorOrganizationHas(settingsWithRegistries());
@@ -147,7 +145,6 @@ class PrivateNpmRegistryEndpointContractTest {
         GOLDEN.assertJson(WITH_REGISTRIES, recordedBody(wireMock, ASSET_PREFIX + TARBALL));
     }
 
-    @BoundarySites("lowcoder-server/src/main/java/org/lowcoder/api/npm/PrivateNpmRegistryController.java#PrivateNpmRegistryController.forwardToNodeService#BodyInserters.fromValue#2")
     @Test
     void getNpmPackageAssetForApplication(WireMockRuntimeInfo wireMock) {
         applicationOrganizationHas(settingsWithRegistries());
@@ -182,7 +179,8 @@ class PrivateNpmRegistryEndpointContractTest {
 
     private void visitorOrganizationHas(OrganizationCommonSettings settings) {
         Mockito.when(builder.mock(SessionUserService.class).getVisitorOrgMemberCache()).thenReturn(Mono.just(orgMember()));
-        Mockito.when(organizationService.getOrgCommonSettings(ORG_ID)).thenReturn(Mono.just(settings));
+        Mockito.when(organizationService.getActiveByObjectId(ORG_ID))
+                .thenReturn(Mono.just(Organization.builder().id(ORG_ID).commonSettings(settings).build()));
     }
 
     private void applicationOrganizationHas(OrganizationCommonSettings settings) {
@@ -191,8 +189,8 @@ class PrivateNpmRegistryEndpointContractTest {
                 .thenReturn(Mono.empty());
         Mockito.when(builder.mock(ApplicationServiceImpl.class).findById(APPLICATION_ID))
                 .thenReturn(Mono.just(Application.builder().id(APPLICATION_ID).organizationId(ORG_ID).build()));
-        Mockito.when(organizationService.getById(ORG_ID)).thenReturn(Mono.just(Organization.builder().id(ORG_ID).build()));
-        Mockito.when(organizationService.getOrgCommonSettings(ORG_ID)).thenReturn(Mono.just(settings));
+        Mockito.when(organizationService.getActiveByObjectId(ORG_ID))
+                .thenReturn(Mono.just(Organization.builder().id(ORG_ID).commonSettings(settings).build()));
     }
 
     private static OrgMember orgMember() {

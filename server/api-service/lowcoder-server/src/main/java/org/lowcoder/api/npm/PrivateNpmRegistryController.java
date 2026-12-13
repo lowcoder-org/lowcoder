@@ -9,6 +9,7 @@ import org.lowcoder.domain.organization.model.Organization;
 import org.lowcoder.domain.organization.service.OrgMemberServiceImpl;
 import org.lowcoder.domain.organization.service.OrganizationService;
 import org.lowcoder.domain.permission.model.ResourceAction;
+import org.lowcoder.domain.plugin.client.PayloadLogging;
 import org.lowcoder.domain.permission.service.ResourcePermissionService;
 import org.lowcoder.infra.constant.NewUrl;
 import org.lowcoder.infra.js.NodeServerHelper;
@@ -18,7 +19,6 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.reactive.function.BodyInserters;
 import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
@@ -50,6 +50,21 @@ public class PrivateNpmRegistryController implements PrivateNpmRegistryEndpoint{
     }
 
     /**
+     * The common settings of the visitor's workspace, looked up by exactly the object id the visitor's membership names: the
+     * generic lookup tries a slug first, so another workspace whose slug equals this id would hand over its registry
+     * credentials. The visitor without a membership is the one exception (its organization is the {@code default}
+     * workspace named by its slug, which is not an object id).
+     */
+    private static final String VISITOR_WITHOUT_MEMBERSHIP_ORG = "default";
+
+    private Mono<Organization.OrganizationCommonSettings> registrySettings(OrgMember orgMember) {
+        if (VISITOR_WITHOUT_MEMBERSHIP_ORG.equals(orgMember.getOrgId())) {
+            return organizationService.getOrgCommonSettings(orgMember.getOrgId());
+        }
+        return organizationService.getActiveByObjectId(orgMember.getOrgId()).map(Organization::getCommonSettings);
+    }
+
+    /**
      * Forwards an npm registry/package request to node-service with the workspace's {@code npmRegistries} setting
      * (registry URL and credential). For an {@code applicationId} other than {@code "none"}, the visitor must have
      * READ on that app id (D-35): the check runs, and resolves the app's workspace as part of resolving the
@@ -65,8 +80,8 @@ public class PrivateNpmRegistryController implements PrivateNpmRegistryEndpoint{
         String withoutLeadingSlash = path.startsWith("/") ? path.substring(1) : path;
         if(applicationId.equals("none")) {
             return sessionUserService.getVisitorOrgMemberCache()
-                    .onErrorResume(e -> Mono.just(OrgMember.builder().orgId("default").build()))
-                    .flatMap(orgMember -> organizationService.getOrgCommonSettings(orgMember.getOrgId())
+                    .onErrorResume(e -> Mono.just(OrgMember.builder().orgId(VISITOR_WITHOUT_MEMBERSHIP_ORG).build()))
+                    .flatMap(orgMember -> registrySettings(orgMember)
                             .onErrorResume(e -> {
                                 // Handle errors fetching organization settings and provide defaults
                                 Organization.OrganizationCommonSettings defaultSettings = new Organization.OrganizationCommonSettings();
@@ -87,7 +102,7 @@ public class PrivateNpmRegistryController implements PrivateNpmRegistryEndpoint{
                                         .post()
                                         .uri(nodeServerHelper.createUri(prefix + "/" + withoutLeadingSlash))
                                         .contentType(MediaType.APPLICATION_JSON)
-                                        .body(BodyInserters.fromValue(config))
+                                        .body(PayloadLogging.withoutPayloadLogging(config))
                                         .retrieve()
                                         .toEntity(Resource.class)
                                         .map(response -> ResponseEntity
@@ -100,7 +115,7 @@ public class PrivateNpmRegistryController implements PrivateNpmRegistryEndpoint{
         } else{
             return sessionUserService.getVisitorId()
                     .flatMap(visitorId -> resourcePermissionService.checkResourcePermissionWithError(visitorId, applicationId, ResourceAction.READ_APPLICATIONS))
-                    .then(Mono.defer(() -> applicationServiceImpl.findById(applicationId).flatMap(application -> organizationService.getById(application.getOrganizationId())).flatMap(orgMember -> organizationService.getOrgCommonSettings(orgMember.getId()).flatMap(organizationCommonSettings -> {
+                    .then(Mono.defer(() -> applicationServiceImpl.findById(applicationId).flatMap(application -> organizationService.getActiveByObjectId(application.getOrganizationId())).flatMap(orgMember -> Mono.just(orgMember.getCommonSettings()).flatMap(organizationCommonSettings -> {
                 Map<String, Object> config = Map.of("npmRegistries", Objects.requireNonNullElse(organizationCommonSettings.get("npmRegistries"), new ArrayList<>(0)), "workspaceId", orgMember.getId());
                 return WebClientBuildHelper.builder()
                         .systemProxy()
@@ -108,7 +123,7 @@ public class PrivateNpmRegistryController implements PrivateNpmRegistryEndpoint{
                         .post()
                         .uri(nodeServerHelper.createUri(prefix + "/" + withoutLeadingSlash))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .body(BodyInserters.fromValue(config))
+                        .body(PayloadLogging.withoutPayloadLogging(config))
                         .retrieve().toEntity(Resource.class)
                         .map(response -> {
                             return ResponseEntity

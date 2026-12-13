@@ -78,7 +78,7 @@ class PrivateNpmRegistryControllerPermissionTest {
                 .verify();
 
         verify(applicationServiceImpl, never()).findById(any());
-        verify(organizationService, never()).getById(any());
+        verify(organizationService, never()).getActiveByObjectId(any());
         verify(organizationService, never()).getOrgCommonSettings(any());
         verify(nodeServerHelper, never()).createUri(any());
         System.out.println("[PrivateNpmRegistryControllerPermissionTest] anonymousVisitorDenied: NOT_AUTHORIZED, nothing resolved or forwarded");
@@ -97,7 +97,7 @@ class PrivateNpmRegistryControllerPermissionTest {
                 .verify();
 
         verify(applicationServiceImpl, never()).findById(any());
-        verify(organizationService, never()).getById(any());
+        verify(organizationService, never()).getActiveByObjectId(any());
         verify(organizationService, never()).getOrgCommonSettings(any());
         verify(nodeServerHelper, never()).createUri(any());
         System.out.println("[PrivateNpmRegistryControllerPermissionTest] signedInOutsiderDenied: NOT_AUTHORIZED, nothing resolved or forwarded");
@@ -114,8 +114,7 @@ class PrivateNpmRegistryControllerPermissionTest {
         when(applicationServiceImpl.findById(APPLICATION_ID))
                 .thenReturn(Mono.just(Application.builder().id(APPLICATION_ID).organizationId(ORG_ID).build())
                         .doOnSubscribe(s -> findByIdSubscribed.set(true)));
-        when(organizationService.getById(ORG_ID)).thenReturn(Mono.just(Organization.builder().id(ORG_ID).build()));
-        when(organizationService.getOrgCommonSettings(ORG_ID)).thenReturn(Mono.empty());
+        when(organizationService.getActiveByObjectId(ORG_ID)).thenReturn(Mono.empty());
 
         StepVerifier.create(endpoint.apply(controller, APPLICATION_ID)).verifyComplete();
 
@@ -123,8 +122,9 @@ class PrivateNpmRegistryControllerPermissionTest {
         InOrder order = inOrder(resourcePermissionService, applicationServiceImpl, organizationService);
         order.verify(resourcePermissionService).checkResourcePermissionWithError(VISITOR_ID, APPLICATION_ID, ResourceAction.READ_APPLICATIONS);
         order.verify(applicationServiceImpl).findById(APPLICATION_ID);
-        order.verify(organizationService).getById(ORG_ID);
-        order.verify(organizationService).getOrgCommonSettings(ORG_ID);
+        order.verify(organizationService).getActiveByObjectId(ORG_ID);
+        verify(organizationService, never()).getById(any());
+        verify(organizationService, never()).getOrgCommonSettings(any());
         verify(resourcePermissionService, times(1))
                 .checkResourcePermissionWithError(VISITOR_ID, APPLICATION_ID, ResourceAction.READ_APPLICATIONS);
         System.out.println("[PrivateNpmRegistryControllerPermissionTest] allowed: check ran before findById/getById/getOrgCommonSettings");
@@ -136,9 +136,10 @@ class PrivateNpmRegistryControllerPermissionTest {
         setUp();
         when(sessionUserService.getVisitorOrgMemberCache())
                 .thenReturn(Mono.just(org.lowcoder.domain.organization.model.OrgMember.builder().orgId(ORG_ID).build()));
-        when(organizationService.getOrgCommonSettings(ORG_ID)).thenReturn(Mono.empty());
+        when(organizationService.getActiveByObjectId(ORG_ID)).thenReturn(Mono.empty());
 
         StepVerifier.create(endpoint.apply(controller, "none")).verifyComplete();
+        verify(organizationService, never()).getOrgCommonSettings(any());
 
         verifyNoInteractions(resourcePermissionService);
         System.out.println("[PrivateNpmRegistryControllerPermissionTest] noneUnchanged: no permission check for 'none'");

@@ -105,7 +105,7 @@ class DatasourcePluginClientContractTest {
             "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.nodeServiceJson#writeValue#1",
             "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.executeQuery#bodyToMono#1",
             "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.executeQuery#bodyToMono#2",
-            "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.withoutPayloadLogging#BodyInserters.fromValue#1",
+            "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/PayloadLogging.java#PayloadLogging.withoutPayloadLogging#BodyInserters.fromValue#1",
             "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.test#bodyToMono#1",
             "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.test#bodyToMono#2"})
     @Test
