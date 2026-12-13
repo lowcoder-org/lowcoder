@@ -1344,3 +1344,54 @@ describe("pathInsideCache: every path of the unpack step stays inside the cache 
     expect(() => pathInsideCache(candidate)).toThrow("Path outside the package cache");
   });
 });
+
+// ---------------------------------------------------------------- the refusal repeats the path, so it is not HTML
+
+type TypedHttpResult = HttpResult & { type: string | undefined };
+
+// the path is sent as written: fetch() would percent-encode the markup characters
+function rawRequest(base: string, method: "GET" | "POST", rawPath: string): Promise<TypedHttpResult> {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify({ workspaceId: DEFAULT_WORKSPACE, npmRegistries: registries() });
+    const url = new URL(base);
+    const req = http.request(
+      {
+        host: url.hostname,
+        port: url.port,
+        method,
+        path: rawPath,
+        headers: method === "POST" ? { "content-type": "application/json", "content-length": Buffer.byteLength(payload) } : {},
+        agent: false,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () =>
+          resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8"), type: res.headers["content-type"] })
+        );
+      }
+    );
+    req.on("error", reject);
+    req.end(method === "POST" ? payload : undefined);
+  });
+}
+
+describe("the answer to a path that names no package", () => {
+  const MARKUP_PATH = "/<script>alert(1)</script>";
+  const ENTRY_POINTS = [
+    { name: "fetchRegistryWithConfig", method: "POST", base: () => appBase, prefix: REGISTRY_BASE },
+    { name: "fetchPackageFileWithConfig", method: "POST", base: () => appBase, prefix: PACKAGE_BASE },
+    { name: "fetchRegistry", method: "GET", base: () => unroutedBase, prefix: REGISTRY_BASE },
+    { name: "fetchPackageFile", method: "GET", base: () => unroutedBase, prefix: PACKAGE_BASE },
+  ] as const;
+
+  test.each(ENTRY_POINTS)("$name repeats the path as plain text, which a browser does not render as markup", async (entryPoint) => {
+    const result = await rawRequest(entryPoint.base(), entryPoint.method, `${entryPoint.prefix}${MARKUP_PATH}`);
+    console.log(`[npm.test] ${entryPoint.name}: ${result.status} ${result.type} ${result.text}`);
+    expect(result).toEqual({
+      status: STATUS_BAD_REQUEST,
+      text: `Invalid package path: ${MARKUP_PATH}`,
+      type: PLAIN_TEXT_TYPE,
+    });
+  });
+});
