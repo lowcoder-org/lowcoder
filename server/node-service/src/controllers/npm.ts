@@ -34,6 +34,17 @@ const INVALID_WORKSPACE_MESSAGE = "Invalid workspaceId";
 const INVALID_UPSTREAM_VERSION_MESSAGE = "Invalid latest version from registry";
 const DOT_DOT_SEGMENT = /^(\.|%2e){2}$/i;
 const MISSING_REGISTRIES_MESSAGE = "Missing or invalid npmRegistries: expected an array";
+const INVALID_PACKAGE_PATH_MESSAGE = "Invalid package path";
+const PLAIN_TEXT_TYPE = "text/plain";
+const STATUS_BAD_REQUEST = 400;
+
+/**
+ * The 400 answer for a path that names no package. The answer repeats the path, which the caller chose, so it is sent as plain
+ * text: with the default type of a string, `text/html`, a path holding markup would be rendered by a browser.
+ */
+function refuseInvalidPackagePath(response: ServerResponse, path: string) {
+    return response.status(STATUS_BAD_REQUEST).type(PLAIN_TEXT_TYPE).send(`${INVALID_PACKAGE_PATH_MESSAGE}: ${path}`);
+}
 
 function hasRegistryArray(body: {npmRegistries?: unknown}): boolean {
     return Array.isArray(body.npmRegistries);
@@ -127,7 +138,7 @@ export async function fetchRegistryWithConfig(request: ServerRequest, response: 
 
         const pathPackageInfo = parsePackageInfoFromPath(path);
         if (!pathPackageInfo) {
-            return response.status(400).send(`Invalid package path: ${path}`);
+            return refuseInvalidPackagePath(response, path);
         }
 
         if (!hasRegistryArray(request.body)) {
@@ -156,7 +167,7 @@ export async function fetchRegistry(request: ServerRequest, response: ServerResp
 
         const pathPackageInfo = parsePackageInfoFromPath(path);
         if (!pathPackageInfo) {
-            return response.status(400).send(`Invalid package path: ${path}`);
+            return refuseInvalidPackagePath(response, path);
         }
 
         const registry = NpmRegistryService.getInstance().getRegistryEntryForPackage(pathPackageInfo.packageId);
@@ -184,7 +195,7 @@ export async function fetchPackageFileWithConfig(request: ServerRequest, respons
     
     const pathPackageInfo = parsePackageInfoFromPath(path);
     if (!pathPackageInfo) {
-        return response.status(400).send(`Invalid package path: ${path}`);
+        return refuseInvalidPackagePath(response, path);
     }
     
     if (!hasRegistryArray(request.body)) {
@@ -214,7 +225,7 @@ export async function fetchPackageFile(request: ServerRequest, response: ServerR
 
     const pathPackageInfo = parsePackageInfoFromPath(path);
     if (!pathPackageInfo) {
-        return response.status(400).send(`Invalid package path: ${path}`);
+        return refuseInvalidPackagePath(response, path);
     }
 
     const registry = NpmRegistryService.getInstance().getRegistryEntryForPackage(pathPackageInfo.packageId);
@@ -228,7 +239,7 @@ async function fetchPackageFileInner(request: ServerRequest, response: ServerRes
         const path = request.path.replace(fetchPackageFileBasePath, "");    
         const pathPackageInfo = parsePackageInfoFromPath(path);
         if (!pathPackageInfo) {
-            return response.status(400).send(`Invalid package path: ${path}`);
+            return refuseInvalidPackagePath(response, path);
         }
      
         logger.debug(`Fetch file for package: ${JSON.stringify(pathPackageInfo)}`);
