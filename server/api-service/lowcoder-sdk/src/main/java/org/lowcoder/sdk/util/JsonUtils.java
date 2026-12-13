@@ -101,7 +101,7 @@ public final class JsonUtils {
         try {
             return OBJECT_MAPPER.readValue(obj, tClass);
         } catch (JacksonException e) {
-            log.error("fail to print json of class type: {}", obj.getClass().getSimpleName(), e);
+            logBindingFailure(tClass.getTypeName(), e);
             return null;
         }
     }
@@ -110,7 +110,7 @@ public final class JsonUtils {
         try {
             return OBJECT_MAPPER.readValue(obj, valueTypeRef);
         } catch (JacksonException e) {
-            log.error("fail to print json of class type: {}", valueTypeRef.getType().getTypeName(), e);
+            logBindingFailure(valueTypeRef.getType().getTypeName(), e);
             return defaultValue;
         }
     }
@@ -132,7 +132,7 @@ public final class JsonUtils {
             CollectionType javaType = OBJECT_MAPPER.getTypeFactory().constructCollectionType(List.class, tClass);
             return OBJECT_MAPPER.readValue(obj, javaType);
         } catch (JacksonException e) {
-            log.error("fail to print json of class type: {}", obj.getClass().getSimpleName(), e);
+            logBindingFailure("List<" + tClass.getTypeName() + ">", e);
             return null;
         }
     }
@@ -142,7 +142,7 @@ public final class JsonUtils {
             CollectionType javaType = OBJECT_MAPPER.getTypeFactory().constructCollectionType(Set.class, tClass);
             return OBJECT_MAPPER.readValue(obj, javaType);
         } catch (JacksonException e) {
-            log.error("fail to print json of class type: {}", obj.getClass().getSimpleName(), e);
+            logBindingFailure("Set<" + tClass.getTypeName() + ">", e);
             return null;
         }
     }
@@ -156,7 +156,7 @@ public final class JsonUtils {
             MapType mapType = OBJECT_MAPPER.getTypeFactory().constructMapType(Map.class, kClass, vClass);
             return OBJECT_MAPPER.readValue(obj, mapType);
         } catch (JacksonException e) {
-            log.error("fail to print json of class type: {}", obj.getClass().getSimpleName(), e);
+            logBindingFailure("Map<" + kClass.getTypeName() + ", " + vClass.getTypeName() + ">", e);
             return null;
         }
     }
@@ -185,8 +185,33 @@ public final class JsonUtils {
         try {
             return OBJECT_MAPPER.treeToValue(jsonNode, Object.class);
         } catch (JacksonException e) {
-            log.error("jsonNode to object error ", e);
+            logBindingFailure(Object.class.getTypeName(), e);
             return null;
         }
+    }
+
+    /**
+     * Logs a failed read without Jackson's message: for a value of the wrong type the message quotes the offending value, and
+     * the values read here include stored datasource configurations with passwords and keys. The log names the target type,
+     * the exception class, the path of the offending property (names and indexes only, for example {@code "port"} or
+     * {@code "items[2].name"}; for a map target a path segment is a key of the input) and the position in the input. It
+     * holds neither the message nor the throwable, whose cause chain and message can quote the value as well.
+     */
+    private static void logBindingFailure(String targetType, JacksonException e) {
+        var location = e.getLocation();
+        log.error("fail to parse json into {}: {} at path {} line {} column {}", targetType, e.getClass().getSimpleName(),
+                bindingPath(e), location == null ? -1 : location.getLineNr(), location == null ? -1 : location.getColumnNr());
+    }
+
+    private static String bindingPath(JacksonException e) {
+        var path = new StringBuilder();
+        for (JacksonException.Reference reference : e.getPath()) {
+            if (reference.getPropertyName() != null) {
+                path.append(path.isEmpty() ? "" : ".").append(reference.getPropertyName());
+            } else if (reference.getIndex() >= 0) {
+                path.append('[').append(reference.getIndex()).append(']');
+            }
+        }
+        return path.isEmpty() ? "(root)" : path.toString();
     }
 }
