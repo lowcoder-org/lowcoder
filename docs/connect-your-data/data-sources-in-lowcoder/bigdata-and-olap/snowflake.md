@@ -55,4 +55,4 @@ openssl pkcs8 -topk8 -v2 aes-256-cbc -in rsa_key.pem -out rsa_key.p8
 
 * Use the **Private key** field, not **Extra parameters**. The extra parameter `private_key` is not a Snowflake JDBC property and is refused when you save or test the data source.
 * In key pair mode, Extra parameters must not contain `password`, `privateKey`, `private_key_file`, `private_key_base64`, `private_key_pwd`, `private_key_file_pwd`, or an `authenticator` other than `snowflake_jwt`.
-* The JDBC routes `private_key_file`, `private_key_base64` and `private_key_pwd` still work in **Password** mode, but Extra parameters are stored in plain text and shown to everyone who can view the data source. Prefer the **Key pair** option.
+* The JDBC routes `private_key_file`, `private_key_base64` and `private_key_pwd` still work in **Password** mode, but Extra parameters are stored in plain text and shown to everyone who may manage the data source. Prefer the **Key pair** option.
