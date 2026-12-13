@@ -73,7 +73,12 @@ export const COLOR_PALETTE = [
 
 export const PHONE_NUMBER_PATTERN = /^1\d{10}$/;
 export const EMAIL_PATTERN = /^[\w-+.]+@([\w-]+\.)+[\w-]{2,}$/;
-export const URL_PATTERN = /^(https?:\/\/)?([\w-])+\.{1}([a-zA-Z]{2,63})([/\w-]*)*\/?\??([^#\n\r]*)?#?([^\n\r]*)$/; // prettier-ignore
+/**
+ * A host name with a top-level domain, then anything but a line break. The part after the domain used to be written as
+ * `([/\w-]*)*\/?\??([^#\n\r]*)?#?([^\n\r]*)`, which accepts exactly the strings that `[^\n\r]*` does, and whose nested repetition took
+ * exponential time to refuse a long path that ended in a line break (26 dashes: seven seconds).
+ */
+export const URL_PATTERN = /^(https?:\/\/)?([\w-])+\.([a-zA-Z]{2,63})[^\n\r]*$/; // prettier-ignore
 
 export const checkOtpValid = (value: string): boolean => {
   return /^\d{6}$/.test(value);
