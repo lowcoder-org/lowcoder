@@ -123,6 +123,15 @@ export const SnowflakeDatasourceForm = (props: DatasourceFormProps) => {
               name={"privateKeyPassphrase"}
               label={trans("snowflake.privateKeyPassphrase")}
               placeholder={storesKey ? encryptedPlaceholder : ""}
+              // the stored passphrase belongs to the stored key: the server keeps it while the key is blank, so a new one needs a new key
+              rules={[
+                ({ getFieldValue }) => ({
+                  validator: (_, value) =>
+                    value && storesKey && !getFieldValue("privateKey")
+                      ? Promise.reject(new Error(trans("snowflake.privateKeyPassphraseNeedsKeyMsg")))
+                      : Promise.resolve(),
+                }),
+              ]}
             />
           </>
         ) : (

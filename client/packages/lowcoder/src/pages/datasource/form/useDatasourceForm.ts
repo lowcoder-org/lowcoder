@@ -13,6 +13,10 @@ import { DatasourceType } from "@lowcoder-ee/constants/queryConstants";
 import { Datasource, DatasourceRequest } from "@lowcoder-ee/constants/datasourceConstants";
 import { getSnowflakeFormParams } from "pages/datasource/form/snowflakeDatasourceForm";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
+import { withoutBlankPasswords } from "./storedAuthPassword";
+
+/** The rejection of `form.validateFields()` carries the typed field values; the form already shows its field errors. */
+const ignoreRejectedValidation = () => undefined;
 
 export function useDatasourceForm() {
   const [testLoading, setTestLoading] = useState(false);
@@ -93,10 +97,12 @@ export function useDatasourceForm() {
         type: datasourceType,
         organizationId: orgId,
         id: datasourceId,
-        datasourceConfig: config,
+        // on an edit a blank password is "unchanged" (the server keeps the stored one for an absent entry, not for a blank one)
+        datasourceConfig: datasourceId ? withoutBlankPasswords(config) : config,
       };
     },
     resolveTest: (request: DatasourceRequest) => {
+      // a rejected validation holds the typed field values (passwords, keys): it is not logged, the form shows its field errors
       form.validateFields().then(() => {
         setTestLoading(true);
         messageInstance.destroy();
@@ -108,15 +114,17 @@ export function useDatasourceForm() {
               messageInstance.error(createMessage(ERROR_0));
               return;
             }
+            // the message of a malformed body (a proxy's HTML page has none) falls back to the generic text
+            const message = response.data.message;
             response.data.code === 1
               ? messageInstance.success(trans("query.connectSuccessfully"))
-              : messageInstance.error(response.data.message);
+              : messageInstance.error(typeof message === "string" && message ? message : createMessage(ERROR_0));
           })
           .catch((e) => {
             messageInstance.error(getSafeErrorMessage(e));
           })
           .finally(() => setTestLoading(false));
-      });
+      }, ignoreRejectedValidation);
     },
     resolveCreate: ({
       datasourceId,
@@ -146,7 +154,7 @@ export function useDatasourceForm() {
         } else {
           dispatch(updateDatasource(request, onSuccessCallback, () => setCreateLoading(false)));
         }
-      });
+      }, ignoreRejectedValidation);
     },
   };
 }

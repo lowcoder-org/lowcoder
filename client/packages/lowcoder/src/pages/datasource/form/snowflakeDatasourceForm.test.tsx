@@ -3,6 +3,7 @@ import { act, fireEvent, render } from "@testing-library/react";
 import { default as Form, FormInstance } from "antd/es/form";
 import React from "react";
 import { SnowflakeConfig } from "api/datasourceApi";
+import { trans } from "i18n";
 import { getSnowflakeFormParams, SnowflakeDatasourceForm } from "./snowflakeDatasourceForm";
 
 /** The Snowflake data source form: the Password / Key pair choice and what each mode asks for and sends. */
@@ -152,5 +153,58 @@ describe("SnowflakeDatasourceForm authentication", () => {
     const params = sentParams();
     expect(params.authType).toBe("PASSWORD");
     expect(params).not.toHaveProperty(PRIVATE_KEY_FIELD);
+  });
+});
+
+describe("SnowflakeDatasourceForm key passphrase", () => {
+  const NEW_PASSPHRASE = "new-passphrase";
+
+  /** The messages the validation shows for the passphrase field (empty when it passes). */
+  const passphraseErrors = async (): Promise<string[]> => {
+    try {
+      await act(async () => {
+        await form.validateFields();
+      });
+      return [];
+    } catch (error: any) {
+      return error.errorFields
+        .filter((field: { name: string[] }) => field.name[0] === PASSPHRASE_FIELD)
+        .flatMap((field: { errors: string[] }) => field.errors);
+    }
+  };
+
+  test("a new passphrase without a new key is rejected while a key is stored", async () => {
+    render(<Harness config={{ authType: "KEY_PAIR" }} />);
+    act(() => form.setFieldsValue({ [PASSPHRASE_FIELD]: NEW_PASSPHRASE }));
+    const errors = await passphraseErrors();
+    console.log("[snowflakeDatasourceForm] passphrase errors", errors);
+    expect(errors).toEqual([trans("snowflake.privateKeyPassphraseNeedsKeyMsg")]);
+  });
+
+  test("a new passphrase together with a new key is accepted", async () => {
+    render(<Harness config={{ authType: "KEY_PAIR" }} />);
+    act(() => form.setFieldsValue({ [PASSPHRASE_FIELD]: NEW_PASSPHRASE, [PRIVATE_KEY_FIELD]: PEM }));
+    expect(await passphraseErrors()).toEqual([]);
+  });
+
+  test("a blank passphrase is accepted while a key is stored (the stored one is kept)", async () => {
+    render(<Harness config={{ authType: "KEY_PAIR" }} />);
+    expect(await passphraseErrors()).toEqual([]);
+  });
+
+  test("a passphrase without a key is accepted while the key is being entered for the first time", async () => {
+    const { container } = render(<Harness />);
+    chooseAuthType(container, KEY_PAIR_LABEL);
+    act(() => form.setFieldsValue({ [PASSPHRASE_FIELD]: NEW_PASSPHRASE }));
+    // the key itself is rejected as missing, the passphrase is not: no key is stored, so the passphrase has nothing to contradict
+    expect(await passphraseErrors()).toEqual([]);
+    expect(await rejectedFields()).toContain(PRIVATE_KEY_FIELD);
+  });
+
+  test("switching a stored password data source to key pair accepts a passphrase", async () => {
+    const { container } = render(<Harness config={{ authType: "PASSWORD" }} />);
+    chooseAuthType(container, KEY_PAIR_LABEL);
+    act(() => form.setFieldsValue({ [PASSPHRASE_FIELD]: NEW_PASSPHRASE }));
+    expect(await passphraseErrors()).toEqual([]);
   });
 });

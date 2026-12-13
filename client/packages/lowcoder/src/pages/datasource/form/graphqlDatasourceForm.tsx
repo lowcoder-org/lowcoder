@@ -1,4 +1,5 @@
-import { Rule } from "antd/es/form";
+import { Rule, default as Form } from "antd/es/form";
+import { default as Input } from "antd/es/input";
 import { HttpConfig } from "api/datasourceApi";
 import {
   DatasourceForm,
@@ -20,6 +21,7 @@ import {
   GeneralSettingFormSectionLabel,
 } from "../form";
 import { DatasourceFormProps } from "./datasourceFormRegistry";
+import { hasStoredAuthPassword } from "./storedAuthPassword";
 import { useHostCheck } from "./useHostCheck";
 import { useSelector } from "react-redux";
 import { getUser } from "redux/selectors/usersSelectors";
@@ -54,7 +56,7 @@ export const GraphqlDatasourceForm = (props: DatasourceFormProps) => {
   const UsernameFormItem = (
     <FormInputItem
       name={"username"}
-      label="Username"
+      label={trans("query.userName")}
       initialValue={(datasourceConfig?.authConfig as any)?.username}
       required={true}
       rules={[{ required: true, message: trans("query.userNameRequiredMessage") }]}
@@ -65,13 +67,13 @@ export const GraphqlDatasourceForm = (props: DatasourceFormProps) => {
   const PasswordFormItem = (
     <FormInputPasswordItem
       name={"password"}
-      label="Password"
+      label={trans("query.password")}
       initialValue={(datasourceConfig?.authConfig as any)?.password}
       required={true}
-      rules={[{ required: !datasourceConfig, message: trans("query.passwordRequiredMessage") }]}
+      rules={[{ required: !hasStoredAuthPassword(datasourceConfig), message: trans("query.passwordRequiredMessage") }]}
       labelWidth={142}
       // eslint-disable-next-line only-ascii/only-ascii
-      placeholder={props.datasource ? encryptedPlaceholder : "••••••••••••"}
+      placeholder={hasStoredAuthPassword(datasourceConfig) ? encryptedPlaceholder : "••••••••••••"}
     />
   );
 
@@ -112,6 +114,13 @@ export const GraphqlDatasourceForm = (props: DatasourceFormProps) => {
 
   return (
     <DatasourceForm form={form} preserve={false}>
+      {/* fields of an API-created data source that this form has no input for: registered, so an edit sends them back unchanged */}
+      <Form.Item noStyle name="body" initialValue={(datasourceConfig as any)?.body}>
+        <Input hidden />
+      </Form.Item>
+      <Form.Item noStyle name="bodyFormData" initialValue={(datasourceConfig as any)?.bodyFormData}>
+        <Input hidden />
+      </Form.Item>
       <FormSection $size={props.size}>
         <DatasourceNameFormInputItem
           placeholder={"My Graphql1"}

@@ -4,14 +4,16 @@ import { ReduxActionTypes } from "constants/reduxActionConstants";
 
 /** Marks "every element of the array at this point" in a redaction path. */
 const EACH = Symbol("each");
-type RedactionPath = ReadonlyArray<string | typeof EACH>;
+type RedactionPath = ReadonlyArray<string | typeof EACH | typeof REGISTRY_SECRETS>;
 type PayloadRedaction = (payload: unknown) => unknown;
 
 /** The `key` of the organization setting that holds the npm registries (`AdvancedSetting` saves through it). */
 const NPM_REGISTRIES = "npmRegistries";
 
 const DATASOURCE_CONFIG = "datasourceConfig";
-const NPM_CREDENTIALS_PATH: RedactionPath = [EACH, "registry", "auth", "credentials"];
+/** Marks a registry entry's secrets: its `auth.credentials` and the user-info and query of its `url` (a token can sit in either). */
+const REGISTRY_SECRETS = Symbol("registrySecrets");
+const NPM_CREDENTIALS_PATH: RedactionPath = [EACH, "registry", REGISTRY_SECRETS];
 const API_KEY_TOKEN_PATH: RedactionPath = [EACH, "token"];
 const CONNECTION_TOKENS_PATH: RedactionPath = ["connections", EACH, "tokens"];
 const DATASOURCE_INFO_CONFIG_PATH: RedactionPath = [EACH, "datasource", DATASOURCE_CONFIG];
@@ -24,6 +26,42 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * The URL with its user-info and its query values replaced by REDACTED_VALUE; the same string when it has neither. Text that
+ * is not a URL and still looks like it holds one (`@` or `?`) is replaced as a whole.
+ */
+function redactUrlSecrets(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (!parsed.username && !parsed.password && !parsed.search) {
+      return url;
+    }
+    const userInfo = parsed.username || parsed.password ? `${REDACTED_VALUE}@` : "";
+    const query = parsed.search ? `?${REDACTED_VALUE}` : "";
+    return `${parsed.protocol}//${userInfo}${parsed.host}${parsed.pathname}${query}${parsed.hash}`;
+  } catch {
+    return /[@?]/.test(url) ? REDACTED_VALUE : url;
+  }
+}
+
+/** A registry entry with `auth.credentials` and the secrets of `url` redacted; the same object when it has none. */
+function redactRegistry(registry: unknown): unknown {
+  if (!isRecord(registry)) {
+    return registry;
+  }
+  let next: Record<string, unknown> = registry;
+  if (isRecord(registry.auth) && "credentials" in registry.auth) {
+    next = { ...next, auth: { ...registry.auth, credentials: REDACTED_VALUE } };
+  }
+  if (typeof registry.url === "string") {
+    const url = redactUrlSecrets(registry.url);
+    if (url !== registry.url) {
+      next = { ...next, url };
+    }
+  }
+  return next;
+}
+
+/**
  * A copy of `value` with the leaf at `path` set to REDACTED_VALUE. Only the objects and arrays on the way to a leaf are
  * copied; anything off the path, and every branch whose path does not exist, is returned by identity (a value that holds
  * no leaf comes back as the same object). The input is never written to.
@@ -33,6 +71,9 @@ function redactPath(value: unknown, path: RedactionPath): unknown {
     return REDACTED_VALUE;
   }
   const [head, ...rest] = path;
+  if (head === REGISTRY_SECRETS) {
+    return redactRegistry(value);
+  }
   if (head === EACH) {
     if (!Array.isArray(value)) {
       return value;

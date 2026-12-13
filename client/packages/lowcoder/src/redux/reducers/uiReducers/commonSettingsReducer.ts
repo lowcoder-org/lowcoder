@@ -44,7 +44,12 @@ export interface CommonSettingsState {
  * The settings the server withholds from a sanitized answer (the server's `OrganizationCommonSettings.excludedKeys`
  * that this client keeps). A fetch is authoritative for them: an answer without one removes it from the state.
  */
-export const WITHHELD_SETTING_KEYS = ["npmRegistries"] as const;
+export const WITHHELD_SETTING_KEYS = [
+  "npmRegistries",
+  "npmRegistries_updateTime",
+  "PASSWORD_RESET_EMAIL_TEMPLATE",
+  "PASSWORD_RESET_EMAIL_TEMPLATE_updateTime",
+] as const;
 
 const initialState: CommonSettingsState = {
   settings: {},
