@@ -144,4 +144,21 @@ class PrivateNpmRegistryControllerPermissionTest {
         verifyNoInteractions(resourcePermissionService);
         System.out.println("[PrivateNpmRegistryControllerPermissionTest] noneUnchanged: no permission check for 'none'");
     }
+
+    /** A visitor whose membership lookup fails has no workspace: no settings are loaded, least of all the default workspace's. */
+    @ParameterizedTest
+    @MethodSource("endpoints")
+    void visitorWithoutMembershipLoadsNoWorkspaceSettings(BiFunction<PrivateNpmRegistryController, String, Mono<ResponseEntity<Resource>>> endpoint) {
+        setUp();
+        when(sessionUserService.getVisitorOrgMemberCache()).thenReturn(Mono.error(new IllegalStateException("no membership")));
+        when(nodeServerHelper.createUri(any())).thenReturn(java.net.URI.create("http://127.0.0.1:1/unreachable"));
+
+        // the forwarded request fails to connect: only the settings lookups are asserted
+        StepVerifier.create(endpoint.apply(controller, "none")).expectError().verify();
+
+        verify(organizationService, never()).getOrgCommonSettings(any());
+        verify(organizationService, never()).getActiveByObjectId(any());
+        verify(organizationService, never()).getById(any());
+        System.out.println("[PrivateNpmRegistryControllerPermissionTest] visitorWithoutMembership: no workspace settings loaded");
+    }
 }

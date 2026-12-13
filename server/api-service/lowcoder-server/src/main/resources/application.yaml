@@ -147,7 +147,8 @@ management:
 # response and failure) and at WARN (a response with a `Warning` header, such as a deprecation notice); it is held at ERROR,
 # which drops both, so that deprecation warnings of the Elasticsearch server are not logged by this client either.
 # Spring's reactive WebClient logs "HTTP <method> <uri>" at DEBUG (`ExchangeFunctions`); the URI of a REST or GraphQL query
-# carries the stored datasource parameters (an API key in the query string), so it is held at INFO as well.
+# carries the stored datasource parameters (an API key in the query string), so it is held at INFO as well, and so is Reactor
+# Netty's `HttpClientConnect`, which logs the request URI when it applies the request handler.
 # Limit: the client's `tracer` logger (TRACE only) is not set here.
 logging:
   level:
@@ -158,3 +159,4 @@ logging:
     org.apache.http.wire: INFO
     org.elasticsearch.client.RestClient: ERROR
     org.springframework.web.reactive.function.client.ExchangeFunctions: INFO
+    reactor.netty.http.client.HttpClientConnect: INFO

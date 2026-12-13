@@ -19,6 +19,7 @@ import org.apache.http.HttpEntity;
 import org.apache.http.util.EntityUtils;
 import org.elasticsearch.client.Request;
 import org.elasticsearch.client.Response;
+import org.elasticsearch.client.ResponseException;
 import org.lowcoder.plugin.es.model.EsConnection;
 import org.lowcoder.plugin.es.model.EsDatasourceConfig;
 import org.lowcoder.plugin.es.model.EsQueryConfig;
@@ -167,8 +168,27 @@ public class EsQueryExecutor implements QueryExecutor<EsDatasourceConfig, EsConn
                     if (throwable instanceof TimeoutException) {
                         return Mono.just(QueryExecutionResult.error(QUERY_EXECUTION_ERROR, "EXECUTION_TIMEOUT"));
                     }
-                    return Mono.just(QueryExecutionResult.error(ES_EXECUTION_ERROR, "ES_QUERY_ERROR", throwable.getClass().getSimpleName()));
+                    return Mono.just(QueryExecutionResult.error(ES_EXECUTION_ERROR, "ES_QUERY_ERROR", describeFailure(throwable)));
                 });
+    }
+
+    /**
+     * The text a caller gets for a failed request. A {@link ResponseException}'s own message names the request host and URI, and
+     * the URI carries the stored address prefix that is withheld from a caller with only the USE permission; so the answer is the
+     * status and the server's own response body (the Elasticsearch error JSON), and for any other failure only its class.
+     */
+    private static String describeFailure(Throwable throwable) {
+        if (throwable instanceof ResponseException responseException) {
+            Response response = responseException.getResponse();
+            String status = String.valueOf(response.getStatusLine().getStatusCode());
+            try {
+                HttpEntity entity = response.getEntity();
+                return entity == null ? status : status + " " + EntityUtils.toString(entity);
+            } catch (IOException e) {
+                return status;
+            }
+        }
+        return throwable.getClass().getSimpleName();
     }
 
     /** The data is a {@link LinkedHashMap}, the type {@code JsonUtils.fromJsonMap} gives the other answers. */
