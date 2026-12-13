@@ -52,14 +52,16 @@ public class PrivateNpmRegistryController implements PrivateNpmRegistryEndpoint{
     /**
      * The common settings of the visitor's workspace, looked up by exactly the object id the visitor's membership names: the
      * generic lookup tries a slug first, so another workspace whose slug equals this id would hand over its registry
-     * credentials. The visitor without a membership is the one exception (its organization is the {@code default}
-     * workspace named by its slug, which is not an object id).
+     * credentials. A visitor without a membership (the lookup failed, the route is open to anonymous callers) has no
+     * workspace: it gets no registries, never the {@code default} workspace's credentialed ones.
      */
     private static final String VISITOR_WITHOUT_MEMBERSHIP_ORG = "default";
 
     private Mono<Organization.OrganizationCommonSettings> registrySettings(OrgMember orgMember) {
         if (VISITOR_WITHOUT_MEMBERSHIP_ORG.equals(orgMember.getOrgId())) {
-            return organizationService.getOrgCommonSettings(orgMember.getOrgId());
+            Organization.OrganizationCommonSettings none = new Organization.OrganizationCommonSettings();
+            none.put("npmRegistries", new ArrayList<>(0));
+            return Mono.just(none);
         }
         return organizationService.getActiveByObjectId(orgMember.getOrgId()).map(Organization::getCommonSettings);
     }

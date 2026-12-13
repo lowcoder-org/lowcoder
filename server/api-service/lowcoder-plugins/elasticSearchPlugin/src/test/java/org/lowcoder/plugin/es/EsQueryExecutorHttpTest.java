@@ -113,6 +113,7 @@ public class EsQueryExecutorHttpTest {
             String answer = JsonUtils.toJson(result) + java.util.Arrays.toString(result.getMessageArgs());
             System.out.println("[EsQueryExecutorHttpTest] failed request answer: " + answer);
             assertFalse(result.isSuccess());
+            assertTrue(answer.contains("404"), "the answer keeps the upstream status: " + answer);
             assertFalse(answer.contains("PREFIX-MARK"), "the answer must not quote the stored prefix: " + answer);
             assertFalse(answer.contains(server.baseUrl()), "the answer must not quote the request address: " + answer);
         } finally {
