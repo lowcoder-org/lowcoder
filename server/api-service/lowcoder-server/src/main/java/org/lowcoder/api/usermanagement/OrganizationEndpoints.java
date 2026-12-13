@@ -201,6 +201,11 @@ public interface OrganizationEndpoints
 
     public record UpdateOrgCommonSettingsRequest(String key, Object value) {
 
+        /** The value can be a setting with credentials (npmRegistries): the decoder's DEBUG log prints this string. */
+        @Override
+        public String toString() {
+            return "UpdateOrgCommonSettingsRequest[key=" + key + ", value=<redacted>]";
+        }
     }
 
 }

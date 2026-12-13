@@ -17,7 +17,6 @@ client-codec-guard	WP0	lowcoder-server/src/test/java,lowcoder-plugins/graphqlPlu
 error-handler	WP1	lowcoder-server/src/test/java
 api-flow	WP7	lowcoder-server/src/test/java
 js-library	WP7	lowcoder-server/src/test/java
-npm-outbound	WP7	lowcoder-server/src/test/java
 subscription-relay	WP7	lowcoder-server/src/test/java
 payload-getters	WP2,WP4,WP6	lowcoder-server/src/test/java
 upsert-datasource	WP5	lowcoder-server/src/test/java

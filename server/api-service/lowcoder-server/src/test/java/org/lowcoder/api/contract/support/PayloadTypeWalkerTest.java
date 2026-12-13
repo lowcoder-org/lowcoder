@@ -50,7 +50,7 @@ class PayloadTypeWalkerTest {
     /** §1.3 and §3.2: today's declaration, endpoint and closure-type counts. */
     private static final int DECLARATION_TYPES = 26;
     private static final int ENDPOINTS = 177;
-    private static final int CLOSURE_TYPES = 123;
+    private static final int CLOSURE_TYPES = 124; // 123 on dev, plus UserEndpoints.SetPasswordRequest (the set-password body, P7)
     private static final String HEALTH_CHECK = "StateEndpoints#healthCheck()";
     private static final String SAMPLE_UPDATE = "SampleApi#update(SampleRequest)";
     private static final String SAMPLE_LIST = "SampleApi#list()";

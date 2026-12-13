@@ -20,6 +20,7 @@ import org.lowcoder.sdk.config.dynamic.ConfigCenterForTest;
 import org.lowcoder.sdk.contract.RecordingHttpServer;
 import org.lowcoder.sdk.contract.RecordingHttpServer.Response;
 import org.lowcoder.sdk.models.QueryExecutionResult;
+import org.lowcoder.sdk.util.JsonUtils;
 
 /**
  * {@link EsQueryExecutor} against a local server: the HTTP method, path and body that reach it, and the path
@@ -94,6 +95,33 @@ public class EsQueryExecutorHttpTest {
 
         assertTrue(result.isSuccess());
         assertEquals(Map.of("ok", true), result.getData());
+    }
+
+    /** The address prefix is stored with the datasource and withheld from a USE-only caller: no error answer may quote the request URI. */
+    @Test
+    public void aFailedRequestAnswersWithoutTheStoredAddressPrefix() {
+        String prefix = "/PREFIX-MARK-s3cr3t";
+        EsConnection prefixed = connector.createConnection(connector.resolveConfig(Map.of("connectionString", server.baseUrl() + prefix)))
+                .block(TIMEOUT);
+        try {
+            Map<String, Object> queryConfig = Map.of("httpMethod", "GET", "path", "missing/_doc");
+
+            QueryExecutionResult result = executor.executeQuery(prefixed, executor.buildQueryExecutionContext(null, queryConfig, Map.of(), null))
+                    .block(TIMEOUT);
+
+            // the message arguments are the {0} of "Elasticsearch query execution error: {0}." that the caller sees
+            String answer = JsonUtils.toJson(result) + java.util.Arrays.toString(result.getMessageArgs());
+            System.out.println("[EsQueryExecutorHttpTest] failed request answer: " + answer);
+            assertFalse(result.isSuccess());
+            assertFalse(answer.contains("PREFIX-MARK"), "the answer must not quote the stored prefix: " + answer);
+            assertFalse(answer.contains(server.baseUrl()), "the answer must not quote the request address: " + answer);
+        } finally {
+            try {
+                prefixed.close();
+            } catch (Exception e) {
+                System.out.println("[EsQueryExecutorHttpTest] close failed: " + e.getClass().getSimpleName());
+            }
+        }
     }
 
     @Test
