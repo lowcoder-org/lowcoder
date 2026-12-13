@@ -88,6 +88,10 @@ jobs:
             fi
           fi
 
+          # Fresh bases and no layer cache for everything except the build of every push to dev (the "dev" images): releases and
+          # manual builds, which publish the tagged images, always start from the current base images and rebuild every layer.
+          echo "FRESH_BUILD=${{ github.event_name != 'push' }}" >> "${GITHUB_ENV}"
+
           # Control which images to build
           echo "BUILD_ALLINONE=${{ github.event_name != 'workflow_dispatch' || inputs.build_allinone }}" >> "${GITHUB_ENV}"
           echo "BUILD_FRONTEND=${{ github.event_name != 'workflow_dispatch' || inputs.build_frontend }}" >> "${GITHUB_ENV}"
@@ -143,8 +147,8 @@ jobs:
             linux/amd64
             linux/arm64
           push: true
-          pull: true
-          no-cache: true
+          pull: ${{ env.FRESH_BUILD == 'true' }}
+          no-cache: ${{ env.FRESH_BUILD == 'true' }}
           tags: ${{ env.ALLINONE_IMAGE_NAMES }}
 
       - name: Build and push the frontend image
@@ -163,8 +167,8 @@ jobs:
             linux/amd64
             linux/arm64
           push: true
-          pull: true
-          no-cache: true
+          pull: ${{ env.FRESH_BUILD == 'true' }}
+          no-cache: ${{ env.FRESH_BUILD == 'true' }}
           tags: ${{ env.FRONTEND_IMAGE_NAMES }}
 
       - name: Build and push the enterprise edition frontend image
@@ -184,8 +188,8 @@ jobs:
             linux/amd64
             linux/arm64
           push: true
-          pull: true
-          no-cache: true
+          pull: ${{ env.FRESH_BUILD == 'true' }}
+          no-cache: ${{ env.FRESH_BUILD == 'true' }}
           tags: ${{ env.FRONTEND_EE_IMAGE_NAMES }}
 
       - name: Build and push the node service image
@@ -199,8 +203,8 @@ jobs:
             linux/amd64
             linux/arm64
           push: true
-          pull: true
-          no-cache: true
+          pull: ${{ env.FRESH_BUILD == 'true' }}
+          no-cache: ${{ env.FRESH_BUILD == 'true' }}
           tags: ${{ env.NODESERVICE_IMAGE_NAMES }}
 
       - name: Build and push the API service image
@@ -214,7 +218,7 @@ jobs:
             linux/amd64
             linux/arm64
           push: true
-          pull: true
-          no-cache: true
+          pull: ${{ env.FRESH_BUILD == 'true' }}
+          no-cache: ${{ env.FRESH_BUILD == 'true' }}
           tags: ${{ env.APISERVICE_IMAGE_NAMES }}
 

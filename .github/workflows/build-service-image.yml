@@ -33,9 +33,11 @@ jobs:
           case "${BRANCH_NAME}" in
             dev)
               IMAGE_TAG=dev
+              FRESH_BUILD=false
               ;;
             main)
               IMAGE_TAG=latest
+              FRESH_BUILD=true
               ;;
             *)
               echo "::error::Unsupported branch '${BRANCH_NAME}': images are only built from 'dev' or 'main'"
@@ -43,6 +45,8 @@ jobs:
               ;;
           esac
 
+          # the dev image reuses cached layers and base images; the image of main starts from the current base images and rebuilds every layer
+          echo "FRESH_BUILD=${FRESH_BUILD}" >> "${GITHUB_ENV}"
           echo "IMAGE_TAG=${IMAGE_TAG}" >> "${GITHUB_ENV}"
           echo "IMAGE_NAMES=${IMAGE_NAME}:${IMAGE_TAG}" >> "${GITHUB_ENV}"
 
@@ -71,6 +75,6 @@ jobs:
             linux/amd64
             linux/arm64
           push: true
-          pull: true
-          no-cache: true
+          pull: ${{ env.FRESH_BUILD == 'true' }}
+          no-cache: ${{ env.FRESH_BUILD == 'true' }}
           tags: ${{ env.IMAGE_NAMES }}
