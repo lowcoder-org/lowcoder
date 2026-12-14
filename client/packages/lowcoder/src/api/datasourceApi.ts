@@ -37,6 +37,8 @@ export interface SmtpConfig {
   username: string;
   password: string;
   tlsMode?: SmtpTlsMode;
+  /** The server's `trustAllCertificates`: accept any server certificate; absent means off. */
+  trustAllCertificates?: boolean;
 }
 
 export interface MongoConfig extends SQLConfig {

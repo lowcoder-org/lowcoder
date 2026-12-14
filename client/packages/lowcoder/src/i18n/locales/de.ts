@@ -1101,6 +1101,10 @@ export const de = {
 },
 "query": {
   ...en.query,
+  "smtpTrustAllCertificates": "Jedem Serverzertifikat vertrauen (keine Prüfung)",
+  "smtpTrustAllCertificatesTooltip": "Schaltet die Prüfung des Zertifikats des Mailservers ab: Jedes Zertifikat wird akzeptiert, ob selbst signiert, abgelaufen, von einem unbekannten Aussteller oder für einen anderen Host.",
+  "smtpTrustAllCertificatesWarningTitle": "Die Zertifikatsprüfung ist ausgeschaltet",
+  "smtpTrustAllCertificatesWarning": "Diese Datenquelle akzeptiert JEDES Serverzertifikat. Wer die Verbindung abfangen kann, kann die Anmeldedaten und jede darüber gesendete Mail lesen. Verwende dies nur für einen Mailserver in einem Netzwerk, dem du vertraust.",
 
 "noQueries": "Keine Datenabfragen verfügbar.",
 "queryTutorialButton": "Ansicht {value} Dokumente",
