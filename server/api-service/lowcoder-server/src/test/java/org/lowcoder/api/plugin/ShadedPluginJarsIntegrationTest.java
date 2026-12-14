@@ -103,6 +103,8 @@ public class ShadedPluginJarsIntegrationTest {
 
     static final String SMTP_LOGIN = "mailer";
     static final String SMTP_PASSWORD = "mailer-pw";
+    /** The SMTP reply code of a refused login (535, authentication credentials invalid): a refusal by the server, not by TLS or the network. */
+    static final String SMTP_AUTH_REFUSED_CODE = "535";
     static final String SMTP_LOGIN_EMAIL = "mailer@example.com";
     static final String LOOPBACK = "127.0.0.1";
     static final String INVALID_HOST = "INVALID_HOST";
@@ -496,6 +498,8 @@ public class ShadedPluginJarsIntegrationTest {
         config.put("port", mailServer.getSmtp().getPort());
         config.put("username", SMTP_LOGIN);
         config.put("password", password);
+        // GreenMail 2.1.17 offers STARTTLS with a certificate the JVM does not trust; the option accepts it (and runs the shaded jar's new code)
+        config.put("trustAllCertificates", true);
         return config;
     }
 
@@ -503,6 +507,8 @@ public class ShadedPluginJarsIntegrationTest {
     public void smtpPluginRunsFromItsShadedJarAndTheMailIsReadBackFromTheServer() throws Exception {
         DatasourceTestResult refused = new Datasource(SMTP, smtpDatasource("wrong-" + SMTP_PASSWORD)).test();
         assertFalse(refused.isSuccess(), "a wrong password fails the SMTP test-connection");
+        assertTrue(refused.getInvalidMessage(Locale.ENGLISH).contains(SMTP_AUTH_REFUSED_CODE),
+                "the server refuses the login (" + SMTP_AUTH_REFUSED_CODE + "), TLS did not fail: " + refused.getInvalidMessage(Locale.ENGLISH));
 
         Datasource datasource = new Datasource(SMTP, smtpDatasource(SMTP_PASSWORD));
         Set<String> invalid = datasource.validate();

@@ -38,6 +38,8 @@ public class SmtpEngineConnectionTest {
     static final Duration BLOCK_TIMEOUT = Duration.ofSeconds(30);
     static final int DEFAULT_SMTP_PORT = 25;
     static final long WAIT_MILLIS = 10_000;
+    /** The SMTP reply code of a refused login (535, authentication credentials invalid): a refusal by the server, not by TLS or the network. */
+    static final String AUTH_REFUSED_CODE = "535";
 
     private static GreenMail server;
     private final SmtpEngine engine = new SmtpEngine();
@@ -58,11 +60,19 @@ public class SmtpEngineConnectionTest {
         return result;
     }
 
+    /** A failed test whose message carries the server's refusal of the login, so a TLS or connection failure cannot pass for it. */
+    private void assertLoginRefused(String label, Map<String, Object> config) {
+        DatasourceTestResult result = test(label, config);
+        assertFalse(result.isSuccess(), label + " must fail");
+        String message = result.getInvalidMessage(Locale.ENGLISH);
+        assertTrue(message.contains(AUTH_REFUSED_CODE), label + ": the server refuses the login (" + AUTH_REFUSED_CODE + "): " + message);
+    }
+
     @Test
     public void correctCredentialsSucceedAndWrongOnesFail() {
         assertTrue(test("good credentials", configMap(server, LOGIN, PASSWORD)).isSuccess());
-        assertFalse(test("wrong password", configMap(server, LOGIN, "wrong")).isSuccess());
-        assertFalse(test("unknown user", configMap(server, "nobody", PASSWORD)).isSuccess());
+        assertLoginRefused("wrong password", configMap(server, LOGIN, "wrong"));
+        assertLoginRefused("unknown user", configMap(server, "nobody", PASSWORD));
     }
 
     /**
@@ -72,7 +82,7 @@ public class SmtpEngineConnectionTest {
      */
     @Test
     public void emptyUserNameAgainstAnAuthenticatingServerFails() {
-        assertFalse(test("empty user", configMap(server, "", "")).isSuccess());
+        assertLoginRefused("empty user", configMap(server, "", ""));
     }
 
     /**

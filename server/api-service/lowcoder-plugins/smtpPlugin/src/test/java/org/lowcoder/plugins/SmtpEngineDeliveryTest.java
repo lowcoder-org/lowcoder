@@ -54,6 +54,8 @@ public class SmtpEngineDeliveryTest {
     static final String QUERY_CODE_OK = "OK";
     static final String FROM = "sender@example.com";
     static final String TO_1 = "to1@example.com";
+    /** The SMTP reply code of a refused login (535, authentication credentials invalid): a refusal by the server, not by TLS or the network. */
+    static final String AUTH_REFUSED_CODE = "535";
     static final String TO_2 = "to2@example.com";
     static final String CC = "cc@example.com";
     static final String BCC = "bcc@example.com";
@@ -322,8 +324,12 @@ public class SmtpEngineDeliveryTest {
         assertEquals("QUERY_EXECUTION_ERROR", wrong.getQueryCode());
         assertEquals("QUERY_EXECUTION_ERROR", wrong.getMessageKey());
         System.out.println(TAG + "wrong password message: " + wrong.getMessageArgs()[0]);
+        assertTrue(String.valueOf(wrong.getMessageArgs()[0]).contains(AUTH_REFUSED_CODE),
+                "the server refuses the login (" + AUTH_REFUSED_CODE + "), TLS did not fail: " + wrong.getMessageArgs()[0]);
         QueryExecutionResult unknown = send(configMap(server, "nobody", PASSWORD), query("[\"" + TO_1 + "\"]", "bad user", "x"));
         assertEquals("QUERY_EXECUTION_ERROR", unknown.getQueryCode());
+        assertTrue(String.valueOf(unknown.getMessageArgs()[0]).contains(AUTH_REFUSED_CODE),
+                "the server refuses the unknown user (" + AUTH_REFUSED_CODE + "), TLS did not fail: " + unknown.getMessageArgs()[0]);
         assertEquals(0, server.getReceivedMessages().length);
     }
 

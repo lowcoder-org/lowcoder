@@ -53,11 +53,19 @@ final class SmtpGreenMailSupport {
         return server;
     }
 
-    /** The datasource config map of a server, with the credentials given (null: absent). */
+    /** The data source option that accepts any server certificate (SmtpDatasourceConfig#trustAllCertificates). */
+    static final String TRUST_ALL_CERTIFICATES_KEY = "trustAllCertificates";
+
+    /**
+     * The datasource config map of a server, with the credentials given (null: absent). It turns the trust-all option on: GreenMail
+     * 2.1.17 answers EHLO with STARTTLS and offers its own self-signed certificate, which the JVM does not trust, so the engine's
+     * default STARTTLS upgrade would be refused.
+     */
     static Map<String, Object> configMap(GreenMail server, String username, String password) {
         Map<String, Object> values = new HashMap<>();
         values.put("host", LOOPBACK);
         values.put("port", server.getSmtp().getPort());
+        values.put(TRUST_ALL_CERTIFICATES_KEY, true);
         if (username != null) {
             values.put("username", username);
         }
