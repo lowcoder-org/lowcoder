@@ -21,8 +21,8 @@ import org.lowcoder.api.util.BusinessEventPublisher;
 import org.lowcoder.api.util.GidService;
 import org.lowcoder.domain.application.repository.ApplicationRepository;
 import org.lowcoder.domain.datasource.model.Datasource;
+import org.lowcoder.domain.datasource.repository.DatasourceDORepository;
 import org.lowcoder.domain.datasource.service.DatasourceService;
-import org.lowcoder.domain.datasource.service.DatasourceStructureService;
 import org.lowcoder.domain.datasource.service.impl.ClientBasedConnectionPool;
 import org.lowcoder.domain.datasource.service.impl.ClientBasedConnectionPool.ClientBasedDatasourceCacheKey;
 import org.lowcoder.domain.datasource.service.impl.DatasourceConnectionPoolFacade;
@@ -35,6 +35,8 @@ import org.lowcoder.domain.plugin.service.DatasourceMetaInfoService;
 import org.lowcoder.infra.perf.PerfHelper;
 import org.lowcoder.sdk.contract.GoldenJson;
 import org.lowcoder.sdk.exception.BizError;
+import org.lowcoder.sdk.constants.FieldName;
+import org.lowcoder.sdk.exception.BizException;
 import org.lowcoder.sdk.models.DatasourceStructure;
 import org.lowcoder.sdk.models.DatasourceTestResult;
 import org.lowcoder.sdk.plugin.common.sql.HikariPerfWrapper;
@@ -88,7 +90,9 @@ class DatasourceEndpointsContractTest {
     static final EndpointContract CONTRACT = new EndpointContract(DatasourceEndpoints.class);
     static final String DATASOURCE_ID = "DatasourceEndpointsContractTest.datasourceId";
     static final String UNKNOWN_DATASOURCE_ID = "DatasourceEndpointsContractTest.unknownDatasourceId";
-    static final String APPLICATION_ID = "DatasourceEndpointsContractTest.applicationId";
+    /** A gid (it holds a {@code -}) that names no datasource: the gid lookup completes empty. */
+    static final String UNKNOWN_DATASOURCE_GID = "DatasourceEndpointsContractTest-unknownDatasourceGid";
+    static final String APPLICATION_ID ="DatasourceEndpointsContractTest.applicationId";
     static final String ORG_ID = "DatasourceEndpointsContractTest.orgId";
     static final String PERMISSION_ID = "DatasourceEndpointsContractTest.permissionId";
     static final String NAME_FILTER = "DatasourceEndpointsContractTest.name";
@@ -122,18 +126,19 @@ class DatasourceEndpointsContractTest {
     static final int IDLE_CONNECTIONS = 40_602;
     static final int ACTIVE_CONNECTIONS = 40_603;
     static final int WAITING_CONNECTIONS = 40_604;
+    /** The pool's data-source properties: {@code info} tells only {@code db} of them (P4), not the URL or the pool size. */
     static final Map<String, String> DATASOURCE_PROPERTIES = Map.of("jdbcUrl", "DatasourceEndpointsContractTest.jdbcUrl",
-            "maximumPoolSize", "40605");
+            "maximumPoolSize", "40605", "db", "DatasourceEndpointsContractTest.db");
     static final Map<String, String> HEALTH_CHECK_PROPERTIES = Map.of("connectivityCheckTimeoutMs", "40606",
             "expected99thPercentileMs", "DatasourceEndpointsContractTest.expected99thPercentileMs");
     static final String HIKARI_PERF_WRAPPER_MAP = "HIKARI_PERF_WRAPPER_MAP";
 
     private static final GoldenJson GOLDEN = GoldenJson.forModule();
+    private static final String NOT_AUTHORIZED_KEY = "NOT_AUTHORIZED";
 
     private ContractTestClient.Builder builder;
     private DatasourceApiService datasourceApiService;
     private DatasourceService datasourceService;
-    private DatasourceStructureService datasourceStructureService;
     private UpsertDatasourceRequestMapper requestMapper;
     private ResourcePermissionService resourcePermissionService;
 
@@ -141,7 +146,6 @@ class DatasourceEndpointsContractTest {
     void mocks() {
         builder = ContractTestClient.builder();
         datasourceApiService = builder.mock(DatasourceApiService.class);
-        datasourceStructureService = builder.mock(DatasourceStructureService.class);
         requestMapper = builder.mock(UpsertDatasourceRequestMapper.class);
         resourcePermissionService = builder.mock(ResourcePermissionService.class);
         datasourceService = Mockito.mock(DatasourceService.class, ApplicationEndpointsContractTest.EMPTY_MONO);
@@ -152,14 +156,19 @@ class DatasourceEndpointsContractTest {
 
     /**
      * The production {@link GidService}: the test ids hold no {@code -}, so they are not gids and the datasource ids
-     * are used as they are; application and organization ids are looked up as slugs first, which find nothing.
+     * are used as they are; an application id is looked up by object id, then as a slug (NEW-78), an organization id as a slug,
+     * and the lookups find nothing.
      */
     private static GidService gidService() {
         GidService gidService = new GidService();
         ApplicationRepository applications = Mockito.mock(ApplicationRepository.class);
+        Mockito.when(applications.findById(anyString())).thenReturn(Mono.empty());
         Mockito.when(applications.findBySlug(anyString())).thenReturn(Flux.empty());
         OrganizationRepository organizations = Mockito.mock(OrganizationRepository.class);
         Mockito.when(organizations.findBySlug(anyString())).thenReturn(Flux.empty());
+        DatasourceDORepository datasources = Mockito.mock(DatasourceDORepository.class);
+        Mockito.when(datasources.findByGid(anyString())).thenReturn(Flux.empty());
+        ReflectionTestUtils.setField(gidService, "datasourceDORepository", datasources);
         ReflectionTestUtils.setField(gidService, "applicationRepository", applications);
         ReflectionTestUtils.setField(gidService, "organizationRepository", organizations);
         return gidService;
@@ -248,21 +257,39 @@ class DatasourceEndpointsContractTest {
 
     @Test
     void getStructure() {
-        Mockito.when(datasourceStructureService.getStructure(DATASOURCE_ID, true)).thenReturn(Mono.just(DatasourceSamples.datasourceStructure()));
+        Mockito.when(datasourceApiService.getStructureWithPermission(DATASOURCE_ID, true)).thenReturn(Mono.just(DatasourceSamples.datasourceStructure()));
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getStructure", Map.of(IGNORE_CACHE_PARAMETER, TRUE), null, DATASOURCE_ID);
             EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(EndpointContract.s1(DatasourceStructure.class)));
         }
+        Mockito.verify(datasourceApiService).getStructureWithPermission(DATASOURCE_ID, true);
+    }
+
+    /**
+     * NEW-114: a visitor who may not use the datasource gets NOT_AUTHORIZED. This checks how the error maps to a response; the
+     * authorization itself is tested in {@code DatasourceApiServiceImplStructureAuthzTest}.
+     */
+    @Test
+    void getStructureForAVisitorWhoMayNotUseTheDatasource() {
+        Mockito.when(datasourceApiService.getStructureWithPermission(DATASOURCE_ID, true))
+                .thenReturn(Mono.error(new BizException(BizError.NOT_AUTHORIZED, NOT_AUTHORIZED_KEY)));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getStructure", Map.of(IGNORE_CACHE_PARAMETER, TRUE), null, DATASOURCE_ID);
+            System.out.println("[DatasourceEndpointsContractTest] getStructure denied: status " + result.getStatus() + ", expecting " + BizError.NOT_AUTHORIZED + " / " + NOT_AUTHORIZED_KEY);
+            EndpointContract.assertBizError(result, BizError.NOT_AUTHORIZED, NOT_AUTHORIZED_KEY);
+        }
+        Mockito.verify(datasourceApiService).getStructureWithPermission(DATASOURCE_ID, true);
     }
 
     /** {@code ignoreCache} defaults to {@code false}. */
     @Test
     void getStructureUsesTheCacheByDefault() {
-        Mockito.when(datasourceStructureService.getStructure(DATASOURCE_ID, false)).thenReturn(Mono.just(DatasourceSamples.datasourceStructure()));
+        Mockito.when(datasourceApiService.getStructureWithPermission(DATASOURCE_ID, false)).thenReturn(Mono.just(DatasourceSamples.datasourceStructure()));
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getStructure", Map.of(), null, DATASOURCE_ID);
             EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(EndpointContract.s1(DatasourceStructure.class)));
         }
+        Mockito.verify(datasourceApiService).getStructureWithPermission(DATASOURCE_ID, false);
     }
 
     /**
@@ -452,16 +479,31 @@ class DatasourceEndpointsContractTest {
     }
 
     /**
-     * {@code datasourceId} is optional, and {@code ClientBasedConnectionPool#info} answers every pool for a blank one,
-     * but {@code GidService#convertDatasourceIdToObjectId} makes {@code Mono.just(null)} of a missing id, so the request
-     * fails before: the global handler's 500 (plan §9 O40).
+     * {@code datasourceId} is optional in the endpoint, but the service refuses a missing one with {@code INVALID_PARAMETER} (P4 of
+     * the Snowflake key-pair plan: there is no listing of every pool). The controller does not hand the missing id to
+     * {@code GidService#convertDatasourceIdToObjectId}, which makes {@code Mono.just(null)} of it (plan §9 O40: it was a 500).
      */
     @Test
     void infoWithoutDatasourceId() {
+        Mockito.when(datasourceApiService.info(isNull()))
+                .thenReturn(Mono.error(new BizException(BizError.INVALID_PARAMETER, BizError.INVALID_PARAMETER.name(), FieldName.ID)));
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "info", Map.of(), null);
-            EndpointContract.assertBizError(result, BizError.INTERNAL_SERVER_ERROR, BizError.INTERNAL_SERVER_ERROR.name());
-            Mockito.verify(datasourceApiService, Mockito.never()).info(isNull());
+            EndpointContract.assertBizError(result, BizError.INVALID_PARAMETER, BizError.INVALID_PARAMETER.name(), FieldName.ID);
+            Mockito.verify(datasourceApiService).info(isNull());
+        }
+    }
+
+    /**
+     * A gid that names no datasource completes the id conversion empty: {@code info} answers NOT_AUTHORIZED, as for a datasource the
+     * visitor may not manage, and never asks the service.
+     */
+    @Test
+    void infoOfAGidThatNamesNoDatasource() {
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "info", Map.of(DATASOURCE_ID_PARAMETER, UNKNOWN_DATASOURCE_GID), null);
+            EndpointContract.assertBizError(result, BizError.NOT_AUTHORIZED, NOT_AUTHORIZED_KEY);
+            Mockito.verifyNoInteractions(datasourceApiService);
         }
     }
 
@@ -474,7 +516,7 @@ class DatasourceEndpointsContractTest {
         ClientBasedConnectionPool pool = new ClientBasedConnectionPool(Mockito.mock(DatasourceMetaInfoService.class), Mockito.mock(PerfHelper.class));
         DatasourceConnectionPoolFacade facade = new DatasourceConnectionPoolFacade(List.of(pool), Mockito.mock(DatasourceMetaInfoService.class));
         facade.init();
-        Mockito.when(datasourceApiService.info(anyString())).thenAnswer(invocation -> facade.info(invocation.getArgument(0)));
+        Mockito.when(datasourceApiService.info(anyString())).thenAnswer(invocation -> Mono.just(facade.info(invocation.getArgument(0))));
         Map<ClientBasedDatasourceCacheKey, HikariPerfWrapper> wrappers = hikariPerfWrappers();
         Datasource datasource = DatasourceSamples.datasource();
         ClientBasedDatasourceCacheKey key = new ClientBasedDatasourceCacheKey(DATASOURCE_ID, Instant.EPOCH, datasource);

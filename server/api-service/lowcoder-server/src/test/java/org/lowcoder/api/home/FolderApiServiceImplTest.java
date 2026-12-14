@@ -1,5 +1,6 @@
 package org.lowcoder.api.home;
 
+import org.lowcoder.domain.application.model.ApplicationStatus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
@@ -16,6 +17,7 @@ import static org.mockito.Mockito.when;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -25,6 +27,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lowcoder.api.application.view.ApplicationInfoView;
@@ -42,6 +45,7 @@ import org.lowcoder.domain.organization.model.MemberRole;
 import org.lowcoder.domain.organization.model.OrgMember;
 import org.lowcoder.domain.organization.model.Organization;
 import org.lowcoder.domain.organization.service.OrganizationService;
+import org.lowcoder.domain.organization.service.OrgMemberService;
 import org.lowcoder.domain.permission.model.ResourceAction;
 import org.lowcoder.domain.permission.model.ResourcePermission;
 import org.lowcoder.domain.permission.model.ResourceRole;
@@ -61,15 +65,15 @@ import reactor.test.StepVerifier;
 /**
  * Mockito unit tests of {@link FolderApiServiceImpl}: every collaborator is a mock, so the tests show which checks run
  * and what the service hands to {@link FolderService}. The Spring + Mongo twin of the create pins is
- * {@code FolderCreateKeepsClientIdPersistenceTest}.
+ * {@code FolderCreateIgnoresClientIdPersistenceTest}.
  *
  * <p>Several operations are written as {@code a.then(b(...))}: {@code b(...)} is CALLED while the chain is assembled
  * even when {@code a} fails, and only subscribed when {@code a} succeeds. "Nothing was mutated" is therefore asserted
  * with a flag set when the mutation Mono is subscribed, never with {@code verify(..., never())}.
  *
- * <p>Pinned under D-6: plan §9 row "FolderApiServiceImpl.create keeps a client-supplied id ... overwrites that folder
- * (with the caller's org id)", tests {@code create_withAClientSuppliedId*}, {@code create_withAnotherOrgsFolderId*},
- * {@code create_withIdEqualToParentFolderId*}. A fix (reject or ignore a client id) makes those tests fail on purpose.
+ * <p>BF-004 (fixed; was pinned as plan §9 row "FolderApiServiceImpl.create keeps a client-supplied id ... overwrites that
+ * folder (with the caller's org id)"): create ignores a client-supplied id and always generates the gid, tests
+ * {@code create_withAClientSuppliedId*}, {@code create_withAnotherOrgsFolderId*}, {@code create_withIdEqualToParentFolderId*}.
  */
 class FolderApiServiceImplTest {
 
@@ -89,6 +93,7 @@ class FolderApiServiceImplTest {
     private UserService userService;
     private OrganizationService organizationService;
     private UserFolderInteractionService interactionService;
+    private OrgMemberService orgMemberService;
     private FolderApiServiceImpl service;
 
     @BeforeEach
@@ -103,9 +108,10 @@ class FolderApiServiceImplTest {
         userService = mock(UserService.class);
         organizationService = mock(OrganizationService.class);
         interactionService = mock(UserFolderInteractionService.class);
+        orgMemberService = mock(OrgMemberService.class);
         service = new FolderApiServiceImpl(folderService, sessionUserService, orgDevChecker, userHomeApiService,
                 relationService, permissionService, permissionHelper, mock(GroupService.class), userService,
-                organizationService, interactionService);
+                organizationService, interactionService, orgMemberService);
 
         signedInAs(MemberRole.MEMBER);
         when(orgDevChecker.checkCurrentOrgDev()).thenReturn(Mono.empty());
@@ -113,6 +119,7 @@ class FolderApiServiceImplTest {
         when(folderService.findByOrganizationId(anyString())).thenReturn(Flux.empty());
         when(folderService.create(any(Folder.class))).thenAnswer(invocation -> Mono.just(invocation.<Folder>getArgument(0)));
         when(userService.findById(anyString())).thenAnswer(invocation -> Mono.just(user(invocation.getArgument(0))));
+        when(orgMemberService.getOrgMember(anyString(), anyString())).thenReturn(Mono.empty());
     }
 
     // ----------------------------------------------------------------- fixtures
@@ -121,6 +128,44 @@ class FolderApiServiceImplTest {
         OrgMember member = OrgMember.builder().orgId(ORG).userId(VISITOR).role(role).build();
         when(sessionUserService.getVisitorOrgMemberCache()).thenReturn(Mono.just(member));
         when(sessionUserService.getVisitorId()).thenReturn(Mono.just(VISITOR));
+    }
+
+    private void memberOf(String org, MemberRole role) {
+        when(orgMemberService.getOrgMember(org, VISITOR))
+                .thenReturn(Mono.just(OrgMember.builder().orgId(org).userId(VISITOR).role(role).build()));
+    }
+
+    /** Flags for {@code getPermissions}: whether the rows, the group view, the user view and the organization were read. */
+    private record PermissionViewStubs(AtomicBoolean rowsRead, AtomicBoolean groupsBuilt, AtomicBoolean usersBuilt,
+            AtomicBoolean orgRead, PermissionItemView groupItem, PermissionItemView userItem) {
+    }
+
+    private PermissionViewStubs permissionViewStubs() {
+        AtomicBoolean rowsRead = new AtomicBoolean();
+        AtomicBoolean groupsBuilt = new AtomicBoolean();
+        AtomicBoolean usersBuilt = new AtomicBoolean();
+        AtomicBoolean orgRead = new AtomicBoolean();
+        PermissionItemView groupItem = mock(PermissionItemView.class);
+        PermissionItemView userItem = mock(PermissionItemView.class);
+        Organization organization = new Organization();
+        organization.setName("Acme");
+        when(permissionService.getByResourceTypeAndResourceId(eq(ResourceType.FOLDER), anyString()))
+                .thenReturn(flagged(rowsRead, List.<ResourcePermission>of()));
+        when(permissionHelper.getGroupPermissions(anyList())).thenReturn(flagged(groupsBuilt, List.of(groupItem)));
+        when(permissionHelper.getUserPermissions(anyList())).thenReturn(flagged(usersBuilt, List.of(userItem)));
+        when(organizationService.getById(anyString())).thenReturn(flagged(orgRead, organization));
+        return new PermissionViewStubs(rowsRead, groupsBuilt, usersBuilt, orgRead, groupItem, userItem);
+    }
+
+    private void assertNothingOfTheListWasRead(PermissionViewStubs stubs) {
+        assertThat(stubs.rowsRead()).isFalse();
+        assertThat(stubs.groupsBuilt()).isFalse();
+        assertThat(stubs.usersBuilt()).isFalse();
+        assertThat(stubs.orgRead()).isFalse();
+        verify(permissionService, never()).getByResourceTypeAndResourceId(any(), any());
+        verify(permissionHelper, never()).getGroupPermissions(anyList());
+        verify(permissionHelper, never()).getUserPermissions(anyList());
+        verify(organizationService, never()).getById(anyString());
     }
 
     private static User user(String id) {
@@ -262,30 +307,30 @@ class FolderApiServiceImplTest {
     }
 
     /**
-     * Pins plan §9 row "FolderApiServiceImpl.create keeps a client-supplied id ..." for (a), an id of a folder of the
-     * caller's own org: the entity handed to {@code folderService.create} (repository save, a replace by id) keeps the
-     * client's id, has no gid, and carries the caller's org and creator. No lookup of that id ever happens.
+     * BF-004 (was pinned as plan §9 row "FolderApiServiceImpl.create keeps a client-supplied id ..."), (a) an id of a
+     * folder of the caller's own org: the entity handed to {@code folderService.create} (repository save) has no id, so it
+     * is inserted as a new folder, gets a generated gid, and carries the caller's org and creator.
      */
     @Test
-    void create_withAClientSuppliedId_handsTheIdToTheRepository_withoutLookingItUp_pinsClientIdRow() {
+    void create_withAClientSuppliedId_ignoresIt_andSavesANewFolderWithAGeneratedGid() {
         StepVerifier.create(service.create(request("existing-id", null, "new name"))).expectNextCount(1).verifyComplete();
 
         Folder saved = capturedCreate();
-        assertThat(saved.getId()).isEqualTo("existing-id");
-        assertThat(saved.getGid()).as("a client id suppresses the gid generation").isNull();
+        assertThat(saved.getId()).as("the client id is dropped").isNull();
+        assertThat(saved.getGid()).as("a gid is generated").isNotBlank();
+        assertThat(FieldName.isGID(saved.getGid())).isTrue();
         assertThat(saved.getOrganizationId()).isEqualTo(ORG);
         assertThat(saved.getCreatedBy()).isEqualTo(VISITOR);
         verify(folderService, never()).findById(any());
-        verify(folderService, never()).exist(any());
-        System.out.println("[FolderApiServiceImplTest] (a) saved with the client id " + saved.getId() + ", gid " + saved.getGid());
+        System.out.println("[FolderApiServiceImplTest] (a) client id ignored: saved id " + saved.getId() + ", gid " + saved.getGid());
     }
 
     /**
-     * Pins the same row, (a) with the same name and parent: the unique-name check lists the existing folder as a
-     * sibling and rejects it. Accidental protection, only when name and parent are unchanged.
+     * Same name and parent as an existing folder, with that folder's id: the unique-name check lists the existing folder
+     * as a sibling and rejects the create, as it does without the id.
      */
     @Test
-    void create_withTheIdNameAndParentOfAnExistingFolder_isRejectedByTheNameCheck_pinsClientIdRow() {
+    void create_withTheIdNameAndParentOfAnExistingFolder_isRejectedByTheNameCheck() {
         when(folderService.findByOrganizationId(ORG)).thenReturn(Flux.just(folder("existing-id", ORG, null, "same", OTHER_USER)));
 
         expectBizError(service.create(request("existing-id", null, "same")), BizError.FOLDER_NAME_CONFLICT);
@@ -294,39 +339,39 @@ class FolderApiServiceImplTest {
     }
 
     /**
-     * Pins the same row for (b), an id of ANOTHER org's folder: only the caller's org is listed for the name check, the
-     * foreign folder is never looked up, and the entity saved over it is stamped with the caller's org and creator.
+     * BF-004 (b), an id of ANOTHER org's folder: the saved entity has no id, so it is a new folder of the caller's org and
+     * the other org's folder is not replaced; that folder is never looked up nor its org listed.
      */
     @Test
-    void create_withAnotherOrgsFolderId_overwritesItWithTheCallersOrg_pinsClientIdRow() {
+    void create_withAnotherOrgsFolderId_ignoresIt_andSavesANewFolderOfTheCallersOrg() {
         when(folderService.findByOrganizationId(ORG)).thenReturn(Flux.just(folder("mine", ORG, null, "mine", VISITOR)));
 
         StepVerifier.create(service.create(request("foreign-folder-id", null, "taken over"))).expectNextCount(1).verifyComplete();
 
         Folder saved = capturedCreate();
-        assertThat(saved.getId()).isEqualTo("foreign-folder-id");
+        assertThat(saved.getId()).as("the foreign id is dropped, nothing is replaced").isNull();
         assertThat(saved.getOrganizationId()).isEqualTo(ORG);
         assertThat(saved.getCreatedBy()).isEqualTo(VISITOR);
         verify(folderService, never()).findByOrganizationId(OTHER_ORG);
         verify(folderService, never()).findById("foreign-folder-id");
-        System.out.println("[FolderApiServiceImplTest] (b) foreign id saved with org " + saved.getOrganizationId());
+        System.out.println("[FolderApiServiceImplTest] (b) foreign id ignored: saved id " + saved.getId() + " org " + saved.getOrganizationId());
     }
 
     /**
-     * Pins the same row for (c), id equal to parentFolderId: the parent check finds the folder (it exists in the
-     * caller's org) and the saved entity is its own parent. Only the creation of such data is shown here.
+     * BF-004 (c), id equal to parentFolderId: the parent check finds the folder in the caller's org, and the saved entity
+     * is a new folder (no id) under that parent, not a folder that is its own parent.
      */
     @Test
-    void create_withIdEqualToParentFolderId_storesASelfParentedFolder_pinsClientIdRow() {
+    void create_withIdEqualToParentFolderId_savesANewChildOfThatFolder_notASelfParentedOne() {
         when(folderService.findById("self-id")).thenReturn(Mono.just(folder("self-id", ORG, null, "old", VISITOR)));
 
         StepVerifier.create(service.create(request("self-id", "self-id", "loop"))).expectNextCount(1).verifyComplete();
 
         Folder saved = capturedCreate();
-        assertThat(saved.getId()).isEqualTo("self-id");
-        assertThat(saved.getParentFolderId()).isEqualTo(saved.getId());
+        assertThat(saved.getId()).isNull();
+        assertThat(saved.getParentFolderId()).isEqualTo("self-id");
         verify(folderService, times(1)).findById("self-id");
-        System.out.println("[FolderApiServiceImplTest] (c) saved folder " + saved.getId() + " with parent " + saved.getParentFolderId());
+        System.out.println("[FolderApiServiceImplTest] (c) saved a new folder under parent " + saved.getParentFolderId());
     }
 
     // ------------------------------------------------------------ existence/org
@@ -503,6 +548,95 @@ class FolderApiServiceImplTest {
         assertThat(written).as("a member who is not the creator writes nothing").isFalse();
     }
 
+    // ---------------------------------------------------- cross-org manage
+
+    /**
+     * An ADMIN of the visitor's CURRENT org on ANOTHER org's folder -> {@code
+     * FOLDER_OPERATE_NO_PERMISSION} for all four operations {@code checkManagePermissionInCurrentOrg} guards, with
+     * nothing written -- proved with the file's subscription-flag pattern, not {@code verify(..., never())}, since
+     * each of {@code update}'s {@code updateById}, {@code updatePermission}'s {@code updateRoleById} and {@code
+     * removePermission}'s {@code removeById} is the argument of a {@code .then(mono)} call and is INVOKED while the
+     * chain is assembled even when the preceding check fails.
+     */
+    @Test
+    void crossOrgAdmin_update_grant_updatePermission_removePermission_refusedFolderOperateNoPermission() {
+        signedInAs(MemberRole.ADMIN);
+        when(folderService.findById("foreign")).thenReturn(Mono.just(folder("foreign", OTHER_ORG, null, "foreign", OTHER_USER)));
+
+        AtomicBoolean updateWritten = new AtomicBoolean();
+        when(folderService.updateById(eq("foreign"), any(Folder.class))).thenReturn(flagged(updateWritten, true));
+        expectBizError(service.update(request("foreign", null, "renamed")), BizError.FOLDER_OPERATE_NO_PERMISSION);
+        assertThat(updateWritten).as("cross-org admin update must not write anything").isFalse();
+
+        AtomicBoolean granted = new AtomicBoolean();
+        when(permissionService.insertBatchPermission(any(), anyString(), any(), any(), any())).thenReturn(flaggedVoid(granted));
+        expectBizError(service.grantPermission("foreign", Set.of("u2"), Set.of(), ResourceRole.VIEWER), BizError.FOLDER_OPERATE_NO_PERMISSION);
+        verify(permissionService, never()).insertBatchPermission(any(), anyString(), any(), any(), any());
+        assertThat(granted).as("cross-org admin grant must not insert anything").isFalse();
+
+        when(permissionService.getById("p-foreign-folder")).thenReturn(Mono.just(ResourcePermission.builder().id("p-foreign-folder").resourceId("foreign").build()));
+        AtomicBoolean updatedRole = new AtomicBoolean();
+        when(permissionService.updateRoleById(anyString(), any())).thenReturn(flagged(updatedRole, true));
+        expectBizError(service.updatePermission("foreign", "p-foreign-folder", ResourceRole.EDITOR), BizError.FOLDER_OPERATE_NO_PERMISSION);
+        assertThat(updatedRole).as("cross-org admin updatePermission must not write anything").isFalse();
+
+        AtomicBoolean removed = new AtomicBoolean();
+        when(permissionService.removeById(anyString())).thenReturn(flagged(removed, true));
+        expectBizError(service.removePermission("foreign", "p-foreign-folder"), BizError.FOLDER_OPERATE_NO_PERMISSION);
+        assertThat(removed).as("cross-org admin removePermission must not remove anything").isFalse();
+
+        System.out.println("[FolderApiServiceImplTest] cross-org admin refused on update/grant/updatePermission/removePermission, nothing written");
+    }
+
+    /** The folder's own creator, whose CURRENT org is a different one now, is refused the same way an admin is. */
+    @Test
+    void crossOrgCreator_update_refusedFolderOperateNoPermission() {
+        when(folderService.findById("foreign")).thenReturn(Mono.just(folder("foreign", OTHER_ORG, null, "foreign", VISITOR)));
+        AtomicBoolean written = new AtomicBoolean();
+        when(folderService.updateById(eq("foreign"), any(Folder.class))).thenReturn(flagged(written, true));
+
+        expectBizError(service.update(request("foreign", null, "renamed")), BizError.FOLDER_OPERATE_NO_PERMISSION);
+
+        assertThat(written).as("the creator's own org no longer matches the folder's -> refused, nothing written").isFalse();
+    }
+
+    /**
+     * An unknown folder id for update/grantPermission/updatePermission/removePermission answers {@code
+     * FOLDER_NOT_EXIST} -- a NEW answer for these four operations (distinct from {@code delete}'s own pinned
+     * unknown-id behaviour, unaffected: {@link #delete_unknownFolder_asANonAdmin_completesEmpty_withoutDeleting}
+     * and {@link #delete_unknownFolderInTheTree_asAnAdmin_failsWithFolderNotExist} above still pass unchanged).
+     */
+    @Test
+    void unknownFolderId_update_grant_updatePermission_removePermission_answerFolderNotExist() {
+        signedInAs(MemberRole.ADMIN);
+        when(folderService.findById("ghost")).thenReturn(Mono.empty());
+        // Each mutation call below is the argument of a .then(mono) call and so is INVOKED while its chain is
+        // assembled, even though checkManagePermissionInCurrentOrg errors before any of them is ever subscribed
+        // (the file's own eager-.then() gotcha, documented at the top of this class) -- stub them so the eager
+        // Java call does not NPE on an unstubbed mock.
+        when(folderService.updateById(eq("ghost"), any(Folder.class))).thenReturn(Mono.just(true));
+        when(permissionService.getById(anyString())).thenReturn(Mono.just(ResourcePermission.builder().id("p").resourceId("ghost").build()));
+        when(permissionService.updateRoleById(anyString(), any())).thenReturn(Mono.just(true));
+        when(permissionService.removeById(anyString())).thenReturn(Mono.just(true));
+
+        expectBizError(service.update(request("ghost", null, "renamed")), BizError.FOLDER_NOT_EXIST);
+        expectBizError(service.grantPermission("ghost", Set.of("u2"), Set.of(), ResourceRole.VIEWER), BizError.FOLDER_NOT_EXIST);
+        expectBizError(service.updatePermission("ghost", "p", ResourceRole.VIEWER), BizError.FOLDER_NOT_EXIST);
+        expectBizError(service.removePermission("ghost", "p"), BizError.FOLDER_NOT_EXIST);
+    }
+
+    /** A non-admin, non-creator member of the SAME org as the folder is still refused -- the pre-existing rule, unaffected. */
+    @Test
+    void sameOrgNonAdminNonCreator_update_refusedFolderOperateNoPermission() {
+        when(folderService.findById("f1")).thenReturn(Mono.just(folder("f1", ORG, null, "f1", OTHER_USER)));
+        AtomicBoolean written = new AtomicBoolean();
+        when(folderService.updateById(eq("f1"), any(Folder.class))).thenReturn(flagged(written, true));
+
+        expectBizError(service.update(request("f1", null, "renamed")), BizError.FOLDER_OPERATE_NO_PERMISSION);
+
+        assertThat(written).isFalse();
+    }
+
     // ------------------------------------------------------------- move/bundle
 
     private Mono<Void> doMove(boolean bundle, String id, String target) {
@@ -580,7 +714,7 @@ class FolderApiServiceImplTest {
     private void stubListing(List<Folder> folders, List<ApplicationInfoView> apps, Map<String, String> appToFolder,
                              List<UserFolderInteraction> interactions) {
         when(folderService.findByOrganizationId(ORG)).thenReturn(Flux.fromIterable(folders));
-        when(userHomeApiService.getAllAuthorisedApplications4CurrentOrgMember(any(), any(), anyBoolean(), any(), any()))
+        when(userHomeApiService.getAllAuthorisedApplications4CurrentOrgMember(any(), any(), anyBoolean(), any(), any(), any()))
                 .thenReturn(Flux.fromIterable(apps));
         List<FolderElement> relations = new ArrayList<>();
         appToFolder.forEach((app, folder) -> relations.add(new FolderElement(folder, app)));
@@ -591,6 +725,17 @@ class FolderApiServiceImplTest {
 
     private static boolean anyBoolean() {
         return org.mockito.ArgumentMatchers.anyBoolean();
+    }
+
+    /** The home and folder lists show titles, so they search them too. */
+    @Test
+    void getElements_searchTheApplicationsByNameOrPlainTitle() {
+        stubListing(List.of(), List.of(), Map.of(), List.of());
+
+        listing(null, "sales");
+
+        verify(userHomeApiService).getAllAuthorisedApplications4CurrentOrgMember(null, ApplicationStatus.NORMAL, false, "sales", null,
+                AppListNameMatch.NAME_OR_PLAIN_TITLE);
     }
 
     private List<Object> listing(String folderId, String name) {
@@ -621,30 +766,140 @@ class FolderApiServiceImplTest {
         assertThat(full.isManageable()).as("member, not the creator").isFalse();
         assertThat(full.getSubApplications()).extracting(ApplicationInfoView::getApplicationId).containsExactly("a-in");
         assertThat(empty.isVisible()).as("empty and the visitor is no developer").isFalse();
-        assertThat(empty.isManageable())
-                .as("the visitor created it, but the rule compares the user id with the creator's NAME (observed defect, pinned)")
-                .isFalse();
+        assertThat(empty.isManageable()).as("the visitor created it (BF-036)").isTrue();
         assertThat(root).anyMatch(o -> o instanceof ApplicationInfoView a && a.getApplicationId().equals("a-root"));
         System.out.println("[FolderApiServiceImplTest] root listing " + root.size() + " elements");
     }
 
+    /** The smallest list that stalled the listing (448 folders completed). */
+    private static final int FIRST_STALLING_LIST_SIZE = 449;
+    private static final int LARGE_LIST_SIZE = 1000;
+
     /**
-     * Pins plan §9 row "getElements' creator rule compares user id with creator name": the creator rule of {@code manageable} compares the visitor's
-     * user ID with {@code FolderInfoView.createBy}, which holds the creator's display NAME, so a non-admin creator
-     * manages a folder only when the name happens to equal the id.
+     * Catches a folder listing that never answers once the organization has 449 or more folders: every folder is
+     * listed, as visible (the visitor is a developer, so an empty folder shows).
+     */
+    @ParameterizedTest(name = "{0} folders")
+    @ValueSource(ints = {FIRST_STALLING_LIST_SIZE, LARGE_LIST_SIZE})
+    void getElements_root_listsEveryFolderOfALargeOrganization(int count) {
+        when(orgDevChecker.isCurrentOrgDev()).thenReturn(Mono.just(true));
+        List<Folder> folders = new ArrayList<>();
+        List<String> expected = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            folders.add(folder("big-" + i, ORG, null, "Folder " + i, OTHER_USER));
+            expected.add("big-" + i);
+        }
+        stubListing(folders, List.of(), Map.of(), List.of());
+
+        long startedAt = System.nanoTime();
+        List<Object> root = listing(null, null);
+
+        assertThat(root).allMatch(element -> element instanceof FolderInfoView);
+        assertThat(root).extracting(element -> ((FolderInfoView) element).getFolderId())
+                .containsExactlyInAnyOrderElementsOf(expected);
+        assertThat(root).allMatch(element -> ((FolderInfoView) element).isVisible());
+        System.out.println("[FolderApiServiceImplTest] " + count + " folders: " + root.size() + " listed in "
+                + (System.nanoTime() - startedAt) / 1_000_000 + " ms");
+    }
+
+    // ------------------------------------------------------- getElements, sorted
+
+    private static String idOf(Object element) {
+        return element instanceof ApplicationInfoView application ? application.getApplicationId() : ((FolderInfoView) element).getFolderId();
+    }
+
+    private List<String> sortedListing(String folderId, AppListSort sort) {
+        List<?> raw = service.getElements(folderId, null, null, null, sort).collectList().block(java.time.Duration.ofSeconds(10));
+        assertThat(raw).isNotNull();
+        List<String> ids = raw.stream().map(FolderApiServiceImplTest::idOf).toList();
+        System.out.println("[FolderApiServiceImplTest] " + sort + " -> " + ids);
+        return ids;
+    }
+
+    /** Two folders and three applications at the root, and two applications inside the first folder. */
+    private void stubSortableListing() {
+        stubListing(
+                List.of(folder("f-delta", ORG, null, "delta", OTHER_USER), folder("f-bravo", ORG, null, "Bravo", OTHER_USER)),
+                List.of(app("a-echo", "Echo", 5), app("a-alpha", "alpha", 1), app("a-charlie", "Charlie", 3),
+                        app("in-new", "zulu", 9), app("in-old", "able", 2)),
+                Map.of("in-new", "f-delta", "in-old", "f-delta"),
+                List.of());
+    }
+
+    @Test
+    void getElements_sortedByName_interleavesFoldersAndApplications() {
+        stubSortableListing();
+
+        assertThat(sortedListing(null, new AppListSort(AppListSort.Column.NAME, AppListSort.Order.ASC)))
+                .containsExactly("a-alpha", "f-bravo", "a-charlie", "f-delta", "a-echo");
+        assertThat(sortedListing(null, new AppListSort(AppListSort.Column.NAME, AppListSort.Order.DESC)))
+                .containsExactly("a-echo", "f-delta", "a-charlie", "f-bravo", "a-alpha");
+    }
+
+    @Test
+    void getElements_withoutASort_keepsTheDefaultOrder() {
+        stubSortableListing();
+
+        List<String> unsorted = sortedListing(null, null);
+
+        assertThat(unsorted).containsExactlyElementsOf(listing(null, null).stream().map(FolderApiServiceImplTest::idOf).toList());
+        assertThat(unsorted).containsExactly("a-echo", "a-charlie", "a-alpha", "f-bravo", "f-delta");
+    }
+
+    @Test
+    void getElements_sorted_leavesTheContentsOfAFolderInTreeOrder() {
+        stubSortableListing();
+
+        List<?> root = service.getElements(null, null, null, null, new AppListSort(AppListSort.Column.NAME, AppListSort.Order.ASC))
+                .collectList().block(java.time.Duration.ofSeconds(10));
+
+        FolderInfoView delta = (FolderInfoView) root.stream().filter(element -> idOf(element).equals("f-delta")).findFirst().orElseThrow();
+        assertThat(delta.getSubApplications()).extracting(ApplicationInfoView::getApplicationId).containsExactly("in-new", "in-old");
+    }
+
+    /** Performance guard: a sorted listing of a large organization answers within the listing's time limit. */
+    @Test
+    void getElements_sorted_listsALargeOrganization() {
+        when(orgDevChecker.isCurrentOrgDev()).thenReturn(Mono.just(true));
+        List<Folder> folders = new ArrayList<>();
+        List<String> expected = new ArrayList<>();
+        for (int i = 0; i < LARGE_LIST_SIZE; i++) {
+            folders.add(folder("big-" + i, ORG, null, "Folder " + i, OTHER_USER));
+            expected.add("big-" + i);
+        }
+        stubListing(folders, List.of(), Map.of(), List.of());
+
+        long startedAt = System.nanoTime();
+        List<String> sorted = sortedListing(null, new AppListSort(AppListSort.Column.NAME, AppListSort.Order.ASC));
+
+        System.out.println("[FolderApiServiceImplTest] " + LARGE_LIST_SIZE + " folders sorted in " + (System.nanoTime() - startedAt) / 1_000_000 + " ms");
+        assertThat(sorted).containsExactlyElementsOf(expected);
+    }
+
+    /**
+     * BF-036 fixed: the creator rule of {@code manageable} compared the visitor's user id with {@code FolderInfoView.createBy},
+     * the creator's display name, so a non-admin creator managed a folder only when the name happened to equal the id. Now
+     * the ids are compared: the creator gets the flag whatever the name, and another member whose display name equals the
+     * visitor's id does not.
      */
     @Test
-    void getElements_creatorRuleComparesTheUserIdWithTheCreatorsName_pinsTheSection9Row() {
-        User sameNameAsId = new User();
-        sameNameAsId.setId(VISITOR);
-        sameNameAsId.setName(VISITOR);
-        stubListing(List.of(folder("f-mine", ORG, null, "Mine", VISITOR)), List.of(), Map.of(), List.of());
-        when(userService.getByIds(anyCollection())).thenReturn(Mono.just(Map.of(VISITOR, sameNameAsId)));
+    void getElements_creatorRuleComparesUserIds_notTheCreatorsNameBF036() {
+        User otherNamedLikeTheVisitor = new User();
+        otherNamedLikeTheVisitor.setId(OTHER_USER);
+        otherNamedLikeTheVisitor.setName(VISITOR);
+        stubListing(List.of(folder("f-mine", ORG, null, "Mine", VISITOR), folder("f-other", ORG, null, "Other", OTHER_USER)),
+                List.of(), Map.of(), List.of());
+        when(userService.getByIds(anyCollection())).thenReturn(Mono.just(Map.of(VISITOR, user(VISITOR), OTHER_USER, otherNamedLikeTheVisitor)));
 
-        FolderInfoView view = (FolderInfoView) listing(null, null).get(0);
+        Map<String, FolderInfoView> byId = new HashMap<>();
+        listing(null, null).forEach(o -> byId.put(((FolderInfoView) o).getFolderId(), (FolderInfoView) o));
 
-        assertThat(view.getCreateBy()).isEqualTo(VISITOR);
-        assertThat(view.isManageable()).isTrue();
+        System.out.println("[FolderApiServiceImplTest] creator rule: mine createBy '" + byId.get("f-mine").getCreateBy() + "' manageable "
+                + byId.get("f-mine").isManageable() + ", other createBy '" + byId.get("f-other").getCreateBy() + "' manageable " + byId.get("f-other").isManageable());
+        assertThat(byId.get("f-mine").getCreateBy()).as("the display name, not the id").isNotEqualTo(VISITOR);
+        assertThat(byId.get("f-mine").isManageable()).as("the visitor created it").isTrue();
+        assertThat(byId.get("f-other").getCreateBy()).isEqualTo(VISITOR);
+        assertThat(byId.get("f-other").isManageable()).as("created by another member whose name equals the visitor's id").isFalse();
     }
 
     @ParameterizedTest
@@ -761,6 +1016,10 @@ class FolderApiServiceImplTest {
     @Test
     void updateAndRemovePermission_rejectUnknownAndForeignPermissionIds_beforeMutating() {
         signedInAs(MemberRole.ADMIN);
+        // checkManagePermissionInCurrentOrg looks the folder up for every caller, admin
+        // included (unlike the old checkManagePermission, which never called findById for an admin) -- stub it so
+        // the admin path still succeeds past the new lookup.
+        when(folderService.findById("f1")).thenReturn(Mono.just(folder("f1", ORG, null, "f1", OTHER_USER)));
         AtomicBoolean updated = new AtomicBoolean();
         AtomicBoolean removed = new AtomicBoolean();
         when(permissionService.updateRoleById(anyString(), any())).thenReturn(flagged(updated, true));
@@ -805,27 +1064,97 @@ class FolderApiServiceImplTest {
         assertThat(mutated).isFalse();
     }
 
-    @Test
-    void getPermissions_assemblesTheViewFromTheFolderItsPermissionsAndTheOrg() {
+    /** Catches D-8: any signed-in user reading any folder's permission list. A member of the folder's workspace, in any
+     * role, still gets the view. */
+    @ParameterizedTest
+    @EnumSource(MemberRole.class)
+    void getPermissions_memberOfTheFolderWorkspace_inAnyRole_getsTheView(MemberRole role) {
         when(folderService.findById("f1")).thenReturn(Mono.just(folder("f1", ORG, null, "f1", OTHER_USER)));
-        when(folderService.findById("ghost")).thenReturn(Mono.empty());
-        when(permissionService.getByResourceTypeAndResourceId(ResourceType.FOLDER, "f1")).thenReturn(Mono.just(List.of()));
-        PermissionItemView groupItem = mock(PermissionItemView.class);
-        PermissionItemView userItem = mock(PermissionItemView.class);
-        when(permissionHelper.getGroupPermissions(anyList())).thenReturn(Mono.just(List.of(groupItem)));
-        when(permissionHelper.getUserPermissions(anyList())).thenReturn(Mono.just(List.of(userItem)));
-        Organization organization = new Organization();
-        organization.setName("Acme");
-        when(organizationService.getById(ORG)).thenReturn(Mono.just(organization));
+        memberOf(ORG, role);
+        PermissionViewStubs stubs = permissionViewStubs();
 
         StepVerifier.create(service.getPermissions("f1")).assertNext(view -> {
             assertThat(view.getCreatorId()).isEqualTo(OTHER_USER);
             assertThat(view.getOrgName()).isEqualTo("Acme");
-            assertThat(view.getGroupPermissions()).containsExactly(groupItem);
-            assertThat(view.getUserPermissions()).containsExactly(userItem);
+            assertThat(view.getGroupPermissions()).containsExactly(stubs.groupItem());
+            assertThat(view.getUserPermissions()).containsExactly(stubs.userItem());
         }).verifyComplete();
-        when(permissionService.getByResourceTypeAndResourceId(ResourceType.FOLDER, "ghost")).thenReturn(Mono.just(List.of()));
-        StepVerifier.create(service.getPermissions("ghost")).verifyComplete();
+        assertThat(stubs.rowsRead()).isTrue();
+        assertThat(stubs.groupsBuilt()).isTrue();
+        assertThat(stubs.usersBuilt()).isTrue();
+        assertThat(stubs.orgRead()).isTrue();
+        verify(orgMemberService).getOrgMember(ORG, VISITOR);
+        System.out.println("[FolderApiServiceImplTest] getPermissions, member of the folder workspace as " + role + ": gets the view");
+    }
+
+    /** Catches the check reading the visitor's CURRENT workspace membership instead of the folder's workspace. */
+    @Test
+    void getPermissions_memberOfTheFolderWorkspaceThatIsNotCurrent_getsTheView() {
+        signedInAs(MemberRole.MEMBER);
+        when(folderService.findById("f9")).thenReturn(Mono.just(folder("f9", OTHER_ORG, null, "f9", OTHER_USER)));
+        memberOf(OTHER_ORG, MemberRole.MEMBER);
+        PermissionViewStubs stubs = permissionViewStubs();
+
+        StepVerifier.create(service.getPermissions("f9")).assertNext(view -> {
+            assertThat(view.getCreatorId()).isEqualTo(OTHER_USER);
+            assertThat(view.getOrgName()).isEqualTo("Acme");
+        }).verifyComplete();
+        verify(organizationService).getById(OTHER_ORG);
+        verify(orgMemberService).getOrgMember(OTHER_ORG, VISITOR);
+        verify(sessionUserService, never()).getVisitorOrgMemberCache();
+        System.out.println("[FolderApiServiceImplTest] getPermissions, member of a workspace that is not current: gets the view");
+    }
+
+    /** Catches D-8 itself: a non-member of the folder's workspace reading the list. */
+    @Test
+    void getPermissions_nonMemberOfTheFolderWorkspace_isNotAuthorized_andReadsNothingOfTheList() {
+        signedInAs(MemberRole.MEMBER);
+        when(folderService.findById("f9")).thenReturn(Mono.just(folder("f9", OTHER_ORG, null, "f9", OTHER_USER)));
+        PermissionViewStubs stubs = permissionViewStubs();
+
+        StepVerifier.create(service.getPermissions("f9"))
+                .expectErrorSatisfies(error -> {
+                    assertThat(error).isInstanceOf(BizException.class);
+                    assertThat(((BizException) error).getError()).isEqualTo(BizError.NOT_AUTHORIZED);
+                    assertThat(((BizException) error).getMessageKey()).isEqualTo("NOT_AUTHORIZED");
+                })
+                .verify();
+        assertNothingOfTheListWasRead(stubs);
+        System.out.println("[FolderApiServiceImplTest] getPermissions, non-member of the folder workspace: NOT_AUTHORIZED, nothing read");
+    }
+
+    /** Catches an empty visitor id reaching the membership lookup or the list. */
+    @Test
+    void getPermissions_withoutAVisitor_isNotAuthorized_andReadsNothingOfTheList() {
+        when(sessionUserService.getVisitorId()).thenReturn(Mono.empty());
+        when(folderService.findById("f1")).thenReturn(Mono.just(folder("f1", ORG, null, "f1", OTHER_USER)));
+        PermissionViewStubs stubs = permissionViewStubs();
+
+        StepVerifier.create(service.getPermissions("f1"))
+                .expectErrorSatisfies(error -> {
+                    assertThat(error).isInstanceOf(BizException.class);
+                    assertThat(((BizException) error).getError()).isEqualTo(BizError.NOT_AUTHORIZED);
+                })
+                .verify();
+        verify(orgMemberService, never()).getOrgMember(any(), any());
+        assertNothingOfTheListWasRead(stubs);
+        System.out.println("[FolderApiServiceImplTest] getPermissions, no visitor: NOT_AUTHORIZED, nothing read");
+    }
+
+    /** Catches the folder-not-found error being normalized or swallowed instead of passed through unchanged. */
+    @Test
+    void getPermissions_ofAnUnknownObjectId_passesTheFolderNotFoundErrorThrough_andChecksNothingElse() {
+        BizException notFound = new BizException(BizError.NO_RESOURCE_FOUND, "FOLDER_NOT_FOUND", "ghost");
+        when(folderService.findById("ghost")).thenReturn(Mono.error(notFound));
+        PermissionViewStubs stubs = permissionViewStubs();
+
+        StepVerifier.create(service.getPermissions("ghost"))
+                .expectErrorSatisfies(error -> assertThat(error).isSameAs(notFound))
+                .verify();
+        verify(sessionUserService, never()).getVisitorId();
+        verify(orgMemberService, never()).getOrgMember(any(), any());
+        assertNothingOfTheListWasRead(stubs);
+        System.out.println("[FolderApiServiceImplTest] getPermissions, unknown object id: the FOLDER_NOT_FOUND error passes through unchanged");
     }
 
     // ------------------------------------------------------------ view building

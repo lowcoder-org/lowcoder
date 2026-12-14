@@ -44,10 +44,10 @@ import reactor.util.context.Context;
  * {@code subscribe()}), so a published event is awaited with a bounded Mockito {@code timeout}; the absence of an event
  * can only be asserted for a bounded time ({@code after(...).never()}), which is the limit of the "no event" tests.
  *
- * <p>Pinned under D-6, plan §9 rows named in the test comments: {@code ApiEventFilter} never publishes an event for a
- * request without an {@code X-Real-IP} header (a NullPointerException on {@code headers.remove("X-Real-IP").stream()},
- * swallowed by the fire-and-forget subscribe), and it fails with a NullPointerException after the chain when the
- * response status was never set.
+ * <p>BF-038 (fixed; was pinned under D-6 as plan §9 row "ApiEventFilter publishes no event without an X-Real-IP header":
+ * a NullPointerException on {@code headers.remove("X-Real-IP").stream()}, swallowed by the fire-and-forget subscribe): a
+ * request without that header is audited with an empty ip address. Still pinned: the filter fails with a
+ * NullPointerException after the chain when the response status was never set.
  */
 class ApiEventFilterTest {
 
@@ -125,6 +125,44 @@ class ApiEventFilterTest {
         assertThat(event.getEventHeaders()).containsEntry("eventHeader", "value");
         System.out.println("[ApiEventFilterTest] event for " + event.getUserId() + " " + event.getHttpMethod() + " " + event.getRequestUri()
                 + " ip " + event.getIpAddress() + " headers " + event.getHeaders().keySet());
+    }
+
+    private static final String QUERY_PASSWORD_MARKER = "QUERY-PASSWORD-MARKER-6101";
+    private static final String OTHER_QUERY_PARAM = "keep";
+    private static final String PASSWORD_QUERY_PARAM = "password";
+
+    /**
+     * Catches the deprecated {@code password} query parameter of the set-password route reaching the event, which the plugin
+     * listeners receive: a query-only request, and a mixed one (another parameter, repeated passwords), on both URL prefixes;
+     * the other parameters are kept and the request's own parameters are not changed.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/users/password?password=" + QUERY_PASSWORD_MARKER,
+            "/api/users/password?keep=1&password=" + QUERY_PASSWORD_MARKER + "&password=" + QUERY_PASSWORD_MARKER + "2",
+            "/api/v1/users/password?password=" + QUERY_PASSWORD_MARKER + "&keep=1"})
+    void setPasswordRoute_neverForwardsThePasswordQueryParameter(String uri) {
+        MockServerHttpRequest request = MockServerHttpRequest.post(uri).header("X-Real-IP", "1.1.1.1").build();
+
+        StepVerifier.create(run(request, answering(HttpStatus.OK), context("user-1"))).verifyComplete();
+
+        APICallEvent event = awaitEvent();
+        System.out.println("[ApiEventFilterTest] set-password event query " + event.getQueryParams());
+        assertThat(event.getQueryParams()).doesNotContainKey(PASSWORD_QUERY_PARAM);
+        assertThat(event.getQueryParams().toString()).doesNotContain(QUERY_PASSWORD_MARKER);
+        if (request.getQueryParams().containsKey(OTHER_QUERY_PARAM)) {
+            assertThat(event.getQueryParams()).containsEntry(OTHER_QUERY_PARAM, java.util.List.of("1"));
+        }
+        assertThat(request.getQueryParams()).as("the request's own parameters").containsKey(PASSWORD_QUERY_PARAM);
+    }
+
+    /** Pins the limit: a {@code password} parameter of any other route is forwarded as before. */
+    @Test
+    void otherRoutes_keepTheirPasswordNamedQueryParameter() {
+        MockServerHttpRequest request = MockServerHttpRequest.get("/api/users/other?password=" + QUERY_PASSWORD_MARKER).header("X-Real-IP", "1.1.1.1").build();
+
+        StepVerifier.create(run(request, answering(HttpStatus.OK), context("user-1"))).verifyComplete();
+
+        assertThat(awaitEvent().getQueryParams()).containsEntry("password", java.util.List.of(QUERY_PASSWORD_MARKER));
     }
 
     @Test
@@ -213,19 +251,36 @@ class ApiEventFilterTest {
     }
 
     /**
-     * Pins plan §9 row "ApiEventFilter publishes no event without an X-Real-IP header": {@code headers.remove("X-Real-IP")}
-     * returns null for an absent header, so {@code .stream()} throws a NullPointerException inside the fire-and-forget
-     * subscription and the audit event is lost (the code's own fallback to an empty ip address is never reached).
-     * Reachable: any request without that header, for example one that does not pass a reverse proxy
-     * (ApiEventFilter:57-60).
+     * BF-038: a request without {@code X-Real-IP} (one that does not pass a reverse proxy) is audited too, with an empty ip
+     * address and the other fields as with the header; the event was lost before (ApiEventFilter:57-60 at the pin).
      */
     @Test
-    void throughTheRequestStack_withoutXRealIp_publishesNoEvent_pinsTheSection9Row() {
+    void throughTheRequestStack_withoutXRealIp_publishesAnEventWithAnEmptyIpBF038() {
         try (ContractTestClient client = harness()) {
-            client.web().get().uri("/probe/ok").exchange().expectStatus().isOk();
+            client.web().get().uri("/probe/ok?q=1").header("X-Other", "kept").exchange().expectStatus().isOk();
 
-            expectNoEvent();
-            System.out.println("[ApiEventFilterTest] real stack: no X-Real-IP -> no event");
+            APICallEvent event = awaitEvent();
+            System.out.println("[ApiEventFilterTest] real stack: no X-Real-IP -> event for " + event.getRequestUri() + " ip '"
+                    + event.getIpAddress() + "' headers " + event.getHeaders().keySet());
+            assertThat(event.getIpAddress()).isEmpty();
+            assertThat(event.getRequestUri()).isEqualTo("/probe/ok");
+            assertThat(event.getHttpMethod()).isEqualTo("GET");
+            assertThat(event.getUserId()).isEqualTo("user-1");
+            assertThat(event.getQueryParams()).containsEntry("q", java.util.List.of("1"));
+            assertThat(event.getHeaders()).containsKey("X-Other").doesNotContainKey("X-Real-IP");
         }
+    }
+
+    /** BF-038, the filter alone: without X-Real-IP the event is published with an empty ip, and the cookie is still removed. */
+    @Test
+    void withoutXRealIp_theFilterAlonePublishesAnEventWithAnEmptyIpBF038() {
+        MockServerHttpRequest request = MockServerHttpRequest.post("/api/orders").header("Cookie", "LOWCODE_TOKEN=secret").build();
+
+        StepVerifier.create(run(request, answering(HttpStatus.OK), context("user-1"))).verifyComplete();
+
+        APICallEvent event = awaitEvent();
+        assertThat(event.getIpAddress()).isEmpty();
+        assertThat(event.getHeaders()).doesNotContainKey("Cookie");
+        assertThat(event.getHttpMethod()).isEqualTo("POST");
     }
 }

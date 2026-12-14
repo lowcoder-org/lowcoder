@@ -20,7 +20,8 @@
           "nested" : {
             "list" : [ 1, 2.5, null ]
           }
-        }
+        },
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.clickhouse.model.ClickHouseDatasourceConfig",
@@ -41,7 +42,8 @@
         "/extParams/nested/list" : "java.util.ArrayList",
         "/extParams/nested/list/0" : "java.lang.Integer",
         "/extParams/nested/list/1" : "java.lang.Double",
-        "/extParams/nested/list/2" : "null"
+        "/extParams/nested/list/2" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
       "noView" : {"database":"lowcoder","username":"root","password":"s3crét \"quoted\"","host":"db.example.com","port":8123,"usingSsl":true,"serverTimezone":"Europe/Bratislava","enableTurnOffPreparedStatement":true,"extParams":{"connectTimeout":5000,"allowPublicKeyRetrieval":"true","useCursorFetch":false,"nested":{"list":[1,2.5,null]}},"readonly":true},
       "Public" : {"database":"lowcoder","username":"root","host":"db.example.com","port":8123,"usingSsl":true,"serverTimezone":"Europe/Bratislava","enableTurnOffPreparedStatement":true,"extParams":{"connectTimeout":5000,"allowPublicKeyRetrieval":"true","useCursorFetch":false,"nested":{"list":[1,2.5,null]}},"readonly":true},
@@ -60,7 +62,8 @@
         "serverTimezone" : null,
         "isReadonly" : false,
         "enableTurnOffPreparedStatement" : true,
-        "extParams" : null
+        "extParams" : null,
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.clickhouse.model.ClickHouseDatasourceConfig",
@@ -73,7 +76,8 @@
         "/serverTimezone" : "null",
         "/isReadonly" : "java.lang.Boolean",
         "/enableTurnOffPreparedStatement" : "java.lang.Boolean",
-        "/extParams" : "null"
+        "/extParams" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
       "noView" : {"database":"","username":"","password":null,"host":"db.example.com","port":8124,"usingSsl":true,"serverTimezone":null,"enableTurnOffPreparedStatement":true,"extParams":{},"readonly":false},
       "Public" : {"database":"","username":"","host":"db.example.com","port":8124,"usingSsl":true,"serverTimezone":null,"enableTurnOffPreparedStatement":true,"extParams":{},"readonly":false},
@@ -92,7 +96,8 @@
         "serverTimezone" : null,
         "isReadonly" : false,
         "enableTurnOffPreparedStatement" : false,
-        "extParams" : null
+        "extParams" : null,
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.clickhouse.model.ClickHouseDatasourceConfig",
@@ -105,7 +110,8 @@
         "/serverTimezone" : "null",
         "/isReadonly" : "java.lang.Boolean",
         "/enableTurnOffPreparedStatement" : "java.lang.Boolean",
-        "/extParams" : "null"
+        "/extParams" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
       "noView" : {"database":"","username":"","password":null,"host":"db.example.com","port":8125,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false},
       "Public" : {"database":"","username":"","host":"db.example.com","port":8125,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false},
@@ -124,7 +130,8 @@
         "serverTimezone" : null,
         "isReadonly" : false,
         "enableTurnOffPreparedStatement" : false,
-        "extParams" : null
+        "extParams" : null,
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.clickhouse.model.ClickHouseDatasourceConfig",
@@ -137,7 +144,8 @@
         "/serverTimezone" : "null",
         "/isReadonly" : "java.lang.Boolean",
         "/enableTurnOffPreparedStatement" : "java.lang.Boolean",
-        "/extParams" : "null"
+        "/extParams" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
       "noView" : {"database":"","username":"","password":null,"host":"db.example.com","port":8123,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false},
       "Public" : {"database":"","username":"","host":"db.example.com","port":8123,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false},
@@ -156,7 +164,8 @@
         "serverTimezone" : null,
         "isReadonly" : false,
         "enableTurnOffPreparedStatement" : false,
-        "extParams" : null
+        "extParams" : null,
+        "secretsUndecryptable" : false
       },
       "classes" : {
         "" : "org.lowcoder.plugin.clickhouse.model.ClickHouseDatasourceConfig",
@@ -169,7 +178,8 @@
         "/serverTimezone" : "null",
         "/isReadonly" : "java.lang.Boolean",
         "/enableTurnOffPreparedStatement" : "java.lang.Boolean",
-        "/extParams" : "null"
+        "/extParams" : "null",
+        "/secretsUndecryptable" : "java.lang.Boolean"
       },
       "noView" : {"database":"","username":"","password":null,"host":"","port":8123,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false},
       "Public" : {"database":"","username":"","host":"","port":8123,"usingSsl":false,"serverTimezone":null,"enableTurnOffPreparedStatement":false,"extParams":{},"readonly":false},

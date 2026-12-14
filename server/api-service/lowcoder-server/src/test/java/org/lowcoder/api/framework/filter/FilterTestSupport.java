@@ -15,6 +15,19 @@ final class FilterTestSupport {
     private FilterTestSupport() {
     }
 
+    /** How long a release is awaited: the client can see a response before the chain's Mono terminates. */
+    static final long RELEASE_TIMEOUT_MILLIS = 2000;
+    private static final long POLL_MILLIS = 10;
+
+    /** Polls {@code used()} of the budget until it is 0, for up to {@link #RELEASE_TIMEOUT_MILLIS}; returns the last value. */
+    static long awaitUsedZero(RequestBytesBudget budget) throws InterruptedException {
+        long deadline = System.nanoTime() + RELEASE_TIMEOUT_MILLIS * 1_000_000;
+        while (budget.used() != 0 && System.nanoTime() < deadline) {
+            Thread.sleep(POLL_MILLIS);
+        }
+        return budget.used();
+    }
+
     static MockServerWebExchange exchange(String path) {
         return MockServerWebExchange.from(MockServerHttpRequest.get(path).build());
     }

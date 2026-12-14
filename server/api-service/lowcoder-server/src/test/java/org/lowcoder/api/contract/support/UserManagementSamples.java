@@ -8,6 +8,7 @@ import org.lowcoder.api.usermanagement.UserEndpoints.LostPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.MarkUserStatusRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.ResetLostPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.ResetPasswordRequest;
+import org.lowcoder.api.usermanagement.UserEndpoints.SetPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.UpdatePasswordRequest;
 import org.lowcoder.api.usermanagement.view.AddMemberRequest;
 import org.lowcoder.api.usermanagement.view.CreateGroupRequest;
@@ -18,6 +19,7 @@ import org.lowcoder.api.usermanagement.view.InvitationVO;
 import org.lowcoder.api.usermanagement.view.OrgAndVisitorRoleView;
 import org.lowcoder.api.usermanagement.view.OrgMemberListView;
 import org.lowcoder.api.usermanagement.view.OrgMemberListView.OrgMemberView;
+import org.lowcoder.api.usermanagement.view.OrgLoginChoiceView;
 import org.lowcoder.api.usermanagement.view.OrgView;
 import org.lowcoder.api.usermanagement.view.UpdateGroupRequest;
 import org.lowcoder.api.usermanagement.view.UpdateOrgRequest;
@@ -82,15 +84,19 @@ public final class UserManagementSamples {
 
     public static ResetLostPasswordRequest resetLostPasswordRequest() {
         return new ResetLostPasswordRequest("ResetLostPasswordRequest.token", "ResetLostPasswordRequest.userEmail",
-                "ResetLostPasswordRequest.newPassword");
+                "ResetLostPasswordRequest.newPassword1");
     }
 
     public static ResetPasswordRequest resetPasswordRequest() {
         return new ResetPasswordRequest("ResetPasswordRequest.userId");
     }
 
+    public static SetPasswordRequest setPasswordRequest() {
+        return new SetPasswordRequest("SetPasswordRequest.password1");
+    }
+
     public static UpdatePasswordRequest updatePasswordRequest() {
-        return new UpdatePasswordRequest("UpdatePasswordRequest.oldPassword", "UpdatePasswordRequest.newPassword");
+        return new UpdatePasswordRequest("UpdatePasswordRequest.oldPassword", "UpdatePasswordRequest.newPassword1");
     }
 
     public static UpdateUserRequest updateUserRequest() {
@@ -164,6 +170,11 @@ public final class UserManagementSamples {
     /** The view the controllers build from {@link #orgViewOrganization()}. */
     public static OrgView orgView() {
         return new OrgView(orgViewOrganization());
+    }
+
+    /** The view the anonymous lookup of an address's workspaces builds from {@link #orgViewOrganization()}. */
+    public static OrgLoginChoiceView orgLoginChoiceView() {
+        return new OrgLoginChoiceView(orgViewOrganization());
     }
 
     /**

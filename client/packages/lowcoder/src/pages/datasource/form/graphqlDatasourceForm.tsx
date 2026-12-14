@@ -1,13 +1,14 @@
-import { Rule } from "antd/es/form";
+import { Rule, default as Form } from "antd/es/form";
+import { default as Input } from "antd/es/input";
 import { HttpConfig } from "api/datasourceApi";
 import {
   DatasourceForm,
   FormInputItem,
+  FormInputPasswordItem,
   FormKeyValueItem,
   FormSection,
   FormSectionLabel,
   FormSelectItem,
-  ValueFromOption,
 } from "lowcoder-design";
 import { trans } from "i18n";
 import React, { useState } from "react";
@@ -20,18 +21,12 @@ import {
   GeneralSettingFormSectionLabel,
 } from "../form";
 import { DatasourceFormProps } from "./datasourceFormRegistry";
+import { hasStoredAuthPassword } from "./storedAuthPassword";
 import { useHostCheck } from "./useHostCheck";
 import { useSelector } from "react-redux";
 import { getUser } from "redux/selectors/usersSelectors";
-
-const AuthTypeOptions = [
-  { label: "None", value: "NO_AUTH" },
-  { label: "Basic", value: "BASIC_AUTH" },
-  { label: "Digest", value: "DIGEST_AUTH" }, 
-  { label: "OAuth 2.0 (Inherit from login)", value: "OAUTH2_INHERIT_FROM_LOGIN" },
-] as const;
-
-type AuthType = ValueFromOption<typeof AuthTypeOptions>;
+import { httpUrlRule } from "./urlRules";
+import { AuthType, authTypeOptions } from "./httpDatasourceForm";
 
 const UrlRules: Rule[] = [
   { required: true, message: trans("query.urlRequiredMessage") },
@@ -39,10 +34,7 @@ const UrlRules: Rule[] = [
     pattern: new RegExp("https?:\\/\\/"),
     message: trans("query.httpRequiredMessage"),
   },
-  {
-    type: "url",
-    message: trans("query.urlErrorMessage"),
-  },
+  httpUrlRule,
 ];
 
 export const GraphqlDatasourceForm = (props: DatasourceFormProps) => {
@@ -64,7 +56,7 @@ export const GraphqlDatasourceForm = (props: DatasourceFormProps) => {
   const UsernameFormItem = (
     <FormInputItem
       name={"username"}
-      label="Username"
+      label={trans("query.userName")}
       initialValue={(datasourceConfig?.authConfig as any)?.username}
       required={true}
       rules={[{ required: true, message: trans("query.userNameRequiredMessage") }]}
@@ -73,15 +65,15 @@ export const GraphqlDatasourceForm = (props: DatasourceFormProps) => {
   );
 
   const PasswordFormItem = (
-    <FormInputItem
+    <FormInputPasswordItem
       name={"password"}
-      label="Password"
+      label={trans("query.password")}
       initialValue={(datasourceConfig?.authConfig as any)?.password}
       required={true}
-      rules={[{ required: !datasourceConfig, message: trans("query.passwordRequiredMessage") }]}
+      rules={[{ required: !hasStoredAuthPassword(datasourceConfig), message: trans("query.passwordRequiredMessage") }]}
       labelWidth={142}
       // eslint-disable-next-line only-ascii/only-ascii
-      placeholder={props.datasource ? encryptedPlaceholder : "••••••••••••"}
+      placeholder={hasStoredAuthPassword(datasourceConfig) ? encryptedPlaceholder : "••••••••••••"}
     />
   );
 
@@ -122,6 +114,17 @@ export const GraphqlDatasourceForm = (props: DatasourceFormProps) => {
 
   return (
     <DatasourceForm form={form} preserve={false}>
+      {/* fields of an API-created data source that this form has no input for: registered only when a saved data source is edited (a create form must not inherit them), so an edit sends them back unchanged */}
+      {datasource && (
+        <Form.Item noStyle name="body" initialValue={(datasourceConfig as any)?.body}>
+          <Input hidden />
+        </Form.Item>
+      )}
+      {datasource && (
+        <Form.Item noStyle name="bodyFormData" initialValue={(datasourceConfig as any)?.bodyFormData}>
+          <Input hidden />
+        </Form.Item>
+      )}
       <FormSection $size={props.size}>
         <DatasourceNameFormInputItem
           placeholder={"My Graphql1"}
@@ -160,7 +163,7 @@ export const GraphqlDatasourceForm = (props: DatasourceFormProps) => {
         <FormSelectItem
           name={"authConfigType"}
           label={trans("query.authenticationType")}
-          options={AuthTypeOptions}
+          options={authTypeOptions()}
           initialValue={datasourceConfig?.authConfig?.type ?? "NO_AUTH"}
           afterChange={(value) => setAuthType(value)}
           labelWidth={142}

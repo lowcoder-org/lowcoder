@@ -104,3 +104,34 @@ describe("function evaluation", () => {
     expect(ret).toStrictEqual(13);
   });
 });
+
+// #1504: CodeNodeOptions.isAsync reaches the evaluator of a "Function" node.
+describe("async function evaluation", () => {
+  const exposingNodes = {
+    n1: fromValue(1),
+  };
+  const SCRIPT = "const v = await Promise.resolve(n1); return v + 41";
+
+  async function runNode(isAsync?: boolean) {
+    const node = new CodeNode(SCRIPT, { codeType: "Function", isAsync });
+    try {
+      const value = await (node.evaluate(exposingNodes).value as Function)();
+      console.log("input:", { script: SCRIPT, isAsync }, "result:", value);
+      return { value, error: undefined as Error | undefined };
+    } catch (error) {
+      console.log("input:", { script: SCRIPT, isAsync }, "result:", String(error));
+      return { value: undefined, error: error as Error };
+    }
+  }
+
+  it("with isAsync the function resolves the awaited value", async () => {
+    const outcome = await runNode(true);
+    expect(outcome.error).toBeUndefined();
+    expect(outcome.value).toBe(42);
+  });
+
+  it("without isAsync calling the function is a SyntaxError", async () => {
+    const outcome = await runNode();
+    expect(outcome.error?.name).toBe("SyntaxError");
+  });
+});

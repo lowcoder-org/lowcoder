@@ -1,15 +1,13 @@
 spring:
+  mongodb:
+    authentication-database: admin
+    uri: "mongodb://lowcoder:secret123@127.0.0.1:27017/lowcoder?authSource=admin"
   data:
-    mongodb:
-      authentication-database: admin
-      uri: "mongodb://lowcoder:secret123@127.0.0.1:27017/lowcoder?authSource=admin"
     redis:
       url: ${LOWCODER_REDIS_URL:redis://localhost:6379}
   main:
     allow-bean-definition-overriding: false
     allow-circular-references: false
-  codec:
-    max-in-memory-size: 20MB
   webflux:
     base-path: /
   mail:
@@ -63,4 +61,4 @@ logging:
     org.lowcoder: debug
 
 default:
-  query-timeout: ${LOWCODER_DEFAULT_QUERY_TIMEOUT:10s}
+  query-timeout: ${LOWCODER_DEFAULT_QUERY_TIMEOUT:10}

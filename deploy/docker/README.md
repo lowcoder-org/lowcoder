@@ -45,6 +45,13 @@ removes the prefix: `/agora-token-service/rte/<channel>/<role>/<tokentype>/<uid>
 service with `LOWCODER_AGORA_TOKEN_SERVICE_ENABLED=false` (nginx then answers 502 on `/agora-token-service/`).
 `LOWCODER_AGORA_CORS_ALLOW_ORIGIN` only limits which web pages may call it from a browser.
 
+### Tools no longer in the image
+
+The all-in-one image runs only `mongod` (with `mongosh`), so the MongoDB database tools (`mongodump`, `mongorestore`,
+`mongoexport`, ...) and `mongos` are no longer installed, and neither is `npm` (`yarn` stays). A backup that used
+`docker exec <container> mongodump` must use a separate `mongo` container on the same network or the tools installed
+on the host.
+
 ### Configuration
 
 Image can be configured by setting environment variables.
@@ -66,9 +73,12 @@ Image can be configured by setting environment variables.
 | `LOWCODER_REDIS_URL`                | Redis server URL                                                        | `redis://localhost:6379`                              |
 | `LOWCODER_DB_ENCRYPTION_PASSWORD`   | Encryption password                                                     | `lowcoder.org`                                        |
 | `LOWCODER_DB_ENCRYPTION_SALT`       | Salt used for encrypting password                                       | `lowcoder.org`                                        |
-| `LOWCODER_CORS_DOMAINS`             | CORS allowed domains                                                    | `*`                                                   |
+| `LOWCODER_CORS_DOMAINS`             | CORS allowed domains, comma-separated; only a listed, non-wildcard origin's own script may read a credentialed answer cross-origin (not a CSRF defense) | `*`                                                   |
 | `LOWCODER_PUBLIC_URL`               | The URL of the public User Interface                                    | `localhost:3000`                                      |
-| `LOWCODER_MAX_REQUEST_SIZE`         | Lowcoder max request size                                               | `20m`                                                 |
+| `LOWCODER_MAX_REQUEST_SIZE` | Largest request accepted by nginx, api-service and node-service (bytes, or a number with `k`, `m`, `g`). The services hold a request in memory, so raise their memory with it | `20m` |
+| `LOWCODER_MAX_REQUEST_BYTES_IN_FLIGHT` | Most bytes of large query bodies (1 MiB and more, `POST` to `/execute` and `/execute-from-node` of the query API) that api-service takes at once (bytes, or a number with `k`, `m`, `g`). A query that does not fit is answered 503 with `Retry-After: 5`. Empty: an eighth of the heap, at least `LOWCODER_MAX_REQUEST_SIZE`; `0`: no limit. A size below `LOWCODER_MAX_REQUEST_SIZE` stops api-service from starting. One budget per api-service instance | empty |
+| `LOWCODER_API_SERVICE_HEAP_PERCENTAGE` | Heap ceiling of the api-service JVM, in percent of the container's memory (1-100); set a container memory limit, the percentage applies to it. Setting `JAVA_OPTS` replaces it, a heap option in `JAVA_TOOL_OPTIONS` or `JDK_JAVA_OPTIONS` overrides it. Sizing, measured with one request in a fresh JVM (the application's own heap not included): decoding an upload of n Base64 characters needs about 4.5 n of heap; an encrypted JavaScript-plugin query with n = 100 million (a 75 MB file) needed 788 MiB (G1) or 1032 MiB (Serial) as the smallest `-Xmx` that passed 3 of 3 runs; node-service needs about 4 n. A very low percentage is raised by the JVM to a small minimum (about 120 MiB measured for 8 % of 1 GiB). | `25` |
+| `LOWCODER_MAX_QUERY_RESPONSE_SIZE` | Largest answer a REST API or GraphQL query reads from the remote service. It is held in memory | `20m` |
 | `LOWCODER_MAX_QUERY_TIMEOUT`        | Lowcoder max query timeout (in seconds)                                 | `120`                                                 |
 | `LOWCODER_DEFAULT_QUERY_TIMEOUT`    | Lowcoder default query timeout (in seconds)                             | `10`                                                  |
 | `LOWCODER_API_RATE_LIMIT`           | Number of max Request per Second                                        | `100`                                                 |
@@ -90,12 +100,12 @@ Image can be configured by setting environment variables.
 | `LOWCODER_MAX_APPS_PER_ORG`         | Default maximum applications per organization                           | `1000`                                                |
 | `LOWCODER_MAX_DEVELOPERS`           | Default maximum developers                                              | `100`                                                 |
 | `LOWCODER_WORKSPACE_MODE`           | SAAS to activate, ENTERPRISE to switch off - Workspaces                 | `SAAS`                                                |
-| `LOWCODER_EMAIL_SIGNUP_ENABLED`     | Control if users create their own Workspace automatic when Sign Up      | `true`                                                |
+| `LOWCODER_EMAIL_SIGNUP_ENABLED`     | If `true`, anyone can create an account with e-mail and password (the Sign up link and page). `false` hides both and the server refuses the sign-up      | `true`                                                |
 | `LOWCODER_EMAIL_AUTH_ENABLED`       | Controls whether authentication via email is enabled                    | `true`                                                |
 | `LOWCODER_CREATE_WORKSPACE_ON_SIGNUP` | IF LOWCODER_WORKSPACE_MODE = SAAS, controls if a own workspace is created for the user after sign up   | `true`               |
 | `LOWCODER_MARKETPLACE_PRIVATE_MODE` | Control if not to show Apps on the local Marketplace to anonymous users | `true`                                                |
 | `LOWCODER_SUPERUSER_USERNAME`       | Username of the Super-User of an Lowcoder Installation | `admin@localhost`                                                      |
-| `LOWCODER_SUPERUSER_PASSWORD`       | Password of the Super-User, if not present or empty, it will be generated | `generated and printed into log file                |
+| `LOWCODER_SUPERUSER_PASSWORD`       | Password of the Super-User. When set, it replaces the stored password at every start. When empty, a password is generated only while the account has none (first start) and printed once into the log; later starts keep the stored password | generated at first start, printed once into the log file                |
 | `LOWCODER_PLUGINS_DIR`              | Directory holding lowcoder plugins                                      | `/lowcoder-stacks/plugins`                            |
 | `LOWCODER_COOKIE_NAME`              | Name of the lowcoder application cookie                                 | `LOWCODER_CE_SELFHOST_TOKEN`                          |
 | `LOWCODER_COOKIE_MAX_AGE`           | Lowcoder application cookie max age in hours                            | `24`                                                  |
@@ -106,7 +116,7 @@ On linux/mac, generate one eg. with: `head /dev/urandom | head -c 30 | shasum -a
 
 | Environment variable                | Description                                                             | Default-Value                                         |
 |-------------------------------------| ----------------------------------------------------------------------- | ----------------------------------------------------- |
-| `LOWCODER_API_KEY_SECRET`           | String to encrypt/sign API Keys that users may create                   |                                                       |
+| `LOWCODER_API_KEY_SECRET`           | String to encrypt/sign API Keys that users may create. A warning is logged at startup while the value shipped with Lowcoder is in use. Changing it invalidates every API key issued so far. |                                                       |
 
 
 To enable secure Password Reset flow for the users, you need to configure your own SMTP Server. You can do this with the following Variables (from Lowcoder v2.4.x on):
@@ -148,22 +158,25 @@ Image can be configured by setting environment variables.
 | `LOWCODER_REDIS_URL`            | Redis server URL                                                    | `redis://localhost:6379`                              |
 | `LOWCODER_DB_ENCRYPTION_PASSWORD`           | Encryption password                                     | `lowcoder.org`                                        |
 | `LOWCODER_DB_ENCRYPTION_SALT`               | Salt used for encrypting password                       | `lowcoder.org`                                        |
-| `LOWCODER_CORS_DOMAINS`         | CORS allowed domains                                                | `*`                                                   |
+| `LOWCODER_CORS_DOMAINS`         | CORS allowed domains, comma-separated; only a listed, non-wildcard origin's own script may read a credentialed answer cross-origin (not a CSRF defense) | `*`                                                   |
 | `LOWCODER_PUBLIC_URL`           | The URL of the public User Interface                                | `localhost:3000`                                      |
 | `LOWCODER_MAX_ORGS_PER_USER`    | Default maximum organizations per user                              | `100`                                                 |
 | `LOWCODER_MAX_MEMBERS_PER_ORG`  | Default maximum members per organization                            | `1000`                                                |
 | `LOWCODER_MAX_GROUPS_PER_ORG`   | Default maximum groups per organization                             | `100`                                                 |
 | `LOWCODER_MAX_APPS_PER_ORG`     | Default maximum applications per organization                       | `1000`                                                |
 | `LOWCODER_MAX_DEVELOPERS`       | Default maximum developers                                          | `100`                                                 |
-| `LOWCODER_MAX_REQUEST_SIZE`     | Lowcoder max request size                                           | `20m`                                                 |
+| `LOWCODER_MAX_REQUEST_SIZE` | Largest request body api-service accepts. It is held in memory, so raise the memory with it | `20m` |
+| `LOWCODER_MAX_REQUEST_BYTES_IN_FLIGHT` | Most bytes of large query bodies (1 MiB and more, `POST` to `/execute` and `/execute-from-node` of the query API) that api-service takes at once (bytes, or a number with `k`, `m`, `g`). A query that does not fit is answered 503 with `Retry-After: 5`. Empty: an eighth of the heap, at least `LOWCODER_MAX_REQUEST_SIZE`; `0`: no limit. A size below `LOWCODER_MAX_REQUEST_SIZE` stops api-service from starting. One budget per api-service instance | empty |
+| `LOWCODER_API_SERVICE_HEAP_PERCENTAGE` | Heap ceiling of the api-service JVM, in percent of the container's memory (1-100); set a container memory limit, the percentage applies to it. Setting `JAVA_OPTS` replaces it, a heap option in `JAVA_TOOL_OPTIONS` or `JDK_JAVA_OPTIONS` overrides it. Sizing, measured with one request in a fresh JVM (the application's own heap not included): decoding an upload of n Base64 characters needs about 4.5 n of heap; an encrypted JavaScript-plugin query with n = 100 million (a 75 MB file) needed 788 MiB (G1) or 1032 MiB (Serial) as the smallest `-Xmx` that passed 3 of 3 runs; node-service needs about 4 n. A very low percentage is raised by the JVM to a small minimum (about 120 MiB measured for 8 % of 1 GiB). | `50` |
+| `LOWCODER_MAX_QUERY_RESPONSE_SIZE` | Largest answer a REST API or GraphQL query reads from the remote service. It is held in memory | `20m` |
 | `LOWCODER_MAX_QUERY_TIMEOUT`    | Lowcoder max query timeout (in seconds)                             | `120`                                                 |
 | `LOWCODER_DEFAULT_QUERY_TIMEOUT`| Lowcoder default query timeout (in seconds)                         | `10`                                                  |
 | `LOWCODER_WORKSPACE_MODE`       | SAAS to activate, ENTERPRISE to switch off - Workspaces             | `SAAS`                                                |
-| `LOWCODER_EMAIL_SIGNUP_ENABLED` | Control is users can create their own Workspace when Sign Up        | `true`                                                |
+| `LOWCODER_EMAIL_SIGNUP_ENABLED` | If `true`, anyone can create an account with e-mail and password (the Sign up link and page). `false` hides both and the server refuses the sign-up        | `true`                                                |
 | `LOWCODER_CREATE_WORKSPACE_ON_SIGNUP` | IF LOWCODER_WORKSPACE_MODE = SAAS, controls if a own workspace is created for the user after sign up   | `true`               |
 | `LOWCODER_MARKETPLACE_PRIVATE_MODE` | Control if not to show Apps on the local Marketplace to anonymous users | `true`                                                |
 | `LOWCODER_SUPERUSER_USERNAME` | Username of the Super-User of an Lowcoder Installation | `admin@localhost`                                                    |
-| `LOWCODER_SUPERUSER_PASSWORD` | Password of the Super-User, if not present or empty, it will be generated | `generated and printed into log file              |
+| `LOWCODER_SUPERUSER_PASSWORD` | Password of the Super-User. When set, it replaces the stored password at every start. When empty, a password is generated only while the account has none (first start) and printed once into the log; later starts keep the stored password | generated at first start, printed once into the log file              |
 | `LOWCODER_PLUGINS_DIR`              | Directory holding lowcoder plugins                                      | `/lowcoder-stacks/plugins`                            |
 | `LOWCODER_COOKIE_NAME`              | Name of the lowcoder application cookie                                 | `LOWCODER_CE_SELFHOST_TOKEN`                          |
 | `LOWCODER_COOKIE_MAX_AGE`           | Lowcoder application cookie max age in hours                            | `24`                                                  |
@@ -176,7 +189,7 @@ On linux/mac, generate one eg. with: head /dev/urandom | head -c 30 | shasum -a 
 
 | Environment variable                | Description                                                             | Default-Value                                                 |
 |-------------------------------------| ----------------------------------------------------------------------- | ----------------------------------------------------- |
-| `LOWCODER_API_KEY_SECRET`           | String to encrypt/sign API Keys that users may create                   |                                                       |
+| `LOWCODER_API_KEY_SECRET`           | String to encrypt/sign API Keys that users may create. A warning is logged at startup while the value shipped with Lowcoder is in use. Changing it invalidates every API key issued so far. |                                                       |
 
 
 To enable secure Password Reset flow for the users, you need to configure your own SMTP Server. You can do this with the following Variables (from Lowcoder v2.4.x on):
@@ -215,6 +228,7 @@ Image can be configured by setting environment variables.
 | `LOWCODER_PGID`                 | ID of group of the user running services.                           | `9001`                                                  |
 | `LOWCODER_API_SERVICE_URL`      | Lowcoder API service URL                                            | `http://localhost:8080`                                 |
 | `LOWCODER_NODE_SERVICE_SECRET`      | Secret used for encrypting communication between API service and Node service - CHANGE IT! |                                    |
+| `LOWCODER_MAX_REQUEST_SIZE` | Largest request node-service accepts, held in memory; `/runJs` and `/batchRunJs` never take a request above 5 MB before encryption. node-service never decodes more than 536,870,888 bytes of one request body into text; a larger body is read to its end, discarded and answered 413, so an encrypted query above about 256 MiB is refused whatever this value | `50m` |
 | `LOWCODER_NODE_SERVICE_SALT`        | Salt used for encrypting communication between API service and Node service   - CHANGE IT! |                                    |
 
 ## Building web frontend image
@@ -246,7 +260,7 @@ Image can be configured by setting environment variables.
 | `LOWCODER_PUID`                 | ID of user running services. It will own all created logs and data. | `9001`                                                  |
 | `LOWCODER_PGID`                 | ID of group of the user running services.                           | `9001`                                                  |
 | `LOWCODER_MAX_QUERY_TIMEOUT`    | Lowcoder max query timeout (in seconds)                             | `120`                                                 |
-| `LOWCODER_MAX_REQUEST_SIZE`     | Lowcoder max request size                                           | `20m`                                                   |
+| `LOWCODER_MAX_REQUEST_SIZE` | Largest request nginx accepts (`client_max_body_size`) | `20m` |
 | `LOWCODER_API_SERVICE_URL`      | Lowcoder API service URL                                            | `http://localhost:8080`                                 |
 | `LOWCODER_NODE_SERVICE_URL`     | Lowcoder Node service (js executor) URL                             | `http://localhost:6060`                                 |
 | `LOWCODER_PROXY_SERVICE_URL`    | Lowcoder Proxy service URL                                          | `http://localhost:6070`                                 |

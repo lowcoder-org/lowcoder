@@ -1,7 +1,6 @@
 package org.lowcoder.api.contract.support;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JavaType;
+import tools.jackson.databind.JavaType;
 import org.lowcoder.api.application.ApplicationEndpoints.ApplicationAsAgencyProfileRequest;
 import org.lowcoder.api.application.ApplicationEndpoints.ApplicationPublicToAllRequest;
 import org.lowcoder.api.application.ApplicationEndpoints.ApplicationPublicToMarketplaceRequest;
@@ -70,6 +69,7 @@ import org.lowcoder.api.usermanagement.UserEndpoints.LostPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.MarkUserStatusRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.ResetLostPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.ResetPasswordRequest;
+import org.lowcoder.api.usermanagement.UserEndpoints.SetPasswordRequest;
 import org.lowcoder.api.usermanagement.UserEndpoints.UpdatePasswordRequest;
 import org.lowcoder.api.usermanagement.view.APIKeyVO;
 import org.lowcoder.api.usermanagement.view.AddMemberRequest;
@@ -81,6 +81,7 @@ import org.lowcoder.api.usermanagement.view.InvitationVO;
 import org.lowcoder.api.usermanagement.view.OrgAndVisitorRoleView;
 import org.lowcoder.api.usermanagement.view.OrgMemberListView;
 import org.lowcoder.api.usermanagement.view.OrgMemberListView.OrgMemberView;
+import org.lowcoder.api.usermanagement.view.OrgLoginChoiceView;
 import org.lowcoder.api.usermanagement.view.OrgView;
 import org.lowcoder.api.usermanagement.view.UpdateGroupRequest;
 import org.lowcoder.api.usermanagement.view.UpdateOrgRequest;
@@ -119,6 +120,7 @@ import org.lowcoder.sdk.models.DatasourceStructure.Column;
 import org.lowcoder.sdk.models.DatasourceStructure.Table;
 import org.lowcoder.sdk.models.Param;
 import org.lowcoder.sdk.util.JsonUtils;
+import tools.jackson.core.JacksonException;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -179,7 +181,7 @@ public final class PayloadSamples {
     public static Object representative(JavaType type) {
         try {
             return JsonUtils.getObjectMapper().readValue(representativeInputText(), type);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException("the representative input does not bind to " + type, e);
         }
     }
@@ -263,12 +265,14 @@ public final class PayloadSamples {
                 sample(MarkUserStatusRequest.class, UserManagementSamples.markUserStatusRequest(), REQUEST),
                 sample(ResetLostPasswordRequest.class, UserManagementSamples.resetLostPasswordRequest(), REQUEST),
                 sample(ResetPasswordRequest.class, UserManagementSamples.resetPasswordRequest(), REQUEST),
+                sample(SetPasswordRequest.class, UserManagementSamples.setPasswordRequest(), REQUEST),
                 sample(UpdatePasswordRequest.class, UserManagementSamples.updatePasswordRequest(), REQUEST),
                 sample(UpdateUserRequest.class, UserManagementSamples.updateUserRequest(), REQUEST),
                 sample(UserProfileView.class, UserManagementSamples.userProfileView(), RESPONSE),
                 sample(OrgAndVisitorRoleView.class, UserManagementSamples.orgAndVisitorRoleView(), RESPONSE),
                 sample(UserDetail.class, UserManagementSamples.userDetail(), RESPONSE),
                 sample(OrgView.class, UserManagementSamples.orgView(), RESPONSE),
+                sample(OrgLoginChoiceView.class, UserManagementSamples.orgLoginChoiceView(), RESPONSE),
                 sample(RedirectView.class, UserManagementSamples.redirectView(), RESPONSE),
                 // WP4, OrganizationEndpoints (T4.2)
                 sample(UpdateOrgRequest.class, UserManagementSamples.updateOrgRequest(), REQUEST),

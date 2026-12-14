@@ -20,6 +20,7 @@ import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
+import reactor.util.context.ContextView;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -57,14 +58,51 @@ public class MongoUpsertHelper {
      * @see #updatePurely(HasIdAndAuditing, Query) for purely update.
      */
     public <T extends HasIdAndAuditing> Mono<Boolean> update(T partialResource, Query query) {
-        return Mono.deferContextual(ctx -> {
-                    partialResource.setUpdatedAt(Instant.now());
-                    partialResource.setModifiedBy(ctx.getOrDefault(GlobalContext.VISITOR_ID, GlobalContext.SYSTEM_USER_ID));
-                    applicationEventPublisher.publishEvent(new BeforeSaveEvent<>(partialResource));
-                    return Mono.just(convertToUpdate(partialResource));
-                })
+        return updateAndUnset(partialResource, query);
+    }
+
+    /**
+     * Like {@link #update(HasIdAndAuditing, Query)}, and also removes the given fields from the matched document. A field
+     * cannot be cleared by leaving it null in the partial resource, because only its non-null fields are written (BF-064).
+     * The field names are the names stored in the document (for a property without {@code @Field}, its name).
+     */
+    public <T extends HasIdAndAuditing> Mono<Boolean> updateAndUnset(T partialResource, Query query, String... fieldsToUnset) {
+        return Mono.deferContextual(ctx -> Mono.just(stampedUpdate(partialResource, ctx, fieldsToUnset)))
                 .flatMap(updateData -> reactiveMongoTemplate.updateFirst(query, updateData, partialResource.getClass()))
                 .map(updateResult -> updateResult.getModifiedCount() > 0);
+    }
+
+    /**
+     * Like {@link #update(HasIdAndAuditing, Query)}, and also appends {@code entry} to the array {@code arrayField} of the
+     * matched document in the same write, keeping only the last {@code keptEntries} entries (the oldest leave first). A
+     * condition that must hold at the moment of the write (for example that the array holds no entry that forbids it) belongs
+     * in {@code query}: the match and the write are one document operation. Answers whether the query matched a document
+     * (not whether anything changed: the append changes every matched document); a query that matches none writes nothing.
+     *
+     * <p>Limit: {@code arrayField} must not be a property of {@code T}: a partial that sets it would {@code $set} and
+     * {@code $push} one field, which MongoDB refuses.
+     */
+    public <T extends HasIdAndAuditing> Mono<Boolean> updateAndAppend(T partialResource, Query query, String arrayField, Object entry,
+            int keptEntries) {
+        return Mono.deferContextual(ctx -> {
+                    Update update = stampedUpdate(partialResource, ctx);
+                    update.push(arrayField).slice(-keptEntries).each(entry);
+                    return Mono.just(update);
+                })
+                .flatMap(updateData -> reactiveMongoTemplate.updateFirst(query, updateData, partialResource.getClass()))
+                .map(updateResult -> updateResult.getMatchedCount() > 0);
+    }
+
+    /** Stamps the audit fields of the partial, publishes it to the before-save listeners and converts it to a {@code $set}. */
+    private <T extends HasIdAndAuditing> Update stampedUpdate(T partialResource, ContextView ctx, String... fieldsToUnset) {
+        partialResource.setUpdatedAt(Instant.now());
+        partialResource.setModifiedBy(ctx.getOrDefault(GlobalContext.VISITOR_ID, GlobalContext.SYSTEM_USER_ID));
+        applicationEventPublisher.publishEvent(new BeforeSaveEvent<>(partialResource));
+        Update update = convertToUpdate(partialResource);
+        for (String field : fieldsToUnset) {
+            update.unset(field);
+        }
+        return update;
     }
 
     public <T extends HasIdAndAuditing> Mono<Boolean> updatePurely(T partialResource, String id) {
@@ -130,9 +168,14 @@ public class MongoUpsertHelper {
         return upsert(update, criteria, newResource.getClass());
     }
 
+    /**
+     * Applies {@code update} to the first document {@code criteria} matches, or inserts one, and answers whether a document
+     * was written: true for an insert and for a change, false for a match that the update leaves as it was (BF-134: an
+     * insert answered false, since only the modified count was read). The other upsert overloads answer the same.
+     */
     public Mono<Boolean> upsert(Update update, Criteria criteria, Class<?> collection) {
         return reactiveMongoTemplate.upsert(new Query(criteria), update, collection)
-                .map(updateResult -> updateResult.getModifiedCount() > 0);
+                .map(updateResult -> updateResult.getModifiedCount() > 0 || updateResult.getUpsertedId() != null);
     }
 
     @SuppressWarnings("unchecked")

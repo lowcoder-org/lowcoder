@@ -1548,13 +1548,13 @@ async function evalFunctionResult(unevaledValue, context, methods) {
         return new ValueAndMsg("", getErrorMessage(err));
     }
 }
-function string2Fn(unevaledValue, type, methods) {
+function string2Fn(unevaledValue, type, methods, isAsync) {
     if (type) {
         switch (type) {
             case "JSON":
                 return (context) => evalJson(unevaledValue, context);
             case "Function":
-                return (context) => evalFunction(unevaledValue, context, methods);
+                return (context) => evalFunction(unevaledValue, context, methods, isAsync);
         }
     }
     return (context) => evalDefault(unevaledValue, context);
@@ -1578,6 +1578,7 @@ class CodeNode extends AbstractNode {
     type = "input";
     codeType;
     evalWithMethods;
+    isAsync;
     directDepends = new Map();
     constructor(unevaledValue, options) {
         super();
@@ -1585,6 +1586,7 @@ class CodeNode extends AbstractNode {
         this.options = options;
         this.codeType = options?.codeType;
         this.evalWithMethods = options?.evalWithMethods ?? true;
+        this.isAsync = options?.isAsync ?? false;
     }
     // FIXME: optimize later
     convertedValue() {
@@ -1639,7 +1641,7 @@ class CodeNode extends AbstractNode {
             const dependingNodeMap = this.filterDirectDepends(exposingNodes);
             this.directDepends = dependingNodeMap;
             const dependingNodes = mergeNodesWithSameName(dependingNodeMap);
-            const fn = string2Fn(this.unevaledValue, this.codeType, this.evalWithMethods ? methods : {});
+            const fn = string2Fn(this.unevaledValue, this.codeType, this.evalWithMethods ? methods : {}, this.isAsync);
             const evalNode = withFunction(fromRecord(dependingNodes), fn);
             let valueAndMsg = evalNode.evaluate(exposingNodes);
             // log.log("unevaledValue: ", this.unevaledValue, "\ndependingNodes: ", dependingNodes, "\nvalueAndMsg: ", valueAndMsg);

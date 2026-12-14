@@ -8,13 +8,13 @@ import {
   baseSelectRefMethods,
   SelectChildrenMap,
   SelectPropertyView,
-  SelectUIView,
 } from "./selectCompConstants";
 import {
   SelectInputCommonConfig,
   SelectInputInvalidConfig,
   useSelectInputValidate,
 } from "./selectInputConstants";
+import { SingleSelectView } from "./singleSelectView";
 import { useEffect, useRef } from "react";
 import { RecordConstructorToView } from "lowcoder-core";
 import { fixOldInputCompData } from "../textInputComp/textInputConstants";
@@ -40,8 +40,6 @@ let SelectBasicComp = (function () {
     const propsRef = useRef<RecordConstructorToView<typeof childrenMap>>(props);
     propsRef.current = props;
 
-    const valueSet = new Set<any>((props.options as any[]).map((o: any) => o.value)); // Filter illegal default values entered by the user
-
     return props.label({
       required: props.required,
       style: props.style,
@@ -49,9 +47,9 @@ let SelectBasicComp = (function () {
       inputFieldStyle:props.inputFieldStyle,
       childrenInputFieldStyle:props.childrenInputFieldStyle,
       children: (
-        <SelectUIView
+        <SingleSelectView
           {...props}
-          value={valueSet.has(props.value.value) ? props.value.value : undefined}
+          value={props.value.value}
           onChange={handleChange}
           dispatch={dispatch}
         />

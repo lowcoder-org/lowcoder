@@ -61,13 +61,31 @@ const alphaOfRgba = (rgba: string) => {
   return colord(rgba).alpha().toString();
 };
 
+// The pieces of a gradient, kept as source text so that the two patterns below share them.
+const GRADIENT_COLOR = String.raw`(?:#[0-9a-fA-F]{3,6}|rgba?\(\d+,\s*\d+,\s*\d+(?:,\s*\d+(?:\.\d+)?)?\)|[a-zA-Z]+)`;
+const GRADIENT_STOP = GRADIENT_COLOR + String.raw`(?:\s+\d+%?)?`;
+// Stops are told apart by a comma that follows the stop directly or by white space, never by nothing: with a separator that may be empty, `aaaa` reads as
+// one stop or as four, and a long run of letters that fails at the end takes exponential time to refuse.
+const GRADIENT_STOP_SEPARATOR = String.raw`(?:,\s*|\s+)`;
+const GRADIENT_STOPS = `${GRADIENT_STOP}(?:${GRADIENT_STOP_SEPARATOR}${GRADIENT_STOP})*` + String.raw`,?\s*`;
+const LINEAR_GRADIENT_PATTERN = new RegExp(
+  String.raw`^linear-gradient\((?:\d+deg|to\s+(?:top|right|bottom|left)(?:\s+(?:top|right|bottom|left))?)\s*,\s*` + GRADIENT_STOPS + String.raw`\)$`,
+  "i"
+);
+const RADIAL_GRADIENT_PATTERN = new RegExp(
+  String.raw`^radial-gradient\(\s*(?:(?:circle|ellipse)\s*)?,\s*` + GRADIENT_STOPS + String.raw`\)$`,
+  "i"
+);
+
+/**
+ * Whether `color` is a linear or radial gradient of the forms the colour picker writes. The result decides whether a value is
+ * put into CSS as it is, so the patterns accept only: the angle or direction, then stops (a colour, then an optional position)
+ * separated by a comma that follows the stop directly or by white space, then an optional trailing comma. Limit: a gradient whose
+ * stops follow each other with no separator at all (`#fff#000`, `rgb(1,2,3)red`), which an earlier version accepted by accident, is refused.
+ */
 const isValidGradient = (color?: string) => {
   if (!color) return false;
-
-  const linearGradientRegex = /^linear-gradient\((\d+deg|to\s+(top|right|bottom|left)(\s+(top|right|bottom|left))?)\s*,\s*((#[0-9a-fA-F]{3,6}|rgba?\(\d+,\s*\d+,\s*\d+(,\s*\d+(\.\d+)?)?\)|[a-zA-Z]+)(\s+\d+%?)?,?\s*)+\)$/i;
-  const radialGradientRegex = /^radial-gradient\(\s*(circle|ellipse)?\s*,\s*((#[0-9a-fA-F]{3,6}|rgba?\(\d+,\s*\d+,\s*\d+(,\s*\d+(\.\d+)?)?\)|[a-zA-Z]+)(\s+\d+%?)?,?\s*)+\)$/i;
-  
-  return linearGradientRegex.test(color) || radialGradientRegex.test(color);
+  return LINEAR_GRADIENT_PATTERN.test(color) || RADIAL_GRADIENT_PATTERN.test(color);
 }
 
 const isValidColor = (str?: string) => {

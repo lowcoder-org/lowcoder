@@ -1,6 +1,7 @@
 import _ from "lodash";
 import { ConfigToType, DataSourcePlugin } from "lowcoder-sdk/dataSource";
 import { specsToOptions, version2spec } from "../../common/util";
+import { BODY_RESERVED_HEADERS, userHeadersFor } from "../../common/outbound";
 
 const queryConfig = {
   type: "query",
@@ -67,10 +68,12 @@ const huggingFaceInferencePlugin: DataSourcePlugin<ActionConfigType, DataSourceC
     return version2spec(specs, data.specVersion);
   },
   run: async (actionData, dataSourceConfig) => {
+    const own = { Authorization: `Bearer ${dataSourceConfig.token}` };
     const response = await fetch(
       `https://api-inference.huggingface.co/models/${actionData.model}`,
       {
-        headers: { Authorization: `Bearer ${dataSourceConfig.token}` },
+        // the body is a string without a content type: fetch derives one, which a user header must not replace
+        headers: { ...userHeadersFor(Object.keys(own), BODY_RESERVED_HEADERS), ...own },
         method: "POST",
         body: JSON.stringify(actionData.body),
       }

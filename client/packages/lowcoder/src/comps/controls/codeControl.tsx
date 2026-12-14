@@ -73,7 +73,13 @@ interface CodeControlParams<T> extends CodeNodeOptions {
 export function codeControl<
   T extends JSONValue | RegExp | undefined | Function | Record<string, unknown>
 >(transformFn: (value: unknown) => T, codeControlParams?: CodeControlParams<T>) {
-  const { defaultValue, defaultCode, codeType, evalWithMethods = false } = codeControlParams || {};
+  const {
+    defaultValue,
+    defaultCode,
+    codeType,
+    evalWithMethods = false,
+    isAsync = false,
+  } = codeControlParams || {};
   const transform = transformWrapper(transformFn, defaultValue);
 
   class CodeControl extends AbstractComp<T, string, Node<ValueAndMsg<T>>> {
@@ -96,7 +102,7 @@ export function codeControl<
       super(params);
       this.unevaledValue = params.value?.toString() ?? defaultCode ?? "";
       this._node = withFunction(
-        new CodeNode(this.unevaledValue, { codeType, evalWithMethods }),
+        new CodeNode(this.unevaledValue, { codeType, evalWithMethods, isAsync }),
         transform
       );
       this._exposingNode = withFunction(this._node, (x) => x.value);
@@ -205,6 +211,7 @@ export function codeControl<
                         bordered
                         value={this.unevaledValue}
                         codeType={codeType}
+                        isAsync={isAsync}
                         cardTitle={toCardTitle(codeControlParams?.expectedType, this.valueAndMsg.value)}
                         cardContent={cardContent}
                         onChange={this.handleChange}
@@ -520,15 +527,28 @@ export const HeightOrBoolCodeControl = codeControl<string>(
   }
 );
 
-export const FunctionControl = codeControl<CodeFunction>(
-  (value) => {
-    if (typeof value === "function") {
-      return value as CodeFunction;
-    }
-    return () => {};
-  },
-  { codeType: "Function", evalWithMethods: true }
-);
+function toCodeFunction(value: unknown): CodeFunction {
+  if (typeof value === "function") {
+    return value as CodeFunction;
+  }
+  return () => {};
+}
+
+export const FunctionControl = codeControl<CodeFunction>(toCodeFunction, {
+  codeType: "Function",
+  evalWithMethods: true,
+});
+
+/**
+ * FunctionControl whose code may use top-level `await`: it runs as the body of an async function, so
+ * calling the value returns a promise (#1504). For scripts whose caller awaits the result: JavaScript
+ * queries and "Run JavaScript" event handlers.
+ */
+export const AsyncFunctionControl = codeControl<CodeFunction>(toCodeFunction, {
+  codeType: "Function",
+  evalWithMethods: true,
+  isAsync: true,
+});
 
 export const TransformerCodeControl = codeControl<JSONValue>(
   (value) => {

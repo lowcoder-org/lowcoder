@@ -6,6 +6,7 @@ import org.lowcoder.api.application.view.ApplicationPermissionView;
 import org.lowcoder.api.application.view.ApplicationPublishRequest;
 import org.lowcoder.api.application.view.ApplicationView;
 import org.lowcoder.domain.application.model.Application;
+import org.lowcoder.domain.application.model.EditingDslSaveMarker;
 import org.lowcoder.domain.application.model.ApplicationRequestType;
 import org.lowcoder.domain.permission.model.ResourceAction;
 import org.lowcoder.domain.permission.model.ResourcePermission;
@@ -35,7 +36,12 @@ public interface ApplicationApiService {
 
     Mono<Void> updateUserApplicationLastViewTime(String applicationId);
 
-    Mono<ApplicationView> update(String applicationId, Application application, Boolean updateStatus);
+    /**
+     * Updates the application. With a {@code marker} and a DSL in {@code application}, the DSL is written only if no save of
+     * the same editor session with a higher number is held, else the answer is EDITING_DSL_OUTDATED (409); a document gone at
+     * the write is NO_RESOURCE_FOUND. Without a marker, or without a DSL, the write is unconditional.
+     */
+    Mono<ApplicationView> update(String applicationId, Application application, Boolean updateStatus, EditingDslSaveMarker marker);
 
     Mono<ApplicationView> publish(String applicationId, ApplicationPublishRequest applicationPublishRequest);
 

@@ -1,4 +1,5 @@
 import SwaggerClient from "swagger-client";
+import { currentOutbound, withoutReserved } from "../../common/outbound";
 import SwaggerParser from "@apidevtools/swagger-parser";
 import { ConfigToType, DataSourcePlugin } from "lowcoder-sdk/dataSource";
 import { authParamsConfig, MultiOpenApiSpecItem, parseOpenApi, retrieveSpec } from "./parse";
@@ -12,6 +13,7 @@ import {
   isFile,
 } from "./util";
 import { badRequest } from "../../common/error";
+import { secretsOf, upstreamStatusError } from "./upstreamError";
 import { OpenAPI, OpenAPIV2, OpenAPIV3 } from "openapi-types";
 import _ from "lodash";
 import { fetch } from "../../common/fetch";
@@ -108,19 +110,23 @@ export async function runOpenApi(
   const isOas3Spec = isOas3(definition);
   if (serverURL) {
     if (isOas3Spec) {
-      replaceServersUrl(definition as OpenAPIV3.Document, serverURL);
+      definition = replaceServersUrl(definition as OpenAPIV3.Document, serverURL);
     } else {
       const swaggerDoc = definition as OpenAPIV2.Document;
       const { host, pathname, schema } = parseUrl(serverURL);
-      swaggerDoc.host = host || swaggerDoc.host;
-      swaggerDoc.basePath = pathname || swaggerDoc.basePath;
-      swaggerDoc.schemes = [schema];
+      definition = {
+        ...swaggerDoc,
+        host: host || swaggerDoc.host,
+        basePath: pathname || swaggerDoc.basePath,
+        schemes: [schema],
+      };
     }
   }
 
+  const securities = extractSecurityParams(dataSourceConfig, definition);
+
   try {
     const { parameters, requestBody } = normalizeParams(otherActionData, operation, isOas3Spec);
-    let securities = extractSecurityParams(dataSourceConfig, definition);
 
     const response = await SwaggerClient.execute({
       spec: definition,
@@ -147,12 +153,13 @@ export async function runOpenApi(
     });
     return response.body;
   } catch (e: any) {
-    if (e.response?.body) {
-      return e.response.body;
-    }
+    // swagger-client sets `status` for every answer outside 200-299; anything else is not an answer
     if (e.status) {
-      logger.error(`Request failure: ${JSON.stringify(e.response)} ${e.status}`)
-      throw badRequest(`status: ${e.status}`);
+      const outbound = currentOutbound();
+      throw upstreamStatusError(
+        e,
+        secretsOf(securities.authorized, defaultHeaders, outbound?.datasourceHeaders, outbound?.queryHeaders)
+      );
     }
     throw e;
   }
@@ -167,8 +174,11 @@ const openApiPlugin: DataSourcePlugin<ActionDataType, DataSourceDataType> = {
     ...dataSourceConfig,
     extra: async (dataSourceConfig) => {
       // called whenever datasource config opens or changes
-      const { url} = dataSourceConfig;
-      const { spec: specObj} = await retrieveSpec(url);
+      const { url, serverURL } = dataSourceConfig;
+      const { spec: specObj} = await retrieveSpec(url, {
+        apiUrl: serverURL,
+        headers: withoutReserved(currentOutbound()?.datasourceHeaders ?? {}),
+      });
       const extraParams = await authParamsConfig(specObj);
       const spec = JSON.stringify(specObj);
       return {

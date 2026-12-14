@@ -64,7 +64,7 @@ import { selectCompModifierKeyPressed } from "util/keyUtils";
 import { defaultLayout, GridItemComp, GridItemDataType } from "../gridItemComp";
 import { ThemeContext } from "comps/utils/themeContext";
 import { defaultTheme } from "@lowcoder-ee/constants/themeConstants";
-import { ExpandViewContext } from "../tableComp/expansionControl";
+import { ExpandViewContext } from "../tableComp/tableContext";
 
 const childrenMap = {
   layout: valueComp<Layout>({}),
@@ -127,11 +127,6 @@ type ExtraProps = {
   enableGridLines?: boolean;
   horizontalGridCells?: number;
   onRowCountChange?: (rowHeight: number) => void;
-  /**
-   * When a module (CanvasView) is used inside a ListView/Grid, each instance
-   * must not reuse the app-wide canvas id or portals / queries collide.
-   */
-  canvasContainerId?: string;
 };
 
 type DispatchProps = { dispatch: DispatchType };

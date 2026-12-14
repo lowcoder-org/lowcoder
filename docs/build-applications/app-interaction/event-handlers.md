@@ -36,6 +36,23 @@ Trigger the selected query.
 
 To control a component, select a component in the **Component** dropdown list and call one of its methods in the **Method** dropdown list.
 
+### Run JavaScript
+
+Run your own JavaScript code when the event happens.
+
+{% hint style="info" %}
+The code runs as the body of an `async` function, so `await` can be used at the top level, and the handler finishes when the code does:
+
+```javascript
+const data = await query1.run();
+await input1.setValue(data);
+```
+
+`query1.run()` resolves with the data of the query run, so use that value; `query1.data` read afterwards in the same code can still show the value from before the run, because the code sees the values as they were when it started.
+
+Code written as `return (async () => { ... })();`, the form needed in earlier versions, keeps working.
+{% endhint %}
+
 ### Set temporary state
 
 Store data in a temporary state.

@@ -11,7 +11,7 @@ import { getCurrentUser } from "../../redux/selectors/usersSelectors";
 import { normalAppListSelector } from "../../redux/selectors/applicationSelector";
 
 import { useLocation } from "react-router-dom";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import history from "util/history";
 import { trans, languageList } from "../../i18n";
 import { ALL_APPLICATIONS_URL } from "constants/routesURL";
@@ -36,10 +36,12 @@ import {
 import { useDispatch } from "react-redux";
 import { beforeImgUpload, getBase64 } from "util/fileUtils";
 import { updateUserAction, updateUserSuccess } from "redux/reduxActions/userActions";
+import { fetchAllApplications } from "../../redux/reduxActions/applicationActions";
 import { default as Upload, UploadChangeParam } from "antd/es/upload";
 import { USER_HEAD_UPLOAD_URL } from "constants/apiConstants";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 import UserApiKeysCard from './components/UserApiKeysCard';
+import { UI_LANGUAGE_KEY } from "util/uiLanguageStorage";
 
 const { Text, Title, Link } = Typography;
 const { Option } = Select;
@@ -56,12 +58,12 @@ const Breadcrumb = styled(AntdBreadcrumb)`
   font-size: 12px;
 
   li:not(:last-child) {
-    color: #8b8fa3;
+    color: var(--admin-muted);
   }
 
   li:last-child {
     font-weight: 500;
-    color: #222222;
+    color: var(--admin-ink);
   }
 
   li.ant-breadcrumb-separator {
@@ -91,7 +93,7 @@ const StyleProfileContent = styled.div`
     gap: 20px;
 
     .subtitle {
-        color: #8b8fa3;
+        color: var(--admin-muted);
     }
 
     .button-end {
@@ -107,12 +109,12 @@ const StyleProfileContent = styled.div`
 const StyleAvatar = styled(Avatar)`
   position: relative;
   border: 3px solid #eee;
-  color: #fff;
+  color: var(--admin-on-accent);
   display: flex;
   align-items: center;
   justify-content: center;
   font-weight: bold;
-  background: #8050a0;
+  background: var(--admin-accent);
   border-radius: 20px;
   .ant-avatar-string {
     font-size: 2em;
@@ -120,7 +122,7 @@ const StyleAvatar = styled(Avatar)`
 `;
 
 const TextMuted = styled.div`
-    color: "#8b8fa3";
+    color: "var(--admin-muted)";
 `;
 
 const BgSuccess = styled.div`
@@ -156,6 +158,14 @@ export function UserProfileLayout(props: UserProfileLayoutProps) {
   const currentPath = useLocation().pathname;
   const dispatch = useDispatch();
 
+  // The "Info" counts read the redux app list, which no other component on this page fills (its other callers fetch
+  // lazily and only when the list is empty), so fetch it on mount and whenever the workspace changes (D-63).
+  useEffect(() => {
+    if (currentOrgId) {
+      dispatch(fetchAllApplications({}));
+    }
+  }, [currentOrgId, dispatch]);
+
   const handleUploadChange = (info: UploadChangeParam) => {
     if (info.file.status === "done") {
       getBase64(info.file.originFileObj, (imageUrl: string) => {
@@ -172,7 +182,7 @@ export function UserProfileLayout(props: UserProfileLayoutProps) {
     // using localStorage, so that the language is persisted across sessions
     // especially since the translator function is global and outside of a react state
     dispatch(updateUserAction({ uiLanguage: newLanguage }));
-    localStorage.setItem('lowcoder_uiLanguage',newLanguage);
+    localStorage.setItem(UI_LANGUAGE_KEY, newLanguage);
     setTimeout(() => {
       window.location.reload();
     }, 1000);

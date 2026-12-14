@@ -1,5 +1,5 @@
-import { TableComp } from "comps/comps/tableComp/tableComp";
-import { columnsToAntdFormat } from "comps/comps/tableComp/tableUtils";
+import { TableLiteComp as TableComp } from "comps/comps/tableLiteComp/tableComp";
+import { columnsToAntdFormat } from "comps/comps/tableLiteComp/tableUtils";
 import { evalAndReduce } from "comps/utils";
 import { reduceInContext } from "comps/utils/reduceContext";
 import _ from "lodash";
@@ -45,7 +45,6 @@ const expectColumn = (
       comp.children.dynamicColumn.getView(),
       dynamicColumnConfig,
       comp.columnAggrData,
-      comp.children.editModeClicks.getView(),
       onEvent,
     );
     expect(columnViews.length).toBeGreaterThanOrEqual(antdColumns.length);

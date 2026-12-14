@@ -70,13 +70,13 @@
         "/guiStatementDetail/filterBy/0/value" : "java.lang.String"
       },
       "noView" : {
-        "error" : "com.fasterxml.jackson.databind.JsonMappingException: Cannot invoke \"String.trim()\" because \"this.sql\" is null (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
+        "error" : "tools.jackson.databind.DatabindException: Cannot invoke \"String.trim()\" because \"this.sql\" is null\n at [No location information] (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
       },
       "Public" : {
-        "error" : "com.fasterxml.jackson.databind.JsonMappingException: Cannot invoke \"String.trim()\" because \"this.sql\" is null (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
+        "error" : "tools.jackson.databind.DatabindException: Cannot invoke \"String.trim()\" because \"this.sql\" is null\n at [No location information] (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
       },
       "Internal" : {
-        "error" : "com.fasterxml.jackson.databind.JsonMappingException: Cannot invoke \"String.trim()\" because \"this.sql\" is null (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
+        "error" : "tools.jackson.databind.DatabindException: Cannot invoke \"String.trim()\" because \"this.sql\" is null\n at [No location information] (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
       }
     },
     "guiJavaNames" : {
@@ -98,13 +98,13 @@
         "/guiStatementDetail" : "null"
       },
       "noView" : {
-        "error" : "com.fasterxml.jackson.databind.JsonMappingException: Cannot invoke \"String.trim()\" because \"this.sql\" is null (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
+        "error" : "tools.jackson.databind.DatabindException: Cannot invoke \"String.trim()\" because \"this.sql\" is null\n at [No location information] (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
       },
       "Public" : {
-        "error" : "com.fasterxml.jackson.databind.JsonMappingException: Cannot invoke \"String.trim()\" because \"this.sql\" is null (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
+        "error" : "tools.jackson.databind.DatabindException: Cannot invoke \"String.trim()\" because \"this.sql\" is null\n at [No location information] (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
       },
       "Internal" : {
-        "error" : "com.fasterxml.jackson.databind.JsonMappingException: Cannot invoke \"String.trim()\" because \"this.sql\" is null (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
+        "error" : "tools.jackson.databind.DatabindException: Cannot invoke \"String.trim()\" because \"this.sql\" is null\n at [No location information] (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
       }
     },
     "scalarsAsStrings" : {
@@ -148,17 +148,17 @@
         "/guiStatementDetail" : "null"
       },
       "noView" : {
-        "error" : "com.fasterxml.jackson.databind.JsonMappingException: Cannot invoke \"String.trim()\" because \"this.sql\" is null (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
+        "error" : "tools.jackson.databind.DatabindException: Cannot invoke \"String.trim()\" because \"this.sql\" is null\n at [No location information] (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
       },
       "Public" : {
-        "error" : "com.fasterxml.jackson.databind.JsonMappingException: Cannot invoke \"String.trim()\" because \"this.sql\" is null (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
+        "error" : "tools.jackson.databind.DatabindException: Cannot invoke \"String.trim()\" because \"this.sql\" is null\n at [No location information] (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
       },
       "Internal" : {
-        "error" : "com.fasterxml.jackson.databind.JsonMappingException: Cannot invoke \"String.trim()\" because \"this.sql\" is null (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
+        "error" : "tools.jackson.databind.DatabindException: Cannot invoke \"String.trim()\" because \"this.sql\" is null\n at [No location information] (through reference chain: org.lowcoder.plugin.mysql.model.MysqlQueryConfig[\"sql\"])"
       }
     },
     "empty" : {
-      "error" : "java.util.MissingResourceException: Can't find resource for bundle java.util.PropertyResourceBundle, key INTERNAL_SERVER_ERROR"
+      "error" : "org.lowcoder.sdk.exception.PluginException: INVALID_QUERY_SETTINGS MYSQL_QUERY_CONFIG_EMPTY"
     },
     "unknownProperty" : "ignored: binds as form raw"
   }

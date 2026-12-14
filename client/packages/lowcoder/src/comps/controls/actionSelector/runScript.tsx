@@ -2,11 +2,11 @@ import { MultiCompBuilder } from "comps/generators/multi";
 import { getGlobalSettings } from "comps/utils/globalSettings";
 import { trans } from "i18n";
 import { BranchDiv } from "lowcoder-design";
-import { FunctionControl } from "../codeControl";
+import { AsyncFunctionControl } from "../codeControl";
 
 const RunScriptTmpAction = (function () {
   const childrenMap = {
-    script: FunctionControl,
+    script: AsyncFunctionControl,
   };
   return new MultiCompBuilder(childrenMap, () => {
     return () => Promise.resolve(undefined as unknown);

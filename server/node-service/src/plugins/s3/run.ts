@@ -8,15 +8,27 @@ import {
   S3ServiceException,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { ServiceError } from "../../common/error";
+import { withOutboundHeaders } from "../../common/awsOutbound";
+import { badRequest } from "../../common/error";
 import { DataSourceDataType } from "./dataSourceConfig";
 import { S3I18nTranslator } from "./i18n";
 import { ActionDataType } from "./queryConfig";
+import { uploadBytes } from "../../common/base64";
+
+/**
+ * Since the AWS SDK 3.729 the default is to add a CRC32 checksum to every upload and to ask for one on every download
+ * (`x-amz-checksum-crc32`, `x-amz-checksum-mode`), and to send `Expect: 100-continue` no more. S3-compatible servers that predate
+ * those headers (older MinIO, Ceph, some gateways) reject such requests. The data source keeps the requests it sent before the
+ * SDK upgrade: a checksum only where the service requires one.
+ */
+const CHECKSUM_POLICY_WHEN_REQUIRED = "WHEN_REQUIRED";
 
 function getClient(params: DataSourceDataType) {
   return new S3Client({
     region: params.region,
     endpoint: params.endpointUrl || undefined,
+    requestChecksumCalculation: CHECKSUM_POLICY_WHEN_REQUIRED,
+    responseChecksumValidation: CHECKSUM_POLICY_WHEN_REQUIRED,
     credentials: {
       accessKeyId: params.accessKey,
       secretAccessKey: params.secretKey,
@@ -31,16 +43,35 @@ function getBucket(actionConfig: ActionDataType, dataSourceConfig: DataSourceDat
   return "";
 }
 
+/** What `encodeURIComponent` leaves as it is and the SDK still escapes in the path of a request. */
+const AWS_EXTRA_ESCAPES = /[!'()*]/g;
+
+/** The name as the SDK writes it in the path of a request: every `/`-separated segment percent-encoded, the `/` kept. */
+function encodeKeyPath(name: string): string {
+  return name
+    .split("/")
+    .map((segment) => encodeURIComponent(segment).replace(AWS_EXTRA_ESCAPES, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`))
+    .join("/");
+}
+
 function getFileUrl(dataSourceConfig: DataSourceDataType, bucket: string, fileKey?: string) {
   if (!fileKey) {
     return "";
   }
+  const path = `${encodeKeyPath(bucket)}/${encodeKeyPath(fileKey)}`;
   if (dataSourceConfig.endpointUrl) {
-    return `${dataSourceConfig.endpointUrl}/${bucket}/${fileKey}`;
+    return `${dataSourceConfig.endpointUrl}/${path}`;
   }
-  return `https://s3.${dataSourceConfig.region}.amazonaws.com/${bucket}/${fileKey}`;
+  return `https://s3.${dataSourceConfig.region}.amazonaws.com/${path}`;
 }
 
+function requireBucket(bucket: string, i18n: S3I18nTranslator): void {
+  if (!bucket) {
+    throw badRequest(i18n.trans("messages.bucketRequired"));
+  }
+}
+
+/** `client` must not add the user's headers: the browser fetches the URL and cannot send them. */
 async function getFileSignedUrl(bucket: string, fileName: string, client: S3Client) {
   const command = new GetObjectCommand({
     Bucket: bucket,
@@ -51,7 +82,7 @@ async function getFileSignedUrl(bucket: string, fileName: string, client: S3Clie
 
 export async function validateDataSourceConfig(dataSourceConfig: DataSourceDataType) {
   try {
-    const client = getClient(dataSourceConfig);
+    const client = withOutboundHeaders(getClient(dataSourceConfig));
     await client.send(new ListBucketsCommand({}));
     return {
       success: true,
@@ -72,7 +103,8 @@ export default async function run(
   dataSourceConfig: DataSourceDataType,
   i18n: S3I18nTranslator
 ) {
-  const client = getClient(dataSourceConfig);
+  const client = withOutboundHeaders(getClient(dataSourceConfig));
+  const presignClient = getClient(dataSourceConfig);
   const bucket = getBucket(action, dataSourceConfig);
 
   // list buckets
@@ -85,9 +117,7 @@ export default async function run(
 
   // list
   if (action.actionName === "listObjects") {
-    if (!bucket) {
-      throw new ServiceError(i18n.trans("messages.bucketRequired"), 400);
-    }
+    requireBucket(bucket, i18n);
     const res = await client.send(
       new ListObjectsCommand({
         Prefix: action.prefix,
@@ -100,7 +130,7 @@ export default async function run(
     for (const i of res.Contents || []) {
       let signedUrl: string = "";
       if (action.returnSignedUrl && i.Key) {
-        signedUrl = await getFileSignedUrl(bucket, i.Key, client);
+        signedUrl = await getFileSignedUrl(bucket, i.Key, presignClient);
       }
       files.push({
         name: i.Key || "",
@@ -110,11 +140,17 @@ export default async function run(
         url: getFileUrl(dataSourceConfig, bucket, i.Key),
       });
     }
+    for (const { Prefix } of res.CommonPrefixes || []) {
+      if (Prefix) {
+        files.push({ name: Prefix, isFolder: true });
+      }
+    }
     return files;
   }
 
   // read
   if (action.actionName === "readFile") {
+    requireBucket(bucket, i18n);
     const res = await client.send(
       new GetObjectCommand({
         Bucket: bucket,
@@ -132,9 +168,10 @@ export default async function run(
 
   // upload
   if (action.actionName === "uploadData") {
+    requireBucket(bucket, i18n);
     await client.send(
       new PutObjectCommand({
-        Body: Buffer.from(action.data, (action.encoding || "base64") as BufferEncoding),
+        Body: uploadBytes(action.data, action.encoding),
         Bucket: bucket,
         Key: action.fileName,
         ContentType: action.contentType,
@@ -143,7 +180,7 @@ export default async function run(
 
     let signedUrl: string = "";
     if (action.returnSignedUrl) {
-      signedUrl = await getFileSignedUrl(bucket, action.fileName, client);
+      signedUrl = await getFileSignedUrl(bucket, action.fileName, presignClient);
     }
     return {
       fileName: action.fileName,
@@ -153,6 +190,7 @@ export default async function run(
   }
 
   if (action.actionName === "deleteFile") {
+    requireBucket(bucket, i18n);
     await client.send(
       new DeleteObjectCommand({
         Bucket: bucket,

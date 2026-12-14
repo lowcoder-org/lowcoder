@@ -9,16 +9,17 @@ import {
 } from "@aws-sdk/client-lambda";
 import _ from "lodash";
 import { safeJsonParse } from "../../common/util";
+import { withOutboundHeaders } from "../../common/awsOutbound";
 
 function getClient(dataSourceConfig: DataSourceDataType) {
   const { accessKey, secretKey, region } = dataSourceConfig;
-  const client = new LambdaClient({
+  const client = withOutboundHeaders(new LambdaClient({
     credentials: {
       accessKeyId: accessKey,
       secretAccessKey: secretKey,
     },
     region,
-  });
+  }));
   return client;
 }
 
@@ -56,11 +57,7 @@ const lambdaPlugin: DataSourcePlugin<ActionDataType, DataSourceDataType> = {
         new InvokeCommand({
           FunctionName: actionData.functionName,
           InvocationType: actionData.invocationType as InvocationType,
-          Payload: Uint8Array.from(
-            JSON.stringify(actionData.payload || {})
-              .split("")
-              .map((i) => i.charCodeAt(0))
-          ),
+          Payload: Buffer.from(JSON.stringify(actionData.payload || {}), "utf8"),
         })
       );
       if (actionData.invocationType === InvocationType.RequestResponse) {

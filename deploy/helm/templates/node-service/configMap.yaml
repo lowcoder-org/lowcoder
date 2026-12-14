@@ -12,6 +12,7 @@ metadata:
 data:
   LOWCODER_PUID: {{ include "lowcoder.orDefault" (dict "value" .Values.global.config.userId "default" "9001") | quote }}
   LOWCODER_PGID: {{ include "lowcoder.orDefault" (dict "value" .Values.global.config.groupId "default" "9001") | quote }}
+  LOWCODER_MAX_REQUEST_SIZE: {{ include "lowcoder.nodeService.maxRequestSize" . | quote }}
   {{- if .Values.global.config.apiServiceUrl }}
   LOWCODER_API_SERVICE_URL: {{ .Values.global.config.apiServiceUrl | quote }}
   {{- else }}

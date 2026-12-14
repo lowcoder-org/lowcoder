@@ -10,6 +10,8 @@ import {
   LeftCommon,
   LeftOpen,
   ScrollBar,
+  Search,
+  SearchIcon,
   Tooltip,
   UnfoldIcon,
   UnShow,
@@ -25,7 +27,7 @@ import type UIComp from "comps/comps/uiComp";
 import { BottomResTypeEnum } from "types/bottomRes";
 import { getParentNodeKeysByKey, getTreeNodeByKey, safeJSONStringify } from "util/objectUtils";
 import { Tabs, TabTitle } from "components/Tabs";
-import { BackgroundColor, TopHeaderHeight } from "constants/style";
+import { ActiveTextColor, BackgroundColor, TopHeaderHeight } from "constants/style";
 import { trans } from "i18n";
 import { CompTree } from "comps/comps/containerBase";
 import { CompStateIcon } from "./editorConstants";
@@ -35,6 +37,21 @@ import { DataNode, EventDataNode } from "antd/es/tree";
 import { isAggregationApp } from "util/appUtils";
 import { useEditorStore } from "comps/editorStore";
 import Modal from "antd/es/modal/Modal";
+import { SearchWrapper } from "./bottom/BottomSidebar";
+import {
+  filterInfosBySearch,
+  filterTreeBySearch,
+  getExpandableKeys,
+  isLeafInFullTree,
+  LEFT_PANEL_SEARCH_EMPTY_TEST_ID,
+  LEFT_PANEL_SEARCH_INPUT_TEST_ID,
+  LEFT_PANEL_SEARCH_TOGGLE_TEST_ID,
+  LeftPanelTreeNode,
+  nextSearchCollapsedKeys,
+  normalizeLeftPanelSearch,
+  sortBottomResInfos,
+  sortTreeByTitle,
+} from "./leftContentSearch";
 
 const CollapseTitleWrapper = styled.div`
   display: flex;
@@ -247,13 +264,6 @@ enum TreeUIKey {
   Modals = "modals",
 }
 
-type NodeItem = {
-  key: string;
-  title: string;
-  type?: UICompType;
-  children: NodeItem[];
-};
-
 type NodeInfo = {
   key: string;
   show: boolean;
@@ -281,6 +291,48 @@ const LeftContentWrapper = styled.div`
   height: calc(100vh - ${TopHeaderHeight});
 `;
 
+const LEFT_SEARCH_BAR_HEIGHT_PX = 32;
+const LEFT_SEARCH_INPUT_HEIGHT_PX = 28;
+
+const StateContentWrapper = styled.div`
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+`;
+
+const LeftSearchBar = styled.div`
+  height: ${LEFT_SEARCH_BAR_HEIGHT_PX}px;
+  flex-shrink: 0;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+`;
+
+const LeftSearchToggle = styled.button`
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #9195a3;
+  cursor: pointer;
+
+  &:hover {
+    color: ${ActiveTextColor};
+  }
+
+  svg {
+    height: 16px;
+    width: 16px;
+  }
+`;
+
+const LeftSearchEmpty = styled.div`
+  padding: 8px 16px;
+  color: #8b8fa3;
+`;
+
 export const LeftContent = (props: LeftContentProps) => {
   const { uiComp } = props;
   const editorState = useContext(EditorContext);
@@ -288,8 +340,12 @@ export const LeftContent = (props: LeftContentProps) => {
   const selectedBottomResName = useEditorStore((state) => state.selectedBottomResName);
   const [expandedKeys, setExpandedKeys] = useState<Array<React.Key>>([]);
   const [showData, setShowData] = useState<NodeInfo[]>([]);
+  const [isSearchShow, showSearch] = useState(false);
+  const [search, setSearch] = useState("");
+  const [searchCollapsedKeys, setSearchCollapsedKeys] = useState<Array<React.Key>>([]);
+  const isSearching = normalizeLeftPanelSearch(search) !== "";
 
-  const getTree = (tree: CompTree, result: NodeItem[], key?: string) => {
+  const getTree = (tree: CompTree, result: LeftPanelTreeNode[], key?: string) => {
     const { items, children } = tree;
     if (Object.keys(items).length) {
       for (const i in items) {
@@ -306,7 +362,6 @@ export const LeftContent = (props: LeftContentProps) => {
           result.push(info);
         }
       }
-      result = _.sortBy(result, [(x) => x.title]);
     }
     if (Object.keys(children).length) {
       for (const i in children) {
@@ -319,11 +374,12 @@ export const LeftContent = (props: LeftContentProps) => {
   const handleNodeClick = (
     e: React.MouseEvent<HTMLSpanElement, MouseEvent>,
     node: EventDataNode<DataNode>,
-    uiCompInfos: CompInfo[]
+    uiCompInfos: ReadonlyMap<string, CompInfo>,
+    fullParentKeys: ReadonlySet<string>
   ) => {
     uiCollapseClick(node.title + "");
-    const data = uiCompInfos.find((item) => item.name === node.title);
-    if (!node.children?.length && data && Object.keys(data.data)?.length && node.selected) {
+    const data = uiCompInfos.get(node.title as string);
+    if (isLeafInFullTree(fullParentKeys, node.key) && data && Object.keys(data.data)?.length && node.selected) {
       // leaf and selected node, toggle showData
       const index = showData.findIndex((item) => item.key === node.key);
       let newData: NodeInfo[] = [];
@@ -367,9 +423,9 @@ export const LeftContent = (props: LeftContentProps) => {
     [editorState]
   );
 
-  const getTreeNode = (node: NodeItem, uiCompInfos: CompInfo[]) => {
+  const getTreeNode = (node: LeftPanelTreeNode, uiCompInfos: ReadonlyMap<string, CompInfo>) => {
     const info = showData.find((item) => item.key === node.key);
-    const data = uiCompInfos.find((item) => item.name === node.title);
+    const data = uiCompInfos.get(node.title as string);
 
     const prepareData = (data: Record<string, any>, desc?: Record<string, ReactNode>) => {
       return (
@@ -479,17 +535,56 @@ export const LeftContent = (props: LeftContentProps) => {
   };
   
 
+  // Cached on the editor state alone: the sorted trees, the sorted bottom resources and the name -> CompInfo map.
+  // Cached on the editor state and the selection (not on the search text): the selected key and its ancestor keys per tree.
+  // A keystroke still re-runs filterTreeBySearch, getExpandableKeys and the tree render over the visible nodes.
+  const componentTree = useMemo(
+    () =>
+      isAggregationApp(editorState.getAppType())
+        ? []
+        : sortTreeByTitle(getTree(editorState.getUIComp().getTree(), [])),
+    [editorState]
+  );
+  const modalTree = useMemo(
+    () =>
+      isAggregationApp(editorState.getAppType())
+        ? []
+        : sortTreeByTitle(getTree(editorState.getHooksComp().getUITree(), [])),
+    [editorState]
+  );
+  const sortedBottomResInfos = useMemo(
+    () => sortBottomResInfos(editorState.bottomResComInfoList()),
+    [editorState]
+  );
+  const uiCompInfos = useMemo(() => {
+    const byName = new Map<string, CompInfo>();
+    editorState.uiCompInfoList().forEach((info) => {
+      if (!byName.has(info.name)) {
+        byName.set(info.name, info);
+      }
+    });
+    return byName;
+  }, [editorState]);
+  const selection = useMemo(() => {
+    if (selectedCompNames.size !== 1) {
+      return undefined;
+    }
+    const key = Object.keys(editorState.selectedComps(selectedCompNames))[0];
+    return {
+      key,
+      parentKeys: {
+        [TreeUIKey.Components]: getParentNodeKeysByKey(componentTree, key),
+        [TreeUIKey.Modals]: getParentNodeKeysByKey(modalTree, key),
+      },
+    };
+  }, [editorState, selectedCompNames, componentTree, modalTree]);
+
   const getTreeUI = (type: TreeUIKey) => {
-    const uiCompInfos = _.sortBy(editorState.uiCompInfoList(), [(x) => x.name]);
-    const tree =
-      type === TreeUIKey.Components
-        ? editorState.getUIComp().getTree()
-        : editorState.getHooksComp().getUITree();
-    const explorerData: NodeItem[] = getTree(tree, []);
+    const explorerData = type === TreeUIKey.Components ? componentTree : modalTree;
     let selectedKeys = [];
-    if (selectedCompNames.size === 1) {
-      const key = Object.keys(editorState.selectedComps(selectedCompNames))[0];
-      const parentKeys = getParentNodeKeysByKey(explorerData, key);
+    if (selection) {
+      const { key } = selection;
+      const parentKeys = selection.parentKeys[type];
       if (parentKeys && parentKeys.length) {
         let needSet = false;
         parentKeys.forEach((key) => {
@@ -502,9 +597,16 @@ export const LeftContent = (props: LeftContentProps) => {
       selectedKeys.push(key);
     }
 
+    const visibleData = filterTreeBySearch(explorerData, search);
+    if (isSearching && !visibleData.length) {
+      return;
+    }
+    const fullParentKeys = new Set(getExpandableKeys(explorerData));
+    const searchExpandableKeys = getExpandableKeys(visibleData);
+
     return (
       <DirectoryTreeStyle
-        treeData={explorerData}
+        treeData={visibleData}
         checkable={false}
         selectable={false}
         icon={(props: any) => props.type && (
@@ -515,11 +617,15 @@ export const LeftContent = (props: LeftContentProps) => {
         switcherIcon={(props: any) =>
           props.expanded ? <FoldedIcon /> : <UnfoldIcon />
         }
-        expandedKeys={expandedKeys}
-        onExpand={(keys) => setExpandedKeys(keys)}
-        onClick={(e, node) => handleNodeClick(e, node, uiCompInfos)}
+        expandedKeys={isSearching ? _.difference(searchExpandableKeys, searchCollapsedKeys) : expandedKeys}
+        onExpand={(keys) =>
+          isSearching
+            ? setSearchCollapsedKeys(nextSearchCollapsedKeys(searchCollapsedKeys, searchExpandableKeys, keys))
+            : setExpandedKeys(keys)
+        }
+        onClick={(e, node) => handleNodeClick(e, node, uiCompInfos, fullParentKeys)}
         selectedKeys={selectedKeys}
-        titleRender={(nodeData) => getTreeNode(nodeData as NodeItem, uiCompInfos)}
+        titleRender={(nodeData) => getTreeNode(nodeData as LeftPanelTreeNode, uiCompInfos)}
       />
     );
   };
@@ -529,18 +635,40 @@ export const LeftContent = (props: LeftContentProps) => {
       return;
     }
     return getTreeUI(TreeUIKey.Components);
-  }, [editorState, uiCollapseClick, expandedKeys, showData]);
+  }, [
+    editorState,
+    uiCollapseClick,
+    expandedKeys,
+    showData,
+    componentTree,
+    selection,
+    search,
+    searchCollapsedKeys,
+  ]);
 
   const modalsCollapse = useMemo(() => {
     if (isAggregationApp(editorState.getAppType())) {
       return;
     }
     return getTreeUI(TreeUIKey.Modals);
-  }, [editorState, uiCollapseClick, expandedKeys, showData]);
+  }, [
+    editorState,
+    uiCollapseClick,
+    expandedKeys,
+    showData,
+    modalTree,
+    selection,
+    search,
+    searchCollapsedKeys,
+  ]);
+
+  const visibleBottomResInfos = useMemo(
+    () => filterInfosBySearch(sortedBottomResInfos, search),
+    [sortedBottomResInfos, search]
+  );
 
   const bottomResCollapse = useMemo(() => {
-    return editorState
-      .bottomResComInfoList()
+    return visibleBottomResInfos
       .map((item) => (
         <CollapseView
           key={item.name}
@@ -551,7 +679,7 @@ export const LeftContent = (props: LeftContentProps) => {
           onClick={() => handleBottomResItemClick(item.type as BottomResTypeEnum, item.name)}
         />
       ));
-  }, [editorState, selectedBottomResName, handleBottomResItemClick]);
+  }, [visibleBottomResInfos, selectedBottomResName, handleBottomResItemClick]);
 
   const hookCompsCollapse = useMemo(() => {
     return _.sortBy(
@@ -570,23 +698,70 @@ export const LeftContent = (props: LeftContentProps) => {
   }, [editorState]);
 
   const moduleLayoutComp = uiComp.getModuleLayoutComp();
+  const hasComponents = !isSearching || !!uiCollapse;
+  const hasModals = !isSearching || !!modalsCollapse;
+  const hasQueries = !isSearching || visibleBottomResInfos.length > 0;
   const stateContent = (
-    <ScrollBar>
-      <div style={{ paddingBottom: 80 }}>
-        <BaseSection name={trans("leftPanel.components")} width={288} noMargin>
-          <span className={leftCompListClassName}>{uiCollapse}</span>
-        </BaseSection>
-        <BaseSection name={trans("leftPanel.modals")} width={288} noMargin>
-          <span>{modalsCollapse}</span>
-        </BaseSection>
-        <BaseSection name={trans("leftPanel.queries")} width={288} noMargin>
-          <span>{bottomResCollapse}</span>
-        </BaseSection>
-        <BaseSection name={trans("leftPanel.globals")} width={288} noMargin>
-          <span>{hookCompsCollapse}</span>
-        </BaseSection>
-      </div>
-    </ScrollBar>
+    <StateContentWrapper>
+      <LeftSearchBar>
+        <LeftSearchToggle
+          type="button"
+          aria-label={trans("search")}
+          aria-expanded={isSearchShow}
+          data-testid={LEFT_PANEL_SEARCH_TOGGLE_TEST_ID}
+          onClick={() => {
+            showSearch(!isSearchShow);
+            setSearch("");
+            setSearchCollapsedKeys([]);
+          }}
+        >
+          <SearchIcon />
+        </LeftSearchToggle>
+      </LeftSearchBar>
+      {isSearchShow && (
+        <SearchWrapper>
+          <Search
+            autoFocus
+            allowClear
+            value={search}
+            placeholder={trans("search")}
+            data-testid={LEFT_PANEL_SEARCH_INPUT_TEST_ID}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setSearchCollapsedKeys([]);
+            }}
+            style={{ marginTop: 0, height: LEFT_SEARCH_INPUT_HEIGHT_PX }}
+          />
+        </SearchWrapper>
+      )}
+      <ScrollBar>
+        <div style={{ paddingBottom: 80 }}>
+          {hasComponents && (
+            <BaseSection name={trans("leftPanel.components")} width={288} noMargin>
+              <span className={leftCompListClassName}>{uiCollapse}</span>
+            </BaseSection>
+          )}
+          {hasModals && (
+            <BaseSection name={trans("leftPanel.modals")} width={288} noMargin>
+              <span>{modalsCollapse}</span>
+            </BaseSection>
+          )}
+          {hasQueries && (
+            <BaseSection name={trans("leftPanel.queries")} width={288} noMargin>
+              <span>{bottomResCollapse}</span>
+            </BaseSection>
+          )}
+          {isSearching && !hasComponents && !hasModals && !hasQueries && (
+            <LeftSearchEmpty data-testid={LEFT_PANEL_SEARCH_EMPTY_TEST_ID}>
+              {trans("leftPanel.searchNoResults", { search })}
+            </LeftSearchEmpty>
+          )}
+          <BaseSection name={trans("leftPanel.globals")} width={288} noMargin>
+            <span>{hookCompsCollapse}</span>
+          </BaseSection>
+        </div>
+      </ScrollBar>
+    </StateContentWrapper>
   );
 
   if (!moduleLayoutComp) {

@@ -33,12 +33,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
+import org.lowcoder.sdk.plugin.common.sql.JsonSafeIntegers;
 import org.apache.commons.lang3.StringUtils;
 import org.lowcoder.sdk.models.DatasourceStructure;
 import org.lowcoder.sdk.models.DatasourceStructure.Table;
 import org.postgresql.util.PGobject;
-
-import com.fasterxml.jackson.core.JsonProcessingException;
 
 @SuppressWarnings({"SqlNoDataSourceInspection", "SqlDialectInspection"})
 public class PostgresResultParser {
@@ -173,7 +172,7 @@ public class PostgresResultParser {
         }
     }
 
-    public static List<Map<String, Object>> parseRows(ResultSet resultSet) throws SQLException, JsonProcessingException {
+    public static List<Map<String, Object>> parseRows(ResultSet resultSet) throws SQLException {
         ResultSetMetaData metaData = resultSet.getMetaData();
         int columnCount = metaData.getColumnCount();
         List<Map<String, Object>> result = new ArrayList<>();
@@ -186,7 +185,7 @@ public class PostgresResultParser {
 
 
     private static Map<String, Object> parseRowValue(ResultSet resultSet, ResultSetMetaData metaData, int colCount)
-            throws SQLException, JsonProcessingException {
+            throws SQLException {
         Map<String, Object> row = new LinkedHashMap<>(colCount);
         for (int i = 1; i <= colCount; i++) {
             final String typeName = metaData.getColumnTypeName(i);
@@ -197,7 +196,7 @@ public class PostgresResultParser {
         return row;
     }
 
-    private static Object parseValue(ResultSet resultSet, int i, String typeName) throws SQLException, JsonProcessingException {
+    private static Object parseValue(ResultSet resultSet, int i, String typeName) throws SQLException {
         if (resultSet.getObject(i) == null) {
             return null;
         }
@@ -224,7 +223,7 @@ public class PostgresResultParser {
             return resultSet.getObject(i).toString();
         }
         if (typeName.startsWith("_")) {
-            return resultSet.getArray(i).getArray();
+            return JsonSafeIntegers.toJsonSafe(resultSet.getArray(i).getArray());
         }
         if (JSON_TYPE_NAME.equalsIgnoreCase(typeName)
                 || JSONB_TYPE_NAME.equalsIgnoreCase(typeName)) {
@@ -243,6 +242,6 @@ public class PostgresResultParser {
         if (value instanceof PGobject pgObject) {
             return pgObject.getValue();
         }
-        return value;
+        return JsonSafeIntegers.toJsonSafe(value);
     }
 }

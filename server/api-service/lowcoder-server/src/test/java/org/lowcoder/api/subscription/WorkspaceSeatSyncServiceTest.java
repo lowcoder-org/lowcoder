@@ -1,6 +1,7 @@
 package org.lowcoder.api.subscription;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lowcoder.api.home.SessionUserService;
@@ -13,6 +14,7 @@ import org.springframework.data.redis.core.ReactiveRedisTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import java.time.Duration;
 import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -29,7 +31,7 @@ class WorkspaceSeatSyncServiceTest {
         service = spy(new WorkspaceSeatSyncService(sessions, seats, redis, config, "server-only-test-token", "https://flow.lowcoder.cloud/webhook/secure/sync-workspace-seats"));
         when(sessions.getVisitorOrgMember()).thenReturn(Mono.just(new OrgMember("workspace", "user", MemberRole.ADMIN, "normal", 0)));
         when(config.deployment().ofString("id", "").get()).thenReturn("host");
-        when(redis.opsForValue().setIfAbsent(anyString(), anyString(), any())).thenReturn(Mono.just(true));
+        when(redis.opsForValue().setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(Mono.just(true));
         when(redis.execute(any(), anyList(), anyList())).thenReturn(Flux.just(1L));
         when(seats.count("workspace")).thenReturn(Mono.just(3));
     }
@@ -39,12 +41,12 @@ class WorkspaceSeatSyncServiceTest {
             Map<String, Object> snapshot = call.getArgument(0);
             assertEquals("host", snapshot.get("hostId"));
             assertEquals(3, snapshot.get("quantity"));
-            return Mono.just(new ObjectMapper().valueToTree(Map.of("success", true, "quantity", 3,
+            return Mono.just(JsonMapper.builderWithJackson2Defaults().build().valueToTree(Map.of("success", true, "quantity", 3,
                     "requestId", snapshot.get("requestId"))));
         }).when(service).send(anyMap());
         String response = new ApiFlowController(service).flow(new FlowRequest(WorkspaceSeatSyncService.FLOW_PATH,
                 "post", Map.of("orgId", "workspace", "quantity", 0, "hostId", "foreign"),
-                Map.of("Lowcoder-Seat-Sync-Token", "browser-forgery"), 1, 5)).block();
+                Map.of("Lowcoder-Seat-Sync-Token", "browser-forgery"), 1, 3)).block();
         assertTrue(response.contains("\"quantity\":3"));
         verify(redis).execute(any(), anyList(), anyList());
     }
@@ -75,7 +77,7 @@ class WorkspaceSeatSyncServiceTest {
     }
 
     @Test void overlappingClientRequestDoesNotReachStripe() {
-        when(redis.opsForValue().setIfAbsent(anyString(), anyString(), any())).thenReturn(Mono.just(false));
+        when(redis.opsForValue().setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(Mono.just(false));
         assertThrows(ResponseStatusException.class, () -> service.synchronize("workspace").block());
         verify(service, never()).send(anyMap());
     }
@@ -87,7 +89,7 @@ class WorkspaceSeatSyncServiceTest {
     }
 
     @Test void mismatchedConfirmationIsNotReportedAsSuccess() {
-        doReturn(Mono.just(new ObjectMapper().valueToTree(Map.of("success", true, "quantity", 3, "requestId", "wrong"))))
+        doReturn(Mono.just(JsonMapper.builderWithJackson2Defaults().build().valueToTree(Map.of("success", true, "quantity", 3, "requestId", "wrong"))))
                 .when(service).send(anyMap());
         assertThrows(IllegalStateException.class, () -> service.synchronize("workspace").block());
         verify(redis, never()).execute(any(), anyList(), anyList());

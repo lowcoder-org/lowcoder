@@ -4,7 +4,7 @@ import { OpenAPIV3, OpenAPI } from "openapi-types";
 import { ConfigToType, DataSourcePlugin } from "lowcoder-sdk/dataSource";
 import { runOpenApi } from "../openApi";
 import { defaultParseOpenApiOptions, parseOpenApi, ParseOpenApiOptions } from "../openApi/parse";
-import { readYaml, specsToOptions, version2spec } from "../../common/util";
+import { readYaml, specsToOptions, stripTrailingSlashes, version2spec } from "../../common/util";
 
 const spec_1_1_0 = readYaml(path.join(__dirname, "./openapi_1_1_0.yml"));
 const spec_1_1_1 = readYaml(path.join(__dirname, "./openapi_1_1_1.yml"));
@@ -15,13 +15,11 @@ const specs = {
 }
 
 export function prepareServerUrl(url: string) {
-  if (/\/api\/v[12]$/.test(url)) {
-    return url;
+  const trimmed = stripTrailingSlashes(url);
+  if (/\/api\/v[12]$/.test(trimmed)) {
+    return trimmed;
   }
-  if (!url.endsWith("/")) {
-    url += "/";
-  }
-  return url + "api/v1";
+  return `${trimmed}/api/v1`;
 }
 
 const dataSourceConfig = {

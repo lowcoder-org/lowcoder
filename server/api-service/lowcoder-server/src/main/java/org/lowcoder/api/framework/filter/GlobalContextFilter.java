@@ -10,6 +10,7 @@ import org.lowcoder.infra.serverlog.ServerLog;
 import org.lowcoder.infra.serverlog.ServerLogService;
 import org.lowcoder.infra.util.NetworkUtils;
 import org.lowcoder.sdk.util.CookieHelper;
+import org.lowcoder.sdk.util.HttpHeaderMaps;
 import org.lowcoder.sdk.util.UriUtils;
 import org.springframework.context.i18n.LocaleContext;
 import org.springframework.core.Ordered;
@@ -33,7 +34,6 @@ import static org.lowcoder.api.framework.filter.FilterOrder.GLOBAL_CONTEXT;
 import static org.lowcoder.sdk.constants.Authentication.isAnonymousUser;
 import static org.lowcoder.sdk.constants.GlobalContext.*;
 import static org.lowcoder.sdk.util.IDUtils.generate;
-import static org.springframework.http.HttpHeaders.writableHttpHeaders;
 
 @Component
 @RequiredArgsConstructor
@@ -98,7 +98,8 @@ public class GlobalContextFilter implements WebFilter, Ordered {
                 .collect(toMap(v -> v.getKey().substring((MDC_HEADER_PREFIX.length())), Map.Entry::getValue));
         contextMap.put(VISITOR_ID, visitorId);
         contextMap.put(CLIENT_IP, NetworkUtils.getRemoteIp(serverWebExchange));
-        contextMap.put(REQUEST_ID_LOG, getOrCreateRequestId(request));
+        String requestId = getOrCreateRequestId(request);
+        contextMap.put(REQUEST_ID_LOG, requestId);
         contextMap.put(REQUEST_PATH, request.getPath().pathWithinApplication().value());
         contextMap.put(REQUEST, request);
         contextMap.put(REQUEST_METHOD, ofNullable(request.getMethod()).map(HttpMethod::name).orElse(""));
@@ -111,19 +112,15 @@ public class GlobalContextFilter implements WebFilter, Ordered {
         contextMap.put(DOMAIN, UriUtils.getRefererDomainFromRequest(serverWebExchange));
 
         //Analytics related fields
-        MultiValueMap<String, String> headers = writableHttpHeaders(request.getHeaders());
+        MultiValueMap<String, String> headers = HttpHeaderMaps.copyOf(request.getHeaders());
         headers.remove("Cookie");
+        headers.addIfAbsent(REQUEST_ID_HEADER, requestId);
         contextMap.put(HEADERS, headers);
         return contextMap;
     }
 
-    @SuppressWarnings("ConstantConditions")
     private String getOrCreateRequestId(final ServerHttpRequest request) {
-        if (!request.getHeaders().containsKey(REQUEST_ID_HEADER)) {
-            request.mutate().header(REQUEST_ID_HEADER, generate()).build();
-        }
-
-        return request.getHeaders().get(REQUEST_ID_HEADER).get(0);
+        return ofNullable(request.getHeaders().getFirst(REQUEST_ID_HEADER)).orElseGet(() -> generate());
     }
 
     @Override

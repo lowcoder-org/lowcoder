@@ -7,6 +7,7 @@ import org.lowcoder.api.framework.view.PageResponseView;
 import org.lowcoder.api.framework.view.ResponseView;
 import org.lowcoder.api.util.BusinessEventPublisher;
 import org.lowcoder.api.util.GidService;
+import org.lowcoder.api.util.Pagination;
 import org.lowcoder.domain.application.model.ApplicationType;
 import org.lowcoder.domain.folder.model.Folder;
 import org.lowcoder.domain.folder.model.FolderElement;
@@ -30,6 +31,8 @@ import static org.lowcoder.sdk.util.ExceptionUtils.ofError;
 @RestController
 public class FolderController implements FolderEndpoints 
 {
+
+    private static final String INVALID_PARAMETER_KEY = "INVALID_PARAMETER";
 
     private final FolderService folderService;
     private final FolderApiService folderApiService;
@@ -78,14 +81,19 @@ public class FolderController implements FolderEndpoints
                                                  @RequestParam(required = false) String name,
                                                  @RequestParam(required = false) String category,
                                                  @RequestParam(required = false, defaultValue = "1") Integer pageNum,
-                                                 @RequestParam(required = false, defaultValue = "0") Integer pageSize) {
+                                                 @RequestParam(required = false, defaultValue = "0") Integer pageSize,
+                                                 @RequestParam(value = AppListSort.SORT_BY_PARAMETER, required = false) String sortBy,
+                                                 @RequestParam(value = AppListSort.SORT_ORDER_PARAMETER, required = false) String sortOrder) {
+        String invalidSort = AppListSort.invalidParameter(sortBy, sortOrder);
+        if (invalidSort != null) {
+            return ofError(INVALID_PARAMETER, INVALID_PARAMETER_KEY, invalidSort);
+        }
+        AppListSort sort = AppListSort.of(sortBy, sortOrder);
         return gidService.convertFolderIdToObjectId(folderId).flatMap(optionalObjectId -> {
             String objectId = optionalObjectId.orElse(null);
-            var flux = folderApiService.getElements(optionalObjectId.orElse(null), applicationType, name, category).cache();
+            var flux = folderApiService.getElements(objectId, applicationType, name, category, sort).cache();
             var countMono = flux.count();
-            var flux1 = flux.skip((long) (pageNum - 1) * pageSize);
-            if (pageSize > 0) flux1 = flux1.take(pageSize);
-            return flux1.collectList()
+            return Pagination.pageOf(flux, pageNum, pageSize).collectList()
                     .delayUntil(__ -> folderApiService.upsertLastViewTime(objectId))
                     .zipWith(countMono)
                     .map(tuple -> PageResponseView.success(tuple.getT1(), pageNum, pageSize, Math.toIntExact(tuple.getT2())));

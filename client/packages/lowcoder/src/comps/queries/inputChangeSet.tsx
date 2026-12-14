@@ -6,6 +6,15 @@ import { list } from "../generators/list";
 import { buildQueryCommand } from "./queryCompUtils";
 import { ChangeSetTypeDropdown } from "./sqlQuery/changeSetComp";
 
+/**
+ * The field name of one change-set row. React keeps the same input when the query panel switches between queries, so it
+ * follows the value it is given (an initial value alone would leave the previous query's field in it) and hands every
+ * change on at once: the design system's input otherwise delays changes, and for a moment ignores a new value.
+ */
+export function ChangeSetFieldInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return <Input value={value} debounce={0} allowClear autoComplete="off" placeholder={"field"} onChange={(e) => onChange(e.target.value)} />;
+}
+
 const SingleField = class extends buildQueryCommand({
   column: valueComp<string>(""),
   value: ParamsJsonControl,
@@ -14,12 +23,9 @@ const SingleField = class extends buildQueryCommand({
     return (
       <div style={{ display: "flex", flexGrow: 1, gap: "8px" }}>
         <div style={{ width: "184px", flexGrow: 1 }}>
-          <Input
-            defaultValue={this.children.column.getView()}
-            allowClear
-            autoComplete="off"
-            placeholder={"field"}
-            onChange={(e) => this.dispatch(this.changeChildAction("column", e.target.value))}
+          <ChangeSetFieldInput
+            value={this.children.column.getView()}
+            onChange={(column) => this.dispatch(this.changeChildAction("column", column))}
           />
         </div>
         <div style={{ width: "232px", flexGrow: 1 }}>

@@ -40,6 +40,7 @@ import { JSONValue } from "util/jsonTypes";
 import { ControlNodeCompBuilder } from "comps/generators/controlCompBuilder";
 import { defaultTheme } from "@lowcoder-ee/constants/themeConstants";
 import type { CheckboxChangeEvent } from 'antd/es/checkbox';
+import { userSelectableColumns } from "./columnSelection";
 
 type ToolbarRowType = ConstructorToView<typeof TableToolbarComp>;
 
@@ -688,7 +689,8 @@ const ColumnSetting = memo(function ColumnSetting(props: {
   columns: Array<ColumnCompType>;
   setVisible: (v: boolean) => void;
 }) {
-  const { columns, setVisible } = props;
+  const { setVisible } = props;
+  const columns = useMemo(() => userSelectableColumns(props.columns), [props.columns]);
 
   // Memoize checked states for all columns
   const checkedStates = useMemo(() => columns.map((c) => !c.getView().tempHide), [columns]);

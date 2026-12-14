@@ -3,6 +3,8 @@ package org.lowcoder.api.contract.endpoint;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lowcoder.api.application.ApplicationApiService;
 import org.lowcoder.api.application.ApplicationController;
 import org.lowcoder.api.application.ApplicationEndpoints;
@@ -35,9 +37,15 @@ import org.lowcoder.domain.application.model.ApplicationRequestType;
 import org.lowcoder.domain.application.model.ApplicationStatus;
 import org.lowcoder.domain.application.model.ApplicationType;
 import org.lowcoder.domain.application.model.ApplicationVersion;
+import org.lowcoder.domain.application.model.EditingDslSaveMarker;
 import org.lowcoder.domain.application.service.ApplicationRecordService;
 import org.lowcoder.domain.permission.model.ResourceRole;
+import org.lowcoder.infra.constant.NewUrl;
+import org.lowcoder.infra.constant.Url;
+import org.lowcoder.sdk.config.JsonViews;
 import org.lowcoder.sdk.contract.CanonicalJson;
+import org.lowcoder.sdk.exception.BizError;
+import org.lowcoder.sdk.exception.BizException;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.mockito.stubbing.Answer;
@@ -52,9 +60,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 
 /**
  * Codec-level tests of the 26 {@link ApplicationEndpoints} (docs/API_PAYLOAD_TEST_PLAN.md §5.2, task T2.1), through
@@ -95,6 +105,10 @@ class ApplicationEndpointsContractTest {
     /** {@code getGroupsOrMembersWithoutPermissions}'s defaults ({@code ApplicationEndpoints}). */
     static final int DEFAULT_PAGE_NUM = 1;
     static final int DEFAULT_PAGE_SIZE = 1000;
+    /** BF-153: a page before the first, and a negative page size (no limit, as 0). */
+    static final int ZERO_PAGE_NUM = 0;
+    static final int NEGATIVE_PAGE_SIZE = -2;
+    static final String ILLEGAL_PAGE_NUMBER = "ILLEGAL_PAGE_NUMBER";
     /** The keys and type names {@code ApplicationApiServiceImpl#getGroupsOrMembersWithoutPermissions} builds. */
     static final String ENTRY_TYPE = "type";
     static final String ENTRY_DATA = "data";
@@ -103,6 +117,13 @@ class ApplicationEndpointsContractTest {
     /** Matches {@code GroupView.groupName} ignoring case, and not {@code OrgMemberView.name}. */
     static final String GROUP_SEARCH = "groupview.GROUPNAME";
     static final String TRUE = "true";
+    /** The save order query parameters of the editor's save and a valid value of each. */
+    static final String SESSION_PARAM = "editingDslSession";
+    static final String SEQUENCE_PARAM = "editingDslSequence";
+    static final String SAVE_SESSION = "0b6c1f3e-9d2a-4c57-8e41-7a5d3f9b2c10";
+    static final String SAVE_SEQUENCE = "5";
+    /** NEW-4: the message key of the editing view's refusal of a user outside the application's org. */
+    static final String INSUFFICIENT_PERMISSION_KEY = "INSUFFICIENT_PERMISSION";
     /** The business events are fire-and-forget {@code Mono<Void>}s; their mock completes empty. */
     static final Answer<Object> EMPTY_MONO = invocation -> invocation.getMethod().getReturnType() == Mono.class
             ? Mono.empty() : Mockito.RETURNS_DEFAULTS.answer(invocation);
@@ -120,7 +141,6 @@ class ApplicationEndpointsContractTest {
         applicationRecordService = builder.mock(ApplicationRecordService.class);
         GidService gidService = builder.mock(GidService.class);
         Mockito.when(gidService.convertApplicationIdToObjectId(anyString())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
-        Mockito.when(gidService.convertLibraryQueryIdToObjectId(anyString())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
         builder.singleton("businessEventPublisher", Mockito.mock(BusinessEventPublisher.class, EMPTY_MONO));
         Mockito.when(applicationApiService.updateUserApplicationLastViewTime(anyString())).thenReturn(Mono.empty());
     }
@@ -201,6 +221,53 @@ class ApplicationEndpointsContractTest {
         }
     }
 
+    /**
+     * NEW-4 regression pin: the editing view's refusal (the answer the fixed permission check now gives a creator outside
+     * the org) is 403 NO_PERMISSION_TO_REQUEST_APP on both mounts, and no last-view time is written. Limits: the service is
+     * mocked, so this pins the serialisation only; the real permission path is shown by the NEW-4 tests of
+     * {@code ApplicationApiServiceIntegrationTest} and the handler tests. The request is built by hand because
+     * {@code EndpointContract.exchange} calls only the shortest mount, so it does not count toward {@code assertComplete}
+     * (the {@code getEditingApplication} test above exercises that row). It passes before the fix as well.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {NewUrl.APPLICATION_URL, Url.APPLICATION_URL})
+    void getEditingApplication_permissionRefusalNEW4_is403OnBothMounts(String mount) {
+        Mockito.when(applicationApiService.getEditingApplication(eq(APPLICATION_ID), isNull()))
+                .thenReturn(Mono.error(new BizException(BizError.NO_PERMISSION_TO_REQUEST_APP, INSUFFICIENT_PERMISSION_KEY)));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = client.web().get().uri(mount + "/" + APPLICATION_ID).exchange().expectBody().returnResult();
+            EndpointContract.assertBizError(result, BizError.NO_PERMISSION_TO_REQUEST_APP, INSUFFICIENT_PERMISSION_KEY);
+        }
+        Mockito.verify(applicationApiService, Mockito.never()).updateUserApplicationLastViewTime(anyString());
+        System.out.println("[ApplicationEndpointsContractTest] NEW-4 GET " + mount + "/{id} refused -> 403 "
+                + BizError.NO_PERMISSION_TO_REQUEST_APP + " " + INSUFFICIENT_PERMISSION_KEY);
+    }
+
+    /**
+     * NEW-4 regression pin: recycle, restore, delete and update read the editing view first
+     * ({@code getEditingApplication(appId, true)}), so its refusal answers 403 and the operation is never called. The fix
+     * makes that refusal reach a creator outside the org, who used to pass it and then get 401 NOT_AUTHORIZED from the
+     * operation's own check. Mocked service: this pins the controller's preflight, not the permission path. It passes
+     * before the fix as well.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"recycle", "restore", "delete", "update"})
+    void preflightRefusalNEW4_stopsTheOperation(String method) {
+        Mockito.when(applicationApiService.getEditingApplication(APPLICATION_ID, Boolean.TRUE))
+                .thenReturn(Mono.error(new BizException(BizError.NO_PERMISSION_TO_REQUEST_APP, INSUFFICIENT_PERMISSION_KEY)));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = "update".equals(method)
+                    ? CONTRACT.exchange(client, method, Map.of("updateStatus", TRUE), EndpointContract.d1(Application.class), APPLICATION_ID)
+                    : CONTRACT.exchange(client, method, Map.of(), null, APPLICATION_ID);
+            EndpointContract.assertBizError(result, BizError.NO_PERMISSION_TO_REQUEST_APP, INSUFFICIENT_PERMISSION_KEY);
+        }
+        Mockito.verify(applicationApiService, Mockito.never()).recycle(anyString());
+        Mockito.verify(applicationApiService, Mockito.never()).restore(anyString());
+        Mockito.verify(applicationApiService, Mockito.never()).delete(anyString());
+        Mockito.verify(applicationApiService, Mockito.never()).update(anyString(), any(), any(), any());
+        System.out.println("[ApplicationEndpointsContractTest] NEW-4 " + method + " with a refused preflight -> 403, operation not called");
+    }
+
     @Test
     void getPublishedApplication() {
         assertPublishedView("getPublishedApplication", ApplicationRequestType.PUBLIC_TO_ALL, Map.of("withDeleted", TRUE), Boolean.TRUE);
@@ -219,15 +286,56 @@ class ApplicationEndpointsContractTest {
     @Test
     void update() {
         stubOriginalView();
-        Mockito.when(applicationApiService.update(eq(APPLICATION_ID), any(), eq(Boolean.TRUE))).thenReturn(Mono.just(ApplicationSamples.applicationView()));
+        Mockito.when(applicationApiService.update(eq(APPLICATION_ID), any(), eq(Boolean.TRUE), any())).thenReturn(Mono.just(ApplicationSamples.applicationView()));
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "update", Map.of("updateStatus", TRUE),
                     EndpointContract.d1(Application.class), APPLICATION_ID);
             EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(EndpointContract.s1(ApplicationView.class)));
             ArgumentCaptor<Application> application = ArgumentCaptor.forClass(Application.class);
-            Mockito.verify(applicationApiService).update(eq(APPLICATION_ID), application.capture(), eq(Boolean.TRUE));
+            Mockito.verify(applicationApiService).update(eq(APPLICATION_ID), application.capture(), eq(Boolean.TRUE), isNull());
             PayloadAssertions.assertBindsTo(PayloadSamples.of(Application.class), application.getValue());
         }
+    }
+
+    /** Both save order parameters reach the service as one parsed marker, and the request still answers its view. */
+    @Test
+    void update_withASaveMarker() {
+        stubOriginalView();
+        Mockito.when(applicationApiService.update(eq(APPLICATION_ID), any(), any(), any())).thenReturn(Mono.just(ApplicationSamples.applicationView()));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "update",
+                    Map.of(SESSION_PARAM, SAVE_SESSION, SEQUENCE_PARAM, SAVE_SEQUENCE), EndpointContract.d1(Application.class), APPLICATION_ID);
+            EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(EndpointContract.s1(ApplicationView.class)));
+            ArgumentCaptor<EditingDslSaveMarker> marker = ArgumentCaptor.forClass(EditingDslSaveMarker.class);
+            Mockito.verify(applicationApiService).update(eq(APPLICATION_ID), any(), any(), marker.capture());
+            System.out.println("[ApplicationEndpointsContractTest] save marker reached the service: " + marker.getValue());
+            assertThat(marker.getValue()).isEqualTo(new EditingDslSaveMarker(SAVE_SESSION, Long.parseLong(SAVE_SEQUENCE)));
+        }
+    }
+
+    /**
+     * A save marker that is not both parameters, valid: HTTP 400 with code 5311 (not the 500 of a request parameter that fails
+     * conversion), nothing written, whatever the body.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"sessionOnly", "sequenceOnly", "bothEmpty", "sequenceNotANumber", "sequenceNegative"})
+    void update_withAnInvalidSaveMarker(String kind) {
+        stubOriginalView();
+        Map<String, String> query = switch (kind) {
+            case "sessionOnly" -> Map.of(SESSION_PARAM, SAVE_SESSION);
+            case "sequenceOnly" -> Map.of(SEQUENCE_PARAM, SAVE_SEQUENCE);
+            case "bothEmpty" -> Map.of(SESSION_PARAM, "", SEQUENCE_PARAM, "");
+            case "sequenceNotANumber" -> Map.of(SESSION_PARAM, SAVE_SESSION, SEQUENCE_PARAM, "abc");
+            case "sequenceNegative" -> Map.of(SESSION_PARAM, SAVE_SESSION, SEQUENCE_PARAM, "-1");
+            default -> throw new IllegalArgumentException(kind);
+        };
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "update", query, EndpointContract.d1(Application.class), APPLICATION_ID);
+            System.out.println("[ApplicationEndpointsContractTest] save marker " + kind + " " + query + " -> " + result.getStatus().value());
+            assertThat(result.getStatus().value()).as("not the 500 of a failed parameter conversion").isEqualTo(HttpStatus.BAD_REQUEST.value());
+            EndpointContract.assertBizError(result, BizError.EDITING_DSL_SAVE_MARKER_INVALID, "EDITING_DSL_SAVE_MARKER_INVALID");
+        }
+        Mockito.verify(applicationApiService, Mockito.never()).update(anyString(), any(), any(), any());
     }
 
     /** With a body and a latest record: the body is passed on as it is; the record's patch version is incremented. */
@@ -289,14 +397,15 @@ class ApplicationEndpointsContractTest {
         }
     }
 
-    /** {@code @JsonView(Public)}: the body is the {@code S1Public} golden, without the auth configs' secrets. */
+    /** {@code @JsonView(Public)}: the body is the {@code Public} output of the sample, which equals its S1 golden since the
+     * organization carries no auth configs (D-14). */
     @Test
     void getUserHomePage() {
         Mockito.when(userHomeApiService.getUserHomePageView(ApplicationType.APPLICATION)).thenReturn(Mono.just(ApplicationSamples.userHomepageView()));
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getUserHomePage", Map.of("applicationType", APPLICATION_TYPE), null);
             EndpointContract.assertResponse(result, HttpStatus.OK,
-                    EndpointContract.success(EndpointContract.fixture(UserHomepageView.class, "S1Public")));
+                    EndpointContract.success(EndpointContract.s1(UserHomepageView.class, JsonViews.Public.class)));
         }
     }
 
@@ -313,6 +422,30 @@ class ApplicationEndpointsContractTest {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getApplications", query, null);
             EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.page(
                     EndpointContract.array(EndpointContract.s1(ApplicationInfoView.class)), PAGE_NUM, PAGE_SIZE, 3));
+        }
+    }
+
+    /** BF-153: page 0 is the parameter error {@code Pagination.check()} gives, where the negative skip count was a raw 500 (code 5000). */
+    @Test
+    void getApplicationsWithPageNumZeroBF153() {
+        Mockito.when(userHomeApiService.getAllAuthorisedApplications4CurrentOrgMember(null, null, true, null, null))
+                .thenReturn(Flux.just(ApplicationSamples.applicationInfoView(), ApplicationSamples.applicationInfoView()));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getApplications", query("pageNum", ZERO_PAGE_NUM), null);
+            EndpointContract.assertBizError(result, BizError.INVALID_PARAMETER, ILLEGAL_PAGE_NUMBER, ZERO_PAGE_NUM);
+        }
+    }
+
+    /** BF-153: a negative page size on page 2 takes every application, as 0 does, where the negative skip count was a raw 500. */
+    @Test
+    void getApplicationsWithANegativePageSizeOnPageTwoBF153() {
+        Mockito.when(userHomeApiService.getAllAuthorisedApplications4CurrentOrgMember(null, null, true, null, null))
+                .thenReturn(Flux.just(ApplicationSamples.applicationInfoView(), ApplicationSamples.applicationInfoView()));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getApplications",
+                    query("pageNum", PAGE_NUM, "pageSize", NEGATIVE_PAGE_SIZE), null);
+            EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.page(EndpointContract.array(
+                    EndpointContract.s1(ApplicationInfoView.class), EndpointContract.s1(ApplicationInfoView.class)), PAGE_NUM, NEGATIVE_PAGE_SIZE, 2));
         }
     }
 

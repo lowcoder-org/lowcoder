@@ -1,8 +1,13 @@
 package org.lowcoder.domain.plugin.client;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.apache.commons.codec.binary.Hex;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.lowcoder.domain.encryption.EncryptionServiceImpl;
 import org.lowcoder.domain.plugin.client.dto.GetPluginDynamicConfigRequestDTO;
@@ -20,6 +25,7 @@ import org.lowcoder.sdk.contract.RecordingHttpServer;
 import org.lowcoder.sdk.contract.RecordingHttpServer.Request;
 import org.lowcoder.sdk.contract.RecordingHttpServer.Response;
 import org.lowcoder.sdk.contract.RepresentativeInput;
+import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.encrypt.Encryptors;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -45,9 +51,10 @@ import java.util.function.Function;
  *       dynamic-config {@code List<Object>}, the plugin definitions, the {@code QueryExecutionResult} as a §4.6 producer
  *       report ({@link QueryResults#report}), and the {@code DatasourceTestResult} ({@link FieldTree}).</li>
  * </ul>
- * {@code runPluginQuery} is sent plain and encrypted; its encrypted body is written by the client's bare
- * {@code new ObjectMapper()} (E11, O10), the plain one by the client codecs, and a {@code queryDsl} holding an
- * {@link Instant} pins how each treats a {@code java.time} value. Pinned in {@value #REPORT}.
+ * {@code runPluginQuery} is sent plain and encrypted; its encrypted body is written by the client's own
+ * {@code OBJECT_MAPPER} (Jackson 2 defaults), the plain one by the client codecs, and a {@code queryDsl} holding an
+ * {@link Instant} pins how each treats a {@code java.time} value: both write it as the epoch-seconds number, where
+ * Jackson 2 without its time module failed the call. Pinned in {@value #REPORT}.
  *
  * <p>Limits: the node service is a recording stand-in answering fixed bodies; the {@code Accept-Language} header is
  * empty, as no request is in the reactor context; the body of {@code runPluginQuery} is a {@code Map.of}, whose member
@@ -66,6 +73,7 @@ class DatasourcePluginClientContractTest {
     static final String NODE_PASSWORD = "nodePassword";
     static final String NODE_SALT = "nodeSalt";
     static final String PLUGIN = "contractPlugin";
+    static final String SECRET_MARKER = "s3cret-for-log";
     static final String REQUEST_KEY = "request";
     static final String DECRYPTED_KEY = "decrypted";
     static final String RESULT_KEY = "result";
@@ -91,15 +99,13 @@ class DatasourcePluginClientContractTest {
 
     @BoundarySites({
             "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#<file>#import#1",
-            "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.OBJECT_MAPPER#new ObjectMapper#1",
-            "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.getPluginDynamicConfig#bodyValue#1",
+            "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.OBJECT_MAPPER#JsonMapper.builder#1",
             "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.getPluginDynamicConfig#bodyToMono#1",
             "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.getDatasourcePluginDefinitions#bodyToMono#1",
-            "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.executeQuery#writeValueAsString#1",
-            "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.executeQuery#bodyValue#1",
+            "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.nodeServiceJson#writeValue#1",
             "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.executeQuery#bodyToMono#1",
             "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.executeQuery#bodyToMono#2",
-            "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.test#bodyValue#1",
+            "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/PayloadLogging.java#PayloadLogging.withoutPayloadLogging#BodyInserters.fromValue#1",
             "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.test#bodyToMono#1",
             "lowcoder-domain/src/main/java/org/lowcoder/domain/plugin/client/DatasourcePluginClient.java#DatasourcePluginClient.test#bodyToMono#2"})
     @Test
@@ -127,6 +133,40 @@ class DatasourcePluginClientContractTest {
         String actual = ConfigBinding.write(report);
         System.out.println("[DatasourcePluginClientContractTest] " + SERVERS.size() + " node-service variants\n" + actual);
         GOLDEN.assertJson(REPORT, actual);
+    }
+
+    /**
+     * A non-2xx answer of the node service is logged with the status and what identifies each request, never with
+     * the datasource configuration (which holds the credentials the user typed), and a line break in a value stays on one line.
+     */
+    @Test
+    void aFailedDynamicConfigCallLogsNoDatasourceConfigAndKeepsOneLine() {
+        Logger clientLogger = (Logger) LoggerFactory.getLogger(DatasourcePluginClient.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        clientLogger.addAppender(logs);
+        try {
+            Map<String, Object> config = new LinkedHashMap<>();
+            config.put("password", SECRET_MARKER);
+            List<GetPluginDynamicConfigRequestDTO> requests = List.of(GetPluginDynamicConfigRequestDTO.builder()
+                    .dataSourceId("ds1").pluginName("forged\nplugin").path("tables").dataSourceConfig(config).build());
+
+            Assertions.assertThrows(RuntimeException.class, () -> client(SERVERS.get("failing"), false).getPluginDynamicConfig(requests).block(TIMEOUT));
+
+            List<String> errors = logs.list.stream().filter(event -> event.getLevel() == Level.ERROR)
+                    .map(ILoggingEvent::getFormattedMessage).toList();
+            errors.forEach(message -> System.out.println("[DatasourcePluginClientContractTest] ERROR " + message.replace(SECRET_MARKER, "<<SECRET>>")
+                    + (message.contains(SECRET_MARKER) ? "  [contains the secret]" : "")));
+            Assertions.assertEquals(1, errors.size(), "one error line for the failed call");
+            String message = errors.get(0);
+            Assertions.assertFalse(message.contains(SECRET_MARKER), "the datasource configuration must not reach the log");
+            Assertions.assertTrue(message.contains(String.valueOf(SERVER_ERROR)), "the status is logged");
+            Assertions.assertTrue(message.contains("forged_plugin"), "the plugin name is logged on one line");
+            Assertions.assertFalse(message.contains("\n"), "no line break from a request value");
+        } finally {
+            clientLogger.detachAppender(logs);
+            logs.stop();
+        }
     }
 
     /** The request the server received for one call (none for a call that sent nothing) and what the call returned. */
@@ -157,7 +197,7 @@ class DatasourcePluginClientContractTest {
             report.putAll(encrypted ? Map.of(RecordingHttpServer.CONTENT_TYPE_KEY, request.header(RecordingHttpServer.CONTENT_TYPE))
                     : request.jsonBodyReport());
             if (encrypted) {
-                report.put(DECRYPTED_KEY, new com.fasterxml.jackson.databind.util.RawValue(
+                report.put(DECRYPTED_KEY, new tools.jackson.databind.util.RawValue(
                         Encryptors.text(NODE_PASSWORD, Hex.encodeHexString(NODE_SALT.getBytes(StandardCharsets.UTF_8))).decrypt(request.bodyText())));
             }
         }

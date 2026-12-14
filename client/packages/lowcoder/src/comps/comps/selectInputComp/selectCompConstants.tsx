@@ -60,6 +60,7 @@ import { blurMethod, focusMethod } from "comps/utils/methodUtils";
 import { useEditorStore } from "comps/editorStore";
 import { styleControl } from "comps/controls/styleControl";
 import SupaDemoDisplay from "comps/utils/supademoDisplay";
+import type { CustomSelectOption } from "./customSelectOptions";
 
 export const getStyle = (
   style:
@@ -256,6 +257,10 @@ export const SelectUIView = (
   props: RecordConstructorToView<typeof SelectChildrenMap> & {
     mode?: "multiple" | "tags";
     value: any;
+    /** Called when the option list opens and closes. */
+    onOpenChange?: (open: boolean) => void;
+    /** Options listed before the component's own ones. */
+    extraOptions?: CustomSelectOption[];
     style: SelectStyleType | MultiSelectStyleType;
     childrenInputFieldStyle: ChildrenMultiSelectStyleType;
     inputFieldStyle: SelectStyleType;
@@ -292,6 +297,7 @@ export const SelectUIView = (
     }}
     menuItemSelectedIcon={props.mode ? <MultiselectTagIcon title="" /> : ""}
     onChange={props.onChange}
+    onOpenChange={props.onOpenChange}
     onFocus={() => props.onEvent("focus")}
     onBlur={() => props.onEvent("blur")}
     onSearch={
@@ -302,6 +308,13 @@ export const SelectUIView = (
         : undefined
     }
   >
+    {props.extraOptions?.map((option) => (
+      <Select.Option value={option.value} label={option.label} key={option.value}>
+        <Wrapper className="option-label">
+          <span>{option.label}</span>
+        </Wrapper>
+      </Select.Option>
+    ))}
     {props.options
       .filter((option) => option.value !== undefined && !option.hidden)
       .map((option) => (
@@ -349,7 +362,7 @@ export const SelectPropertyView = (
     {["logic", "both"].includes(editorModeStatus) && (
       <>
         <>
-          <SelectInputValidationSection {...children} />
+          <SelectInputValidationSection {...children} showCustomTags />
           <FormDataPropertyView {...children} />
         </>
         <Section name={sectionNames.interaction}>

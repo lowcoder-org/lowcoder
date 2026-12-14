@@ -3,7 +3,8 @@
     "host": "smtp.example.com",
     "port": 587,
     "username": "mailer@example.com",
-    "password": "pw"
+    "password": "pw",
+    "tlsMode": "SSL_TLS"
   },
   "scalarsAsStrings": {
     "host": "smtp.example.com",

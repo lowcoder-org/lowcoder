@@ -246,6 +246,7 @@ export const ReduxActionErrorTypes = {
   FETCH_APP_SNAPSHOT_DSL_ERROR: "FETCH_APP_SNAPSHOT_DSL_ERROR",
 
   FETCH_DATASOURCE_ERROR: "FETCH_DATASOURCE_ERROR",
+  FETCH_DATASOURCE_BY_APP_ERROR: "FETCH_DATASOURCE_BY_APP_ERROR",
 };
 
 export type ReduxActionType = typeof ReduxActionTypes[keyof typeof ReduxActionTypes];

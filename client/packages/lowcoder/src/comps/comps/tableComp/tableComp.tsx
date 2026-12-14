@@ -1,6 +1,7 @@
 import { tableDataRowExample } from "comps/comps/tableComp/column/tableColumnListComp";
 import { getPageSize } from "comps/comps/tableComp/paginationControl";
-import { EMPTY_ROW_KEY, TableCompView } from "comps/comps/tableComp/tableCompView";
+import { TableCompView } from "comps/comps/tableComp/tableCompView";
+import { EMPTY_ROW_KEY } from "comps/comps/tableComp/tableConstants";
 import { TableFilter } from "comps/comps/tableComp/tableToolbarComp";
 import {
   applyHeaderFilters,

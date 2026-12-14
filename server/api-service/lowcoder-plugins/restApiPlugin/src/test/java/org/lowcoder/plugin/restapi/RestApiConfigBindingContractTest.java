@@ -21,7 +21,7 @@ public class RestApiConfigBindingContractTest {
 
     @BoundarySites({
             "lowcoder-plugins/restApiPlugin/src/main/java/org/lowcoder/plugin/restapi/model/RestApiQueryConfig.java#RestApiQueryConfig.from#toJson#1",
-            "lowcoder-plugins/restApiPlugin/src/main/java/org/lowcoder/plugin/restapi/model/RestApiQueryConfig.java#RestApiQueryConfig.from#fromJson#1"})
+            "lowcoder-plugins/restApiPlugin/src/main/java/org/lowcoder/plugin/restapi/model/RestApiQueryConfig.java#RestApiQueryConfig.from#fromJsonQuietly#1"})
     @Test
     public void queryConfig() {
         ConfigBinding.assertBinding(GOLDEN, "config-binding/RestApiQueryConfig.input.json", "config-binding/RestApiQueryConfig.json",

@@ -2,6 +2,7 @@
 import { resolveParsedValue } from "./fileComp";
 import mime from "mime";
 const { readFile } = require("node:fs/promises");
+const { join } = require("node:path");
 
 global.TextDecoder = require("util").TextDecoder;
 
@@ -90,7 +91,9 @@ function toArrayBuffer(buf: Buffer) {
   return ab;
 }
 
-function getFile(path: string) {
+/** `name` is a file next to this test, so the test reads the same files from any working directory. */
+function getFile(name: string) {
+  const path = join(__dirname, name);
   return readFile(path).then((b: Buffer) => ({
     originFileObj: {
       arrayBuffer: () => new Promise((resolve) => resolve(toArrayBuffer(b))),
@@ -101,11 +104,11 @@ function getFile(path: string) {
 
 test("test resolveParsedValue", async () => {
   const files = await Promise.all([
-    getFile("packages/lowcoder/src/comps/comps/fileComp/fileComp.test.csv"),
-    getFile("packages/lowcoder/src/comps/comps/fileComp/fileComp.test.json"),
-    getFile("packages/lowcoder/src/comps/comps/fileComp/fileComp.test.png"),
-    getFile("packages/lowcoder/src/comps/comps/fileComp/fileComp.test.txt"),
-    getFile("packages/lowcoder/src/comps/comps/fileComp/fileComp.test.xlsx"),
+    getFile("fileComp.test.csv"),
+    getFile("fileComp.test.json"),
+    getFile("fileComp.test.png"),
+    getFile("fileComp.test.txt"),
+    getFile("fileComp.test.xlsx"),
   ]);
   const parsedValue = await resolveParsedValue(files as any);
   expect(parsedValue[0]).toMatchObject(expectParseValue);

@@ -2,6 +2,11 @@ package org.lowcoder.api.application;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.lowcoder.domain.application.model.ApplicationVersion;
+import org.mockito.ArgumentCaptor;
 import org.lowcoder.api.application.ApplicationEndpoints.*;
 import org.lowcoder.api.application.view.*;
 import org.lowcoder.api.framework.view.ResponseView;
@@ -12,6 +17,9 @@ import org.lowcoder.api.util.GidService;
 import org.lowcoder.domain.application.model.Application;
 import org.lowcoder.domain.application.model.ApplicationRequestType;
 import org.lowcoder.domain.application.model.ApplicationStatus;
+import org.lowcoder.domain.application.model.EditingDslSaveMarker;
+import org.lowcoder.sdk.exception.BizError;
+import org.lowcoder.sdk.exception.BizException;
 import org.lowcoder.domain.application.service.ApplicationRecordService;
 import org.lowcoder.domain.permission.model.ResourceRole;
 import org.mockito.Mockito;
@@ -23,6 +31,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.when;
 
@@ -38,6 +47,8 @@ class ApplicationEndpointsTest {
     private static final String TEST_APPLICATION_ID = "test-app-id";
     private static final String TEST_ORGANIZATION_ID = "test-org-id";
     private static final String TEST_TEMPLATE_ID = "template-123";
+    private static final String SAVE_SESSION = "0b6c1f3e-9d2a-4c57-8e41-7a5d3f9b2c10";
+    private static final long SAVE_SEQUENCE = 5L;
 
     @BeforeEach
     void setUp() {
@@ -58,10 +69,6 @@ class ApplicationEndpointsTest {
         
         // Mock gidService to return the same ID that was passed to it
         when(gidService.convertApplicationIdToObjectId(any())).thenAnswer(invocation -> {
-            String appId = invocation.getArgument(0);
-            return Mono.just(appId);
-        });
-        when(gidService.convertLibraryQueryIdToObjectId(any())).thenAnswer(invocation -> {
             String appId = invocation.getArgument(0);
             return Mono.just(appId);
         });
@@ -1043,10 +1050,10 @@ class ApplicationEndpointsTest {
         Application mockApplication = createMockApplication();
         when(applicationApiService.getEditingApplication(TEST_APPLICATION_ID, true))
                 .thenReturn(Mono.just(mockApplicationView));
-        when(applicationApiService.update(TEST_APPLICATION_ID, mockApplication, null))
+        when(applicationApiService.update(TEST_APPLICATION_ID, mockApplication, null, null))
                 .thenReturn(Mono.just(mockApplicationView));
 
-        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, null);
+        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, null, null, null);
 
         StepVerifier.create(result)
                 .expectNextMatches(response -> {
@@ -1065,11 +1072,11 @@ class ApplicationEndpointsTest {
         Application mockApplication = createMockApplication();
         when(applicationApiService.getEditingApplication(TEST_APPLICATION_ID, true))
                 .thenReturn(Mono.just(mockApplicationView));
-        when(applicationApiService.update(TEST_APPLICATION_ID, mockApplication, true))
+        when(applicationApiService.update(TEST_APPLICATION_ID, mockApplication, true, null))
                 .thenReturn(Mono.just(mockApplicationView));
 
         // Test the controller method directly
-        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, true);
+        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, true, null, null);
 
         // Verify the result
         StepVerifier.create(result)
@@ -1082,6 +1089,40 @@ class ApplicationEndpointsTest {
                 .verifyComplete();
     }
 
+    /** Both save order parameters reach the service as one marker; neither as null; one alone is refused before the service. */
+    @Test
+    void update_passesTheParsedSaveMarker() {
+        ApplicationView mockApplicationView = createMockApplicationView();
+        Application mockApplication = createMockApplication();
+        when(applicationApiService.getEditingApplication(TEST_APPLICATION_ID, true))
+                .thenReturn(Mono.just(mockApplicationView));
+        when(applicationApiService.update(eq(TEST_APPLICATION_ID), eq(mockApplication), any(), any()))
+                .thenReturn(Mono.just(mockApplicationView));
+        EditingDslSaveMarker expected = new EditingDslSaveMarker(SAVE_SESSION, SAVE_SEQUENCE);
+
+        StepVerifier.create(controller.update(TEST_APPLICATION_ID, mockApplication, null, SAVE_SESSION, Long.toString(SAVE_SEQUENCE)))
+                .expectNextCount(1).verifyComplete();
+        Mockito.verify(applicationApiService).update(TEST_APPLICATION_ID, mockApplication, null, expected);
+        System.out.println("[ApplicationEndpointsTest] both parameters -> marker " + expected);
+
+        StepVerifier.create(controller.update(TEST_APPLICATION_ID, mockApplication, null, null, null))
+                .expectNextCount(1).verifyComplete();
+        Mockito.verify(applicationApiService).update(TEST_APPLICATION_ID, mockApplication, null, null);
+        System.out.println("[ApplicationEndpointsTest] no parameters -> null marker");
+
+        Mockito.clearInvocations(applicationApiService);
+        when(applicationApiService.getEditingApplication(TEST_APPLICATION_ID, true))
+                .thenReturn(Mono.just(mockApplicationView));
+        StepVerifier.create(controller.update(TEST_APPLICATION_ID, mockApplication, null, SAVE_SESSION, null))
+                .expectErrorSatisfies(error -> {
+                    System.out.println("[ApplicationEndpointsTest] session alone -> " + error);
+                    assertThat(error).isInstanceOfSatisfying(BizException.class,
+                            biz -> assertThat(biz.getError()).isEqualTo(BizError.EDITING_DSL_SAVE_MARKER_INVALID));
+                })
+                .verify();
+        Mockito.verify(applicationApiService, Mockito.never()).update(anyString(), any(), any(), any());
+    }
+
     @Test
     void testUpdate_serviceError() {
         // Mock service error
@@ -1090,7 +1131,7 @@ class ApplicationEndpointsTest {
                 .thenReturn(Mono.error(new RuntimeException("Application not found")));
 
         // Test the controller method directly
-        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, null);
+        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, null, null, null);
 
         // Verify the error is propagated
         StepVerifier.create(result)
@@ -1105,11 +1146,11 @@ class ApplicationEndpointsTest {
         Application mockApplication = createMockApplication();
         when(applicationApiService.getEditingApplication(TEST_APPLICATION_ID, true))
                 .thenReturn(Mono.just(mockApplicationView));
-        when(applicationApiService.update(TEST_APPLICATION_ID, mockApplication, null))
+        when(applicationApiService.update(TEST_APPLICATION_ID, mockApplication, null, null))
                 .thenReturn(Mono.error(new RuntimeException("Update operation failed")));
 
         // Test the controller method directly
-        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, null);
+        Mono<ResponseView<ApplicationView>> result = controller.update(TEST_APPLICATION_ID, mockApplication, null, null, null);
 
         // Verify the error is propagated
         StepVerifier.create(result)
@@ -1174,6 +1215,84 @@ class ApplicationEndpointsTest {
         StepVerifier.create(result)
                 .expectError(RuntimeException.class)
                 .verify();
+    }
+
+    /**
+     * The version tag of a publish without a request body is the latest stored tag with its patch part increased, or 1.0.0
+     * when there is none or it is not three numbers. A tag is stored as the publisher sent it, so a part too long for an
+     * int ({@code 1.0.99999999999}) must not make every later publish of the application fail with a NumberFormatException
+     * (HTTP 500); it counts as "not three numbers", like any other tag that does not match.
+     */
+    @ParameterizedTest(name = "latest tag [{0}] -> published tag [{1}]")
+    @CsvSource(value = {
+            "1.2.3,1.2.4",
+            "1.2.999999999,1.2.1000000000",
+            "1.0.99999999999,1.0.0",
+            "1.0.2147483648,1.0.0",
+            "99999999999.0.0,1.0.0",
+            "1.0,1.0.0",
+            "release,1.0.0"})
+    void testPublish_withoutRequest_newTagFollowsTheLatestStoredTag(String latestTag, String expectedTag) {
+        when(applicationRecordService.getLatestRecordByApplicationId(TEST_APPLICATION_ID))
+                .thenReturn(Mono.just(ApplicationVersion.builder().tag(latestTag).build()));
+        ArgumentCaptor<ApplicationPublishRequest> published = ArgumentCaptor.forClass(ApplicationPublishRequest.class);
+        ApplicationView publishedView = createMockApplicationView();
+        when(applicationApiService.publish(eq(TEST_APPLICATION_ID), published.capture()))
+                .thenReturn(Mono.just(publishedView));
+
+        StepVerifier.create(controller.publish(TEST_APPLICATION_ID, null))
+                .assertNext(response -> org.junit.jupiter.api.Assertions.assertTrue(response.isSuccess()))
+                .verifyComplete();
+
+        System.out.println("[ApplicationEndpointsTest] latest tag " + latestTag + " -> published tag " + published.getValue().tag());
+        org.junit.jupiter.api.Assertions.assertEquals(expectedTag, published.getValue().tag());
+    }
+
+    /** The object id a gid or slug of the application resolves to. */
+    private static final String RESOLVED_APPLICATION_ID = "65f1a2b3c4d5e6f708192a3b";
+    /** A gid (has a hyphen) of the same application. */
+    private static final String APPLICATION_GID = "0b8e4c1e-2f5a-4c7e-9f61-1d2c3b4a5f60";
+    /** A slug of the same application. */
+    private static final String APPLICATION_SLUG = "salesboard";
+    /** The latest stored tag of the application, and the tag a publish counts on from it. */
+    private static final String LATEST_TAG = "1.2.3";
+    private static final String NEXT_TAG = "1.2.4";
+
+    /** Versions are stored under the object id: a publish addressed by gid or slug must count on from that application's latest tag. */
+    private ArgumentCaptor<ApplicationPublishRequest> stubPublishByKey(String key) {
+        when(gidService.convertApplicationIdToObjectId(key)).thenReturn(Mono.just(RESOLVED_APPLICATION_ID));
+        when(applicationRecordService.getLatestRecordByApplicationId(RESOLVED_APPLICATION_ID))
+                .thenReturn(Mono.just(ApplicationVersion.builder().tag(LATEST_TAG).build()));
+        when(applicationRecordService.getLatestRecordByApplicationId(key)).thenReturn(Mono.empty());
+        ApplicationView view = createMockApplicationView();
+        ArgumentCaptor<ApplicationPublishRequest> published = ArgumentCaptor.forClass(ApplicationPublishRequest.class);
+        when(applicationApiService.publish(eq(RESOLVED_APPLICATION_ID), published.capture())).thenReturn(Mono.just(view));
+        return published;
+    }
+
+    @ParameterizedTest(name = "key {0}")
+    @ValueSource(strings = {APPLICATION_GID, APPLICATION_SLUG})
+    void testPublish_withoutRequest_byGidOrSlug_countsOnTheResolvedApplicationsLatestTag(String key) {
+        ArgumentCaptor<ApplicationPublishRequest> published = stubPublishByKey(key);
+
+        StepVerifier.create(controller.publish(key, null)).expectNextCount(1).verifyComplete();
+
+        System.out.println("[ApplicationEndpointsTest] key " + key + " -> published tag " + published.getValue().tag());
+        org.junit.jupiter.api.Assertions.assertEquals(NEXT_TAG, published.getValue().tag());
+        Mockito.verify(businessEventPublisher).publishApplicationVersionChangeEvent(RESOLVED_APPLICATION_ID, NEXT_TAG);
+        Mockito.verify(applicationRecordService, Mockito.never()).getLatestRecordByApplicationId(key);
+    }
+
+    @Test
+    void testPublish_withRequest_byGid_firesTheVersionChangeForTheResolvedNextTag() {
+        ArgumentCaptor<ApplicationPublishRequest> published = stubPublishByKey(APPLICATION_GID);
+        ApplicationPublishRequest request = new ApplicationPublishRequest("msg", NEXT_TAG);
+
+        StepVerifier.create(controller.publish(APPLICATION_GID, request)).expectNextCount(1).verifyComplete();
+
+        System.out.println("[ApplicationEndpointsTest] key " + APPLICATION_GID + " with tag " + NEXT_TAG + " -> published tag " + published.getValue().tag());
+        org.junit.jupiter.api.Assertions.assertSame(request, published.getValue());
+        Mockito.verify(businessEventPublisher).publishApplicationVersionChangeEvent(RESOLVED_APPLICATION_ID, NEXT_TAG);
     }
 
     @Test

@@ -116,6 +116,9 @@ public class PostgresResultContractTest {
         cells.put("uuid", UUID.fromString("123e4567-e89b-12d3-a456-426614174000"));
         cells.put("numeric", new BigDecimal("10.50"));
         cells.put("int8", Long.MAX_VALUE);
+        cells.put("int8$safe", 42L);
+        cells.put("_int8", new SqlArray("int8", Types.BIGINT, new Long[] {Long.MAX_VALUE, 42L}));
+        cells.put("numeric$wholeUnsafe", new BigDecimal("12345678901234567890.00"));
         cells.put("float8", 0.1d);
         cells.put("bool", true);
         cells.put("bytea", new byte[] {0, 1, (byte) 0xFF});

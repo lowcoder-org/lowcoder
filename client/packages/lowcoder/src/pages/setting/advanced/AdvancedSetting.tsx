@@ -2,7 +2,7 @@ import { EmptyContent } from "components/EmptyContent";
 import { HelpText } from "components/HelpText";
 import { GreyTextColor } from "constants/style";
 import { CustomModal, CustomSelect, TacoButton } from "lowcoder-design";
-import { lazy, useEffect, useState } from "react";
+import { lazy, useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { fetchCommonSettings, setCommonSettings } from "redux/reduxActions/commonSettingsActions";
 import { getCommonSettings } from "redux/selectors/commonSettingSelectors";
@@ -28,6 +28,7 @@ import { messageInstance } from "lowcoder-design/src/components/GlobalInstances"
 import { NpmRegistryConfig } from "@lowcoder-ee/components/NpmRegistryConfig";
 import { NpmRegistryConfigEntry } from "@lowcoder-ee/redux/reducers/uiReducers/commonSettingsReducer";
 import { default as Switch } from "antd/es/switch";
+import { RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE } from "util/homePageRestriction";
 
 const CodeEditor = lazy(
   () => import("base/codeEditor/codeEditor")
@@ -95,12 +96,20 @@ export function AdvancedSetting() {
     dispatch(fetchLastMonthAPIUsageAction(currentUser.currentOrgId));
   }, [currentUser.currentOrgId])
 
+  // One authoritative full-settings fetch per org, not content-based. An app view
+  // populates this same redux slice with a SANITIZED payload (no npmRegistries, among other excluded keys), so a
+  // condition keyed on "commonSettings looks empty" can be satisfied by that sanitized payload and skip this fetch
+  // entirely -- leaving the Advanced Settings form without the registry even though one is stored. A ref keyed on
+  // the org id (not on commonSettings' content, and not in the dependency array -- commonSettings gets a new
+  // object identity on every fetch success, which would otherwise re-fire this effect forever) fetches exactly
+  // once per org, superseding whatever a sanitized view may have left.
+  const fetchedSettingsOrgIdRef = useRef<string | null>(null);
   useEffect(() => {
-    // Only fetch common settings if not already loaded
-    if (Object.keys(commonSettings).length === 0) {
+    if (fetchedSettingsOrgIdRef.current !== currentUser.currentOrgId) {
+      fetchedSettingsOrgIdRef.current = currentUser.currentOrgId;
       dispatch(fetchCommonSettings({ orgId: currentUser.currentOrgId }));
     }
-  }, [currentUser.currentOrgId, dispatch, commonSettings]);
+  }, [currentUser.currentOrgId, dispatch]);
 
   // Lazy load applications only when dropdown is opened
   const handleDropdownOpen = () => {
@@ -195,6 +204,31 @@ export function AdvancedSetting() {
             buttonType="primary"
             disabled={commonSettings.defaultHomePage === settings.defaultHomePage}
             onClick={() => handleSave("defaultHomePage")()}
+          >
+            {trans("advanced.saveBtn")}
+          </SaveButton>
+        </div>
+        <div className="section-title">{trans("advanced.restrictToHomeTitle")}</div>
+        <HelpText style={{ marginBottom: 12 }}>{trans("advanced.restrictToHomeHelp")}</HelpText>
+        <div className="section-content">
+          <Switch
+            aria-label={trans("advanced.restrictToHomeTitle")}
+            style={{ marginBottom: 12 }}
+            disabled={!settings.defaultHomePage}
+            checked={settings[RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE] ?? false}
+            onChange={(value: boolean) => {
+              setSettings((v) => ({ ...v, [RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE]: value }));
+            }}
+          />
+          <SaveButton
+            buttonType="primary"
+            disabled={
+              (commonSettings[RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE] ?? false) ===
+              (settings[RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE] ?? false)
+            }
+            onClick={() =>
+              handleSave(RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE)(settings[RESTRICT_NON_DEVELOPERS_TO_HOME_PAGE] ?? false)
+            }
           >
             {trans("advanced.saveBtn")}
           </SaveButton>

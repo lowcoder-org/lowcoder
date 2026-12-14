@@ -116,16 +116,18 @@ export const SelectInputInvalidConfig = depsConfig<
     }).validateStatus !== "success",
 });
 
-export const SelectInputValidationSection = (children: ValidationComp) => (
+/** `showCustomTags`: offer "Allow Custom Tags", which only the select and the multiselect honour. */
+export const SelectInputValidationSection = (children: ValidationComp & { showCustomTags?: boolean }) => (
   <Section name={sectionNames.validation}>
     {requiredPropertyView(children)}
     {children.showValidationWhenEmpty.propertyView({
       label: trans("prop.showEmptyValidation"),
     })}
-    {children.allowCustomTags.propertyView({
-      label: trans("prop.customTags"),
-      tooltip: trans("prop.customTagsTooltip")
-    })}
+    {children.showCustomTags &&
+      children.allowCustomTags.propertyView({
+        label: trans("prop.customTags"),
+        tooltip: trans("prop.customTagsTooltip")
+      })}
     {children.customRule.propertyView({})}
   </Section>
 );

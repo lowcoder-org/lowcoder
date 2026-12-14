@@ -1,3 +1,4 @@
+import type { HomeListSortColumn } from "../localStorageUtil";
 import {GroupUser, OrgUser} from "@lowcoder-ee/constants/orgConstants";
 
 type ApplicationType = {
@@ -56,6 +57,9 @@ export interface fetchAppRequestType {
     applicationType?: number;
 }
 
+/** The `sortOrder` values of `/folders/elements`. */
+export type ServerSortOrder = "asc" | "desc";
+
 export interface fetchFolderRequestType {
     id?: string;
     pageNum?: number;
@@ -63,6 +67,9 @@ export interface fetchFolderRequestType {
     name?: string;
     applicationType?: string;
     category?: string
+    /** Sorts the whole list on the server, before it is paged. */
+    sortBy?: HomeListSortColumn;
+    sortOrder?: ServerSortOrder;
 }
 
 export interface fetchDBRequestType {

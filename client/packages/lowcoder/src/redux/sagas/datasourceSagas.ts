@@ -12,11 +12,11 @@ import {
   FetchDataSourceByAppActionPayload,
   FetchDatasourcePayload,
 } from "redux/reduxActions/datasourceActions";
-import { validateResponse } from "api/apiUtils";
+import { toLoggableApiError, validateResponse } from "api/apiUtils";
 import log from "loglevel";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 
-import { Datasource } from "@lowcoder-ee/constants/datasourceConstants";
+import { Datasource, DatasourceRequest } from "@lowcoder-ee/constants/datasourceConstants";
 
 export function* fetchDatasourceSaga(action: EvaluationReduxAction<FetchDatasourcePayload>) {
   const { organizationId, onSuccess } = action.payload;
@@ -40,23 +40,38 @@ export function* fetchDatasourceSaga(action: EvaluationReduxAction<FetchDatasour
   }
 }
 
+/** The newest by-app request: only its answer may update the shared list, because the success and the error action carry no application id. */
+let newestByAppRequest: EvaluationReduxAction<FetchDataSourceByAppActionPayload> | undefined;
+
+/**
+ * Every request runs to its end and calls its own `onSuccess`; a superseded request neither updates the list nor
+ * reports its failure, so its late answer cannot overwrite the listing of the application that is shown now.
+ */
 export function* fetchDatasourceByAppSaga(
   action: EvaluationReduxAction<FetchDataSourceByAppActionPayload>
 ) {
+  newestByAppRequest = action;
   const { applicationId, onSuccess } = action.payload;
   try {
     const response: AxiosResponse<GenericApiResponse<DatasourceInfo[]>> =
       yield DatasourceApi.fetchDatasourceByApp(applicationId);
     const isValidResponse: boolean = validateResponse(response);
     if (isValidResponse) {
-      yield put({
-        type: ReduxActionTypes.FETCH_DATASOURCE_SUCCESS,
-        payload: response.data.data,
-      });
+      if (newestByAppRequest === action) {
+        yield put({
+          type: ReduxActionTypes.FETCH_DATASOURCE_SUCCESS,
+          payload: response.data.data,
+        });
+      }
       onSuccess?.(response.data.data);
     }
   } catch (error: any) {
-    log.error("fetch datasource by app error: ", error);
+    if (newestByAppRequest === action) {
+      log.error("fetch datasource by app error: ", toLoggableApiError(error));
+      yield put({
+        type: ReduxActionErrorTypes.FETCH_DATASOURCE_BY_APP_ERROR,
+      });
+    }
   }
 }
 
@@ -81,7 +96,7 @@ export function* fetchDatasourceStructureSaga(action: EvaluationReduxAction<any>
   }
 }
 
-export function* createDatasourceSaga(action: ReduxActionWithCallbacks<Datasource, any, any>) {
+export function* createDatasourceSaga(action: ReduxActionWithCallbacks<DatasourceRequest, any, any>) {
   try {
     const datasource = action.payload;
     const response: AxiosResponse<GenericApiResponse<Datasource>> =
@@ -97,17 +112,17 @@ export function* createDatasourceSaga(action: ReduxActionWithCallbacks<Datasourc
       action.onSuccessCallback && action.onSuccessCallback(response);
     }
   } catch (error: any) {
-    log.error("create datasource error: ", error);
+    log.error("create datasource error: ", toLoggableApiError(error));
     messageInstance.error(error.message);
     action.onErrorCallback && action.onErrorCallback(error);
   }
 }
 
-export function* updateDatasourceSaga(action: ReduxActionWithCallbacks<Datasource, any, any>) {
+export function* updateDatasourceSaga(action: ReduxActionWithCallbacks<DatasourceRequest, any, any>) {
   try {
     const datasource = action.payload;
     const response: AxiosResponse<GenericApiResponse<Datasource>> =
-      yield DatasourceApi.updateDatasource(datasource, datasource.id);
+      yield DatasourceApi.updateDatasource(datasource, datasource.id as string);
     const isValidResponse: boolean = validateResponse(response);
 
     if (isValidResponse) {
@@ -119,7 +134,7 @@ export function* updateDatasourceSaga(action: ReduxActionWithCallbacks<Datasourc
       action.onSuccessCallback && action.onSuccessCallback(response);
     }
   } catch (error: any) {
-    log.error("update datasource error: ", error);
+    log.error("update datasource error: ", toLoggableApiError(error));
     messageInstance.error(error.message);
     action.onErrorCallback && action.onErrorCallback(error);
   }

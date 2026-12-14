@@ -28,7 +28,6 @@ import notionPlugin from "./notion";
 import datadogPlugin from "./datadog";
 import twilioPlugin from "./twilio";
 import gitlabPlugin from "./gitlab";
-import faunaPlugin from "./fauna";
 import huggingFaceInferencePlugin from "./huggingFaceInference";
 import didPlugin from "./did";
 import bigQueryPlugin from "./bigQuery";
@@ -45,7 +44,6 @@ import serpApiPlugin from "./serpApi";
 import carboneIoPlugin from "./carboneIo";
 import boomiPlugin from "./boomi";
 import eodhdApiPlugin from "./eodhdApi";
-// import hubspotPlugin from "./hubspot";
 
 let plugins: (DataSourcePlugin | DataSourcePluginFactory)[] = [
   
@@ -53,7 +51,6 @@ let plugins: (DataSourcePlugin | DataSourcePluginFactory)[] = [
   dynamoDBPlugin,
   couchdbPlugin,
   duckdbPlugin,
-  faunaPlugin,
   tursoPlugin,
   firebirdsqlPlugin,
 
@@ -110,7 +107,6 @@ let plugins: (DataSourcePlugin | DataSourcePluginFactory)[] = [
 
   // CRM
   frontPlugin,
-  // hubspotPlugin,
 
   // E-commerce
   stripePlugin,

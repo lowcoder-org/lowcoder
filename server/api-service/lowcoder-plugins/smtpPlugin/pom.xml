@@ -16,9 +16,6 @@
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <java.version>17</java.version>
-        <maven.compiler.source>${java.version}</maven.compiler.source>
-        <maven.compiler.target>${java.version}</maven.compiler.target>
         <plugin.id>smtp-plugin</plugin.id>
         <plugin.class>org.lowcoder.plugins.SmtpPlugin</plugin.class>
         <plugin.version>${revision}</plugin.version>
@@ -31,8 +28,15 @@
         <dependency>
             <groupId>com.sun.mail</groupId>
             <artifactId>jakarta.mail</artifactId>
-            <version>2.0.1</version>
+            <version>2.0.2</version>
             <scope>provided</scope>
+        </dependency>
+
+        <!-- GenericContainer for the STARTTLS tests (SmtpStartTlsContainerTest); the version comes from the Spring Boot management -->
+        <dependency>
+            <groupId>org.testcontainers</groupId>
+            <artifactId>testcontainers</artifactId>
+            <scope>test</scope>
         </dependency>
 
         <!-- an in-process SMTP server for the plugin's tests; 2.0.x is the line built on jakarta.mail 2.0. JUnit 4 is
@@ -40,7 +44,7 @@
         <dependency>
             <groupId>com.icegreen</groupId>
             <artifactId>greenmail</artifactId>
-            <version>2.0.1</version>
+            <version>2.1.15</version>
             <scope>test</scope>
             <exclusions>
                 <exclusion>
@@ -56,7 +60,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>
-                <version>3.2.4</version>
+                <version>3.6.2</version>
                 <executions>
                     <execution>
                         <id>shade-plugin-jar</id>
@@ -99,6 +103,30 @@
             </plugin>
             <plugin>
                 <artifactId>maven-antrun-plugin</artifactId>
+            </plugin>
+            <!-- GH-01 / BF-149: the mail charset tests (subject and body, attachment names) once more in a JVM whose default charset is US-ASCII, the default of a
+                 JVM before 18 under the POSIX locale (as in a container that sets no LANG). A JVM 18+ defaults to UTF-8 whatever the locale, so
+                 the charset is forced here with -Dfile.encoding; on a UTF-8 JVM a subject sent without a
+                 charset is UTF-8 by accident, so only this run catches it. It runs these two tests whatever -Dtest selects. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <!-- the version Maven resolved for this module before (no version is declared in lowcoder-plugins/pom.xml) -->
+                <version>3.6.1</version>
+                <executions>
+                    <execution>
+                        <id>us-ascii-default-charset</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <argLine>@{argLine} -Dfile.encoding=ANSI_X3.4-1968</argLine>
+                            <test>SmtpEngineDeliveryTest#nonAsciiSubjectAndBodyArriveIntactWhateverTheJvmCharsetGH01+nonAsciiAttachmentNamesArriveIntactWhateverTheJvmCharsetGH01</test>
+                            <failIfNoSpecifiedTests>true</failIfNoSpecifiedTests>
+                            <reportNameSuffix>us-ascii</reportNameSuffix>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

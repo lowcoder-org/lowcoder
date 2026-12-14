@@ -192,17 +192,20 @@ you do not use the meeting components. Without credentials `/rte/...` answers HT
 | `global.config.workspaceMode`           | Sets the workspace mode. Possible types are: SAAS, ENTERPRISE                     | `SAAS`         |
 | `global.config.userId`                  | User ID of user running Lowcoder server application in container                  | `9001`         |
 | `global.config.groupId`                 | Group ID of user running Lowcoder server application in container                 | `9001`         |
-| `global.config.corsAllowedDomains`      | CORS allowed domains                                                              | `*`            |
+| `global.config.corsAllowedDomains`      | CORS allowed domains, comma-separated; only a listed, non-wildcard origin's own script may read a credentialed answer cross-origin (not a CSRF defense) | `*`            |
 | `global.config.enableUserSignUp`        | Enable users signing up to lowcoder via login page                                | `true`         |
 | `global.config.enableEmailAuth`         | Controls whether authentication via email is enabled                              | `true`         |
 | `global.config.emailNotificationSender` | Email used in notifications from lowcoder                                         | `info@localhost` |
 | `global.config.encryption.password`     | Encryption password  - CHANGE IT!                                                 | `lowcoder.org` |
 | `global.config.encryption.salt`         | Encryption salt      - CHANGE IT!                                                 | `lowcoder.org` |
 | `global.config.superuser.username`      | Lowcoder superadmin username                                                      | `admin@localhost` |
-| `global.config.superuser.password`      | Lowcoder superadmin password - if not supplied, it will be generated              |                |
+| `global.config.superuser.password`      | Lowcoder superadmin password - when set, it replaces the stored password at every start; if not supplied, one is generated at the first start only and printed once into the log              |                |
 | `global.config.apiKeySecret`            | API-KEY secret, should be a string of at least 32 random characters - CHANGE IT   | `5a41b0905...` |
 | `global.config.maxQueryTimeout`         | Maximum query timeout in seconds                                                  | `120`          |
-| `global.config.maxRequestSize`          | Maximum request size                                                              | `20mb`         |
+| `global.config.maxRequestSize`          | Maximum request size of nginx and api-service; raise the memory with it       | `20mb`         |
+| `global.config.maxRequestBytesInFlight` | Most bytes of large query bodies (1 MiB and more) api-service takes at once; a query that does not fit is answered 503 with `Retry-After: 5`. Not set: an eighth of the api-service heap, at least `maxRequestSize`; `0`: no limit. A size below `maxRequestSize` stops api-service from starting. One budget per pod | not set |
+| `global.config.nodeServiceMaxRequestSize` | Maximum request size of node-service; empty: twice `maxRequestSize` plus 1 MB, at least 50 MB. Set it higher for a query that spells one parameter in several spaced ways, or whose query and data source settings exceed 1 MB. node-service never decodes more than 536,870,888 bytes of one request body into text; a larger body is read to its end, discarded and answered 413. An encrypted query is about twice its JSON, so a query above about 256 MiB is refused whatever this value | `""`           |
+| `global.config.maxQueryResponseSize`    | Largest answer a REST API or GraphQL query reads; held in memory                  | `20mb`         |
 | `global.config.snapshotRetentionTime`   | Lowcoder application snapshot retention time (in days)                            | `30`           |
 | `global.config.marketplacePrivateMode`  | Controls whether to show Apps on the local Marketplace to anonymous users         | `true`         |
 | `global.config.nodeServiceUrl`          | URL to node-service server if using external one (disabled by default)            |                |
@@ -282,6 +285,7 @@ All available parameters can be found in [Bitnami MongoDB Chart](https://github.
 | `<service>.autoscaling.targetCPUUtilizationPercentage` | Target CPU utilization                               | `80`           |
 | `<service>.autoscaling.targetMemoryUtilizationPercentage` | Target memory utilization                         |                |
 | `<service>.resources`                        | Container resources (falls back to the top-level `resources`)  | `{}`           |
+| `apiService.heapPercentage`                  | Heap ceiling of the api-service JVM in percent of the container's memory (1-100); empty: the image's 50. A query upload needs several times its size in heap, so raise the memory limit with `global.config.maxRequestSize`. A very low percentage is raised by the JVM to a small minimum (about 120 MiB measured for 8 % of 1 GiB). | |
 
 ### proxy-service
 

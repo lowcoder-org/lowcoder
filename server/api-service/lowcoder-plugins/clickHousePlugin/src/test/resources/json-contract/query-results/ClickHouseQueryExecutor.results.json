@@ -41,6 +41,38 @@
       "written" : {"queryCode":"OK","data":[{"id":7,"name":"žluť","price":1.50,"day":"2024-02-29","tags":["a","b"]}],"success":true}
     }
   },
+  "selectUnsafeIntegers" : {
+    "prepared" : {
+      "queryCode" : "OK",
+      "dataShape" : {
+        "classes" : {
+          "" : "java.util.ArrayList",
+          "/0" : "java.util.LinkedHashMap",
+          "/0/big" : "java.lang.String",
+          "/0/bigs" : "[Ljava.lang.Object;"
+        },
+        "keyOrder" : {
+          "/0" : [ "big", "bigs" ]
+        }
+      },
+      "written" : {"queryCode":"OK","data":[{"big":"18446744073709551615","bigs":["18446744073709551615",1]}],"success":true}
+    },
+    "plain" : {
+      "queryCode" : "OK",
+      "dataShape" : {
+        "classes" : {
+          "" : "java.util.ArrayList",
+          "/0" : "java.util.LinkedHashMap",
+          "/0/big" : "java.lang.String",
+          "/0/bigs" : "[Ljava.lang.Object;"
+        },
+        "keyOrder" : {
+          "/0" : [ "big", "bigs" ]
+        }
+      },
+      "written" : {"queryCode":"OK","data":[{"big":"18446744073709551615","bigs":["18446744073709551615",1]}],"success":true}
+    }
+  },
   "insert" : {
     "prepared" : {
       "queryCode" : "OK",

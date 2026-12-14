@@ -293,13 +293,6 @@ export function isValidHttpMethods(method: string) {
   return isOas3HttpMethods(method) || isSwagger2HttpMethods(method);
 }
 
-function fixServers(server: OpenAPIV3.ServerObject, url: string) {
-  if (server.url) {
-    server.url = url;
-    return server;
-  }
-}
-
 export function traversalOpenApiOperation(
   schema: OpenAPI.Document,
   fn: (operation: OpenAPI.Operation) => void
@@ -334,31 +327,46 @@ export function appendTags(schema: OpenAPI.Document, tag: string) {
   });
 }
 
-export function replaceServersUrl(schema: OpenAPIV3.Document, url: string) {
-  if (schema.servers) {
-    // Root level servers array's fixup
-    schema.servers.map((server) => fixServers(server, url));
-  } else {
-    schema.servers = [{ url }];
-  }
+/** `server` with `url`, as a new object; a server without a url is returned as is. */
+function withServerUrl(server: OpenAPIV3.ServerObject, url: string): OpenAPIV3.ServerObject {
+  return server.url ? { ...server, url } : server;
+}
 
-  Object.keys(schema.paths).forEach((path) => {
-    const pathItem = schema.paths[path];
+/**
+ * A copy of `schema` whose root, path-item and operation servers point at `url` (root servers are created
+ * when absent). `schema` itself is never written: wrapper plugins pass one module-level spec object to every
+ * run (B44). Only the objects on the way to a server are copied (the document, `paths`, a path item or
+ * operation that declares `servers`, and the server objects); everything else is shared with `schema`.
+ * Limit: a caller that writes into the shared parts would still write into `schema`.
+ */
+export function replaceServersUrl(schema: OpenAPIV3.Document, url: string): OpenAPIV3.Document {
+  const paths: OpenAPIV3.PathsObject = {};
+  for (const [path, pathItem] of Object.entries(schema.paths)) {
     if (!pathItem) {
-      return;
+      paths[path] = pathItem;
+      continue;
     }
-    Object.keys(pathItem).forEach((opItem) => {
-      if (opItem === "servers") {
-        // servers at path item level
-        pathItem[opItem]?.forEach((server) => fixServers(server, url));
-      } else if (isOas3HttpMethods(opItem)) {
-        // servers at operation level
-        if (pathItem[opItem]?.servers) {
-          pathItem[opItem]?.servers?.forEach((server) => fixServers(server, url));
-        }
+    let item: any = pathItem;
+    const copy = () => (item === pathItem ? (item = { ...pathItem }) : item);
+    if (pathItem.servers) {
+      copy().servers = pathItem.servers.map((s) => withServerUrl(s, url));
+    }
+    for (const op of Object.keys(pathItem)) {
+      const operation = (pathItem as any)[op];
+      if (isOas3HttpMethods(op) && operation?.servers) {
+        copy()[op] = {
+          ...operation,
+          servers: operation.servers.map((s: OpenAPIV3.ServerObject) => withServerUrl(s, url)),
+        };
       }
-    });
-  });
+    }
+    paths[path] = item;
+  }
+  return {
+    ...schema,
+    servers: schema.servers ? schema.servers.map((s) => withServerUrl(s, url)) : [{ url }],
+    paths,
+  };
 }
 
 export function getSchemaType(
@@ -381,12 +389,27 @@ type SchemaObject =
   | OpenAPIV3.ReferenceObject;
 
 export function getSchemaExample(schema?: SchemaObject): any {
+  return schemaExample(schema, new Set<object>());
+}
+
+/**
+ * `ancestors` holds the schemas on the current recursion path (not all visited ones), so a schema that
+ * is shared by several non-recursive uses is expanded at every use, while a cycle contributes no example.
+ * Limit: `additionalProperties` is not followed, so an object schema without `properties` gives undefined,
+ * also when it is cyclic.
+ */
+function schemaExample(schema: SchemaObject | undefined, ancestors: Set<object>): any {
   if (!schema || isOas3RefObject(schema) || isSwagger2RefObject(schema)) {
+    return;
+  }
+  if (ancestors.has(schema)) {
     return;
   }
   if (schema.readOnly) {
     return;
   }
+  // Intended: `default` and `example` count only when truthy. A falsy default or example (0, false, "")
+  // falls through to the next candidate: example, then the first enum value, then the type rule.
   if (schema.default) {
     return schema.default;
   }
@@ -399,38 +422,42 @@ export function getSchemaExample(schema?: SchemaObject): any {
   if (schema.type === "string") {
     return "";
   }
-  if (schema.type === "array") {
-    const itemExample = getSchemaExample(
-      (schema as OpenAPIV3.ArraySchemaObject | OpenAPIV2.SchemaObject).items
-    );
-    return _.isNil(itemExample) ? [] : [itemExample];
+  ancestors.add(schema);
+  try {
+    if (schema.type === "array") {
+      const itemExample = schemaExample(
+        (schema as OpenAPIV3.ArraySchemaObject | OpenAPIV2.SchemaObject).items,
+        ancestors
+      );
+      return _.isNil(itemExample) ? [] : [itemExample];
+    }
+    if (schema.oneOf && schema.oneOf.length > 0) {
+      return schemaExample(schema.oneOf[0] as SchemaObject, ancestors);
+    }
+    if (schema.anyOf && schema.anyOf.length > 0) {
+      return schemaExample(schema.anyOf[0] as SchemaObject, ancestors);
+    }
+    if (schema.allOf && schema.allOf.length > 0) {
+      return (schema.allOf as SchemaObject[]).reduce((a: any, b: SchemaObject) => {
+        return {
+          ...a,
+          ...schemaExample(b, ancestors),
+        };
+      }, {});
+    }
+    let ret: any;
+    if (schema.properties) {
+      Object.entries(schema.properties).forEach(([name, def]) => {
+        if (!ret) {
+          ret = {};
+        }
+        ret[name] = schemaExample(def, ancestors);
+      });
+    }
+    return ret;
+  } finally {
+    ancestors.delete(schema);
   }
-  if (schema.oneOf && schema.oneOf.length > 0) {
-    const firstSchema = schema.oneOf[0];
-    return getSchemaExample(firstSchema as SchemaObject);
-  }
-  if (schema.anyOf && schema.anyOf.length > 0) {
-    const firstSchema = schema.anyOf[0];
-    return getSchemaExample(firstSchema as SchemaObject);
-  }
-  if (schema.allOf && schema.allOf.length > 0) {
-    return (schema.allOf as SchemaObject[]).reduce((a: any, b: SchemaObject) => {
-      return {
-        ...a,
-        ...getSchemaExample(b),
-      };
-    }, {});
-  }
-  let ret: any;
-  if (schema.properties) {
-    Object.entries(schema.properties).forEach(([name, def]) => {
-      if (!ret) {
-        ret = {};
-      }
-      ret[name] = getSchemaExample(def);
-    });
-  }
-  return ret;
 }
 
 export function parseUrl(target: string) {

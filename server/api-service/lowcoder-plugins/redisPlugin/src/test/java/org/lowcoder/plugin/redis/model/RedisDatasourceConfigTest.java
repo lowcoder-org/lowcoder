@@ -3,9 +3,11 @@ package org.lowcoder.plugin.redis.model;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.lowcoder.sdk.exception.BizException;
+import org.lowcoder.sdk.exception.PluginException;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
@@ -15,6 +17,7 @@ import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -22,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit RD-4 (task L5-9): {@code RedisDatasourceConfig}: {@code buildFrom}, the merge of an edited config into the stored one,
- * and the secret fields' encrypt and decrypt, including the failure path and defect D8 (the secret is written to the log).
+ * and the secret fields' encrypt and decrypt, including the failure path and defect D8 (fixed by BF-026: no secret in the log).
  *
  * <p>Limits: the encrypt function here is a stand-in for the production one (a pure string function); its own strength is not
  * under test.
@@ -34,9 +37,17 @@ public class RedisDatasourceConfigTest {
     static final String STORED_PASSWORD = "stored-secret";
     static final String STORED_URI = "redis://:stored-secret@cache.example.org:6379";
     static final String SECRET_IN_FAILURE = "do-not-log-me";
+    static final String URI_IN_FAILURE = "redis://:uri-secret-do-not-log@cache.example.org:6379";
 
     private static RedisDatasourceConfig config(Map<String, Object> values) {
         return RedisDatasourceConfig.buildFrom(new HashMap<>(values));
+    }
+
+    @Test
+    public void buildFromWithoutARequestIsAnInvalidConfigError() {
+        PluginException thrown = assertThrows(PluginException.class, () -> RedisDatasourceConfig.buildFrom(null));
+        System.out.println(TAG + "no request: " + thrown.getMessageKey());
+        assertEquals("INVALID_REDIS_CONFIG", thrown.getMessageKey());
     }
 
     @Test
@@ -132,6 +143,13 @@ public class RedisDatasourceConfigTest {
         }
     }
 
+    private static final String QUOTING_PREFIX = "cannot process ";
+
+    /** Fails like a cipher whose exception message quotes its input. */
+    private static final Function<String, String> QUOTING_FAILURE = s -> {
+        throw new IllegalStateException(QUOTING_PREFIX + s);
+    };
+
     private static final Function<String, String> FAILING = s -> {
         throw new IllegalStateException("cipher unavailable");
     };
@@ -152,22 +170,34 @@ public class RedisDatasourceConfigTest {
     }
 
     /**
-     * Pins defect D8, Redis half (analysis-plugins section 0.6; plan section 9 D1-D20 row): when encrypting or decrypting fails,
-     * the plain secret is written to the log ({@code log.error("fail to encrypt password: {}", password, e)}), in both
-     * methods. A fix (a log line without the secret) changes this test on purpose.
+     * Defect D8 fixed, Redis half (BF-026 a): when encrypting or decrypting fails, the log line names the failure and carries
+     * the failure's class, but neither the password nor the URI (which can hold the password too) and no exception, whose
+     * message may quote the value the function was given.
      */
     @Test
-    public void aFailedEncryptOrDecryptWritesThePasswordToTheLog_pinsD8() {
+    public void aFailedEncryptOrDecryptLogsNeitherThePasswordNorTheUriBF026() {
         ListAppender<ILoggingEvent> appender = capture();
         try {
-            RedisDatasourceConfig built = config(Map.of("host", HOST, "password", SECRET_IN_FAILURE));
-            built.doEncrypt(FAILING);
-            built.doDecrypt(FAILING);
+            RedisDatasourceConfig built = config(Map.of("host", HOST, "password", SECRET_IN_FAILURE, "uri", URI_IN_FAILURE));
+            built.doEncrypt(QUOTING_FAILURE);
+            built.doDecrypt(QUOTING_FAILURE);
+            RedisDatasourceConfig uriFails = config(Map.of("host", HOST, "password", "fine", "uri", URI_IN_FAILURE));
+            uriFails.doEncrypt(s -> {
+                if (s.startsWith("redis://")) {
+                    throw new IllegalStateException(QUOTING_PREFIX + s);
+                }
+                return s;
+            });
+            assertEquals(3, appender.list.size());
             List<String> lines = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
             System.out.println(TAG + "log lines: " + lines);
-            assertEquals(2, lines.size());
-            for (String line : lines) {
-                assertTrue(line.contains(SECRET_IN_FAILURE), line);
+            String failureClass = ": " + IllegalStateException.class.getName();
+            assertEquals(List.of("fail to encrypt password and uri" + failureClass, "fail to decrypt password and uri" + failureClass,
+                    "fail to encrypt password and uri" + failureClass), lines);
+            for (ILoggingEvent event : appender.list) {
+                assertNull(event.getThrowableProxy(), "the exception, whose message quotes the value, is not logged");
+                String rendered = event.getFormattedMessage() + ThrowableProxyUtil.asString(event.getThrowableProxy());
+                assertFalse(rendered.contains(SECRET_IN_FAILURE) || rendered.contains("uri-secret-do-not-log"), "no secret in " + rendered);
             }
         } finally {
             release(appender);

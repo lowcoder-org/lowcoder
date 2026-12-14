@@ -13,6 +13,10 @@ Follow these steps to connect to REST APIs.
 
 You can also connect to a new REST API data source when creating or editing queries in query library or query editor.
 
+## Who sees the values you enter
+
+Headers, parameters and body values are stored without encryption. They are shown only to people who may manage the data source (its owner and creator, and workspace administrators). People who may only use the data source can run queries with it but receive it with empty headers and parameters, so the values stay out of their browser. The base **URL** stays visible to them, so do not put a token or password into it: use a header, or the **Authentication Type** fields, whose passwords are encrypted and never returned to the browser.
+
 ## Authentication type
 
 The default authentication type is **None**. Other options are **Basic** and **Digest**, which require configuration of **Username** and **Password**.

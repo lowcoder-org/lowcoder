@@ -127,7 +127,9 @@ public interface ApplicationEndpoints
     @PutMapping("/{applicationId}")
     public Mono<ResponseView<ApplicationView>> update(@PathVariable String applicationId,
             @RequestBody Application newApplication,
-			@RequestParam(required = false) Boolean updateStatus);
+			@RequestParam(required = false) Boolean updateStatus,
+			@RequestParam(required = false) String editingDslSession,
+			@RequestParam(required = false) String editingDslSequence);
 
 	@Operation(
 			tags = TAG_APPLICATION_MANAGEMENT,

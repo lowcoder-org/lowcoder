@@ -16,9 +16,6 @@
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <java.version>17</java.version>
-        <maven.compiler.source>${java.version}</maven.compiler.source>
-        <maven.compiler.target>${java.version}</maven.compiler.target>
         <plugin.id>es-plugin</plugin.id>
         <plugin.class>org.lowcoder.plugin.es.EsPlugin</plugin.class>
         <plugin.version>${revision}</plugin.version>
@@ -31,7 +28,7 @@
         <dependency>
             <groupId>org.elasticsearch.client</groupId>
             <artifactId>elasticsearch-rest-client</artifactId>
-            <version>8.2.3</version>
+            <version>9.5.7</version>
         </dependency>
 
         <!-- Test Dependencies -->
@@ -50,7 +47,7 @@
         <dependency>
             <groupId>io.projectreactor.tools</groupId>
             <artifactId>blockhound</artifactId>
-            <version>1.0.6.RELEASE</version>
+            <version>1.0.19.RELEASE</version>
             <scope>test</scope>
         </dependency>
 
@@ -61,7 +58,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>
-                <version>3.2.4</version>
+                <version>3.6.2</version>
                 <executions>
                     <execution>
                         <id>shade-plugin-jar</id>

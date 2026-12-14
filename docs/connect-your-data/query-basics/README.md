@@ -20,6 +20,16 @@ The SQL Mode is suitable for everyone who queries the Database and for proficien
 
 Lowcoder also offers a GUI Mode for Write-Operations on the Database, such as INSERT, UPDATE, and DELETE. This helps you to ease the Binding of user-made changes of Data in your App, back to the Databases.
 
+### Bulk Update in GUI mode
+
+The operation **Bulk Update** updates many rows of one table in a single run. It is available in the GUI mode of MySQL, MariaDB, PostgreSQL, Microsoft SQL Server and Oracle data sources.
+
+* **Primary Key Column**: the column that identifies the row of a record, for example `survey_id`. It does not have to be the primary key of the table.
+* **Array**: an expression in `{{ }}` that returns a list of objects. Each object must hold the key column; its other properties are the columns to update.
+* **Filter Rule** (optional): conditions that are combined with AND to the match on the key column, for example `survey_type = {{tmp_survey_type.value}}`. Only rows whose key is among the records and that match every condition are updated. Rows outside the filter are not changed.
+
+A new Bulk Update has no filter row, and every filter row can be removed again. A filter row without a column makes the query fail with "Invalid filter condition.".
+
 ### Metadata
 
 You can view the metadata of databases such as PostgreSQL, MongoDB, and MySQL. Click Metadata, and the database tables and their fields are displayed in a tree structure. Metadata is useful for writing queries, and it enables auto-suggestion while you type. It can also help you understand the Structure of the Database and its tables for a connected Database.

@@ -44,12 +44,35 @@ public class OracleDatasourceConfig extends SqlBasedDatasourceConnectionConfig {
                 .password(ObjectUtils.firstNonNull(newConfig.getPassword(), getPassword()))
                 .host(newConfig.getHost())
                 .port(newConfig.getPort())
-                .jdbcUrl(newConfig.getJdbcUrl())
+                .jdbcUrl(newConfig.jdbcUrl)
                 .sid(newConfig.getSid())
                 .serviceName(newConfig.getServiceName())
                 .enableTurnOffPreparedStatement(newConfig.isEnableTurnOffPreparedStatement())
                 .isReadonly(newConfig.isReadonly())
                 .extParams(newConfig.getExtParams())
+                .build();
+    }
+
+    /**
+     * Withheld: {@code extParams} (an empty map), the password (null) and the configured {@code jdbcUrl}, which may carry
+     * {@code user/password@}; the result's {@link #getJdbcUrl()} is the one computed from host, port and sid or service name.
+     * Kept: every other field, {@code sid} and {@code serviceName} included. Built by the builder, as the merge does: the
+     * creator of this class is private, so the SQL base's reflection cannot build it.
+     */
+    @Override
+    public DatasourceConnectionConfig withoutManagerOnlyValues() {
+        return OracleDatasourceConfig.builder()
+                .database(getDatabase())
+                .username(getUsername())
+                .host(getHost())
+                .port(getPort())
+                .usingSsl(isUsingSsl())
+                .serverTimezone(getServerTimezone())
+                .sid(sid)
+                .serviceName(serviceName)
+                .enableTurnOffPreparedStatement(isEnableTurnOffPreparedStatement())
+                .isReadonly(isReadonly())
+                .extParams(Map.of())
                 .build();
     }
 
@@ -61,8 +84,20 @@ public class OracleDatasourceConfig extends SqlBasedDatasourceConnectionConfig {
         return serviceName;
     }
 
+    /**
+     * Whether a JDBC URL was configured, as opposed to the one {@link #getJdbcUrl()} builds from host, port and sid or
+     * service name, which is never blank (BF-111). Not a getter, so it is not a JSON property. A merge takes the update's
+     * configured URL, not its computed one, so this holds for a merged config too.
+     * <p>
+     * Limits: {@link #getJdbcUrl()} is what Jackson writes as {@code jdbcUrl}, so a config read back from its JSON (a stored
+     * one) has the computed URL as its configured one and this is true for it.
+     */
+    public boolean hasJdbcUrl() {
+        return StringUtils.isNotBlank(jdbcUrl);
+    }
+
     public String getJdbcUrl() {
-        if (StringUtils.isNotBlank(jdbcUrl)) {
+        if (hasJdbcUrl()) {
             return jdbcUrl;
         }
         if (StringUtils.isNotBlank(sid)) {

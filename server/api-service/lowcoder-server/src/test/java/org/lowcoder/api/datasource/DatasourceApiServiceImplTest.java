@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -14,6 +16,7 @@ import static org.lowcoder.domain.permission.model.ResourceAction.MANAGE_DATASOU
 import static org.lowcoder.domain.permission.model.ResourceAction.READ_APPLICATIONS;
 import static org.lowcoder.domain.permission.model.ResourceAction.USE_DATASOURCES;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -22,8 +25,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -38,6 +45,11 @@ import org.lowcoder.api.permission.PermissionHelper;
 import org.lowcoder.api.permission.view.PermissionItemView;
 import org.lowcoder.api.usermanagement.OrgDevChecker;
 import org.lowcoder.domain.application.model.Application;
+import org.lowcoder.domain.application.repository.ApplicationRepository;
+import org.lowcoder.domain.application.service.ApplicationRecordService;
+import org.lowcoder.domain.application.service.ApplicationServiceImpl;
+import org.lowcoder.domain.user.repository.UserRepository;
+import org.lowcoder.infra.mongo.MongoUpsertHelper;
 import org.lowcoder.domain.datasource.model.Datasource;
 import org.lowcoder.domain.datasource.model.DatasourceStatus;
 import org.lowcoder.domain.datasource.repository.DatasourceRepository;
@@ -50,25 +62,36 @@ import org.lowcoder.domain.organization.model.Organization;
 import org.lowcoder.domain.organization.service.OrgMemberService;
 import org.lowcoder.domain.organization.service.OrganizationService;
 import org.lowcoder.domain.permission.model.ResourcePermission;
+import org.lowcoder.domain.permission.model.ResourceHolder;
 import org.lowcoder.domain.permission.model.ResourceRole;
 import org.lowcoder.domain.permission.model.ResourceType;
 import org.lowcoder.domain.permission.service.ResourcePermissionService;
 import org.lowcoder.domain.plugin.client.DatasourcePluginClient;
+import org.lowcoder.domain.plugin.client.dto.DatasourcePluginDefinition;
 import org.lowcoder.domain.plugin.client.dto.GetPluginDynamicConfigRequestDTO;
 import org.lowcoder.domain.plugin.service.DatasourceMetaInfoService;
 import org.lowcoder.domain.user.model.User;
 import org.lowcoder.domain.user.service.UserService;
 import org.lowcoder.sdk.constants.FieldName;
+import org.lowcoder.sdk.config.JsonViews;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
 import org.lowcoder.sdk.exception.ServerException;
 import org.lowcoder.sdk.models.DatasourceConnectionConfig;
 import org.lowcoder.sdk.models.DatasourceTestResult;
 import org.lowcoder.sdk.models.JsDatasourceConnectionConfig;
+import org.lowcoder.sdk.models.Property;
+import org.lowcoder.sdk.plugin.graphql.GraphQLDatasourceConfig;
+import org.lowcoder.sdk.plugin.mysql.MysqlDatasourceConfig;
+import org.lowcoder.sdk.plugin.restapi.RestApiDatasourceConfig;
+import org.lowcoder.sdk.util.JsonUtils;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
+
+import tools.jackson.databind.JsonNode;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -85,8 +108,10 @@ import reactor.test.StepVerifier;
  * <p>Pinned production defects (owner decision D-6: fixes are deferred, a fix changes these tests on purpose):
  * <ul>
  * <li>plan section 9 row "DatasourceApiServiceImpl.getPluginDynamicConfig loads the requested datasource ids ... with no
- * permission or organization check ... a null dataSourceConfig throws a NullPointerException", see
- * {@link #getPluginDynamicConfig_foreignOrganizationsDatasource_extraIsCopiedWithNoPermissionCheck_pinsDefect} and
+ * permission or organization check ... a null dataSourceConfig throws a NullPointerException": the missing permission
+ * check is fixed (BF-019, see
+ * {@link #getPluginDynamicConfig_datasourceTheVisitorMayNotManage_givesNoExtraAndIsNotLoaded}); the
+ * NullPointerException is still pinned, see
  * {@link #getPluginDynamicConfig_nullDataSourceConfig_throwsNullPointerException_pinsDefect}.</li>
  * </ul>
  */
@@ -99,6 +124,8 @@ class DatasourceApiServiceImplTest {
     private static final String ORG_ID = "org-1";
     private static final String OTHER_ORG_ID = "org-2";
     private static final String APP_ID = "app-1";
+    private static final String FOREIGN_APP_ID = "app-in-another-org";
+    private static final String UNKNOWN_APP_ID = "app-unknown";
     private static final String VISITOR_ID = "visitor-1";
     private static final String PERMISSION_ID = "perm-1";
     private static final String JS_TYPE = "js-plugin";
@@ -219,7 +246,7 @@ class DatasourceApiServiceImplTest {
         stubVisitor();
         when(orgMemberService.getOrgMember(ORG_ID, VISITOR_ID))
                 .thenReturn(Mono.just(new OrgMember(ORG_ID, VISITOR_ID, MemberRole.MEMBER, "CURRENT", 0L)));
-        when(orgDevChecker.checkCurrentOrgDev()).thenReturn(loggedVoid("dev"));
+        when(orgDevChecker.checkOrgDev(any())).thenReturn(loggedVoid("dev"));
         when(datasourceService.create(datasource, VISITOR_ID)).thenReturn(logged("create", datasource));
         when(jsDatasourceHelper.processDynamicQueryConfig(datasource)).thenReturn(loggedVoid("process"));
 
@@ -243,7 +270,7 @@ class DatasourceApiServiceImplTest {
         Datasource datasource = datasource(null, "ds", SQL_TYPE, DatasourceStatus.NORMAL);
         stubVisitor();
         when(orgMemberService.getOrgMember(ORG_ID, VISITOR_ID)).thenReturn(Mono.empty());
-        lenient().when(orgDevChecker.checkCurrentOrgDev()).thenReturn(loggedVoid("dev"));
+        lenient().when(orgDevChecker.checkOrgDev(any())).thenReturn(loggedVoid("dev"));
         lenient().when(datasourceService.create(any(), any())).thenReturn(logged("create", datasource));
 
         StepVerifier.create(service.create(datasource))
@@ -254,7 +281,7 @@ class DatasourceApiServiceImplTest {
     }
 
     /**
-     * Catches a datasource created by a non-developer: a failing {@code checkCurrentOrgDev} stops the creation.
+     * Catches a datasource created by a non-developer: a failing {@code checkOrgDev} stops the creation.
      */
     @Test
     void create_developerCheckFails_createsNothing() {
@@ -262,7 +289,7 @@ class DatasourceApiServiceImplTest {
         stubVisitor();
         when(orgMemberService.getOrgMember(ORG_ID, VISITOR_ID))
                 .thenReturn(Mono.just(new OrgMember(ORG_ID, VISITOR_ID, MemberRole.MEMBER, "CURRENT", 0L)));
-        when(orgDevChecker.checkCurrentOrgDev()).thenReturn(Mono.error(denied()));
+        when(orgDevChecker.checkOrgDev(any())).thenReturn(Mono.error(denied()));
         lenient().when(datasourceService.create(any(), any())).thenReturn(logged("create", datasource));
 
         StepVerifier.create(service.create(datasource))
@@ -270,6 +297,33 @@ class DatasourceApiServiceImplTest {
                 .verify();
         assertThat(events).isEmpty();
         say("create: developer check failed -> nothing created");
+    }
+
+    /**
+     * D-11/D-41: the developer check runs on the TARGET workspace (the request's {@code organizationId}), not the
+     * visitor's current one. An admin of a different, current workspace who is a plain member of the target still
+     * needs the real {@link org.lowcoder.api.usermanagement.OrgDevChecker#checkOrgDev} to refuse, so the call must
+     * carry the exact target membership; the current-workspace cache is never read in {@code create}.
+     */
+    @Test
+    void create_developerOfTheCurrentWorkspace_butNotOfTheTargetWorkspace_isRefused() {
+        Datasource datasource = datasource(null, "ds", SQL_TYPE, DatasourceStatus.NORMAL);
+        stubVisitor();
+        OrgMember targetMember = new OrgMember(ORG_ID, VISITOR_ID, MemberRole.MEMBER, "CURRENT", 0L);
+        when(orgMemberService.getOrgMember(ORG_ID, VISITOR_ID)).thenReturn(Mono.just(targetMember));
+        when(orgDevChecker.checkOrgDev(targetMember)).thenReturn(Mono.error(denied()));
+        lenient().when(sessionUserService.getVisitorOrgMemberCache())
+                .thenReturn(Mono.just(new OrgMember("other-org", VISITOR_ID, MemberRole.ADMIN, "normal", 0L)));
+        lenient().when(datasourceService.create(any(), any())).thenReturn(logged("create", datasource));
+
+        StepVerifier.create(service.create(datasource))
+                .expectErrorSatisfies(error -> assertBizError(error, BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED"))
+                .verify();
+
+        verify(orgDevChecker).checkOrgDev(targetMember);
+        verify(sessionUserService, never()).getVisitorOrgMemberCache();
+        assertThat(events).isEmpty();
+        say("create: admin of the current workspace, plain member of the target -> refused, target checked");
     }
 
     // ------------------------------------------------------------------ listJsDatasourcePlugins
@@ -346,15 +400,20 @@ class DatasourceApiServiceImplTest {
 
     // ------------------------------------------------------------------ listOrgDataSources / listAppDataSources
 
-    private Datasource listed(String id, String name, String type, DatasourceStatus status, String createdBy) {
+    private static Datasource listed(String id, String name, String type, DatasourceStatus status, String createdBy) {
         Datasource datasource = datasource(id, name, type, status);
         datasource.setCreatedBy(createdBy);
         return datasource;
     }
 
     private ArgumentCaptor<Collection<String>> stubOrgListing(Map<String, ResourceRole> usable) {
+        return stubOrgListing(usable, false);
+    }
+
+    /** {@code lenient}: for a case in which the listing is not reached, so that the case fails on its assertions, not on an unused or missing stub. */
+    private ArgumentCaptor<Collection<String>> stubOrgListing(Map<String, ResourceRole> usable, boolean lenient) {
         stubVisitor();
-        when(datasourceService.getByOrgId(ORG_ID)).thenAnswer(invocation -> Flux.just(
+        (lenient ? lenient().when(datasourceService.getByOrgId(ORG_ID)) : when(datasourceService.getByOrgId(ORG_ID))).thenAnswer(invocation -> Flux.just(
                 listed("d1", "Alpha", SQL_TYPE, DatasourceStatus.NORMAL, "u1"),
                 listed("d2", "Beta", SQL_TYPE, DatasourceStatus.NORMAL, "u-unknown"),
                 listed("d3", "Gamma", SQL_TYPE, DatasourceStatus.NORMAL, "u1"),
@@ -364,7 +423,8 @@ class DatasourceApiServiceImplTest {
         ArgumentCaptor<Collection<String>> lookedUp = ArgumentCaptor.forClass(Collection.class);
         Map<String, ResourcePermission> permissions = new HashMap<>();
         usable.forEach((id, role) -> permissions.put(id, ResourcePermission.builder().resourceRole(role).build()));
-        when(resourcePermissionService.getMaxMatchingPermission(eq(VISITOR_ID), lookedUp.capture(), eq(USE_DATASOURCES)))
+        (lenient ? lenient().when(resourcePermissionService.getMaxMatchingPermission(eq(VISITOR_ID), lookedUp.capture(), eq(USE_DATASOURCES)))
+                : when(resourcePermissionService.getMaxMatchingPermission(eq(VISITOR_ID), lookedUp.capture(), eq(USE_DATASOURCES))))
                 .thenReturn(Mono.just(permissions));
         User creator = new User();
         creator.setId("u1");
@@ -373,6 +433,13 @@ class DatasourceApiServiceImplTest {
         lenient().when(datasourceService.removePasswordTypeKeysFromJsDatasourcePluginConfig(any())).thenReturn(Mono.empty());
         lenient().when(jsDatasourceHelper.processDynamicQueryConfig(any())).thenReturn(Mono.empty());
         return lookedUp;
+    }
+
+    /** The visitor's membership of {@link #ORG_ID}, any role, or none. */
+    private void stubOrgMembership(boolean member) {
+        stubVisitor();
+        lenient().when(orgMemberService.getOrgMember(ORG_ID, VISITOR_ID))
+                .thenReturn(member ? Mono.just(new OrgMember(ORG_ID, VISITOR_ID, MemberRole.MEMBER, "CURRENT", 0L)) : Mono.empty());
     }
 
     static Stream<Arguments> orgListingFilters() {
@@ -394,6 +461,7 @@ class DatasourceApiServiceImplTest {
     @MethodSource("orgListingFilters")
     void listOrgDataSources_listsOnlyUsableMatchingDatasources_withEditFlagAndCreatorName(String name, String type,
             List<String> lookedUpIds, List<String> listedIds) {
+        stubOrgMembership(true);
         ArgumentCaptor<Collection<String>> lookedUp = stubOrgListing(Map.of(
                 "d1", ResourceRole.OWNER, "d2", ResourceRole.VIEWER, "d5", ResourceRole.VIEWER));
 
@@ -416,24 +484,459 @@ class DatasourceApiServiceImplTest {
     }
 
     /**
-     * Catches the application listing using the wrong organization or failing for an unknown application: the
-     * datasources of the application's organization are listed (with the same permission filter), an unknown
-     * application lists nothing and reads no datasource.
+     * D1, NEW-132: a visitor who is not a member of the organization is NOT_AUTHORIZED, even when they hold USE on one of its
+     * datasources, and the organization's datasources are not read.
      */
     @Test
-    void listAppDataSources_listsTheApplicationsOrganization_andNothingForAnUnknownApplication() {
+    void listOrgDataSources_aNonMemberIsRefusedNEW132() {
+        stubOrgMembership(false);
+        stubOrgListing(Map.of("d1", ResourceRole.VIEWER), true);
+
+        StepVerifier.create(service.listOrgDataSources(ORG_ID, null, null))
+                .expectErrorSatisfies(error -> assertBizError(error, BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED")).verify();
+
+        verify(datasourceService, never()).getByOrgId(any());
+        say("listOrgDataSources: a non-member is refused, no datasource read");
+    }
+
+    /**
+     * P3, S4 (review 2): the application listing answers a visitor who is not a member of the application's organization with
+     * an EMPTY list, not an error (NOT_AUTHORIZED is HTTP 401, which the web client takes for an expired session), although
+     * they hold USE on d1; no datasource and no permission is read.
+     */
+    @Test
+    void listAppDataSources_aNonMemberGetsAnEmptyList_andNoDatasourceIsRead() {
+        stubOrgMembership(false);
+        stubOrgListing(Map.of("d1", ResourceRole.VIEWER), true);
+        when(applicationService.findById(APP_ID))
+                .thenReturn(Mono.just(Application.builder().id(APP_ID).organizationId(ORG_ID).build()));
+
+        StepVerifier.create(service.listAppDataSources(APP_ID, null, null).collectList())
+                .assertNext(views -> assertThat(views).isEmpty())
+                .verifyComplete();
+
+        verify(datasourceService, never()).getByOrgId(any());
+        verify(resourcePermissionService, never()).getMaxMatchingPermission(any(), anyCollection(), any());
+        say("listAppDataSources: a non-member holding USE on d1 gets an empty list, no datasource read");
+    }
+
+    /** A member of the application's organization gets the USE-filtered list: d1 (OWNER) and d2 (VIEWER) are listed, d3 without permission is not. */
+    @Test
+    void listAppDataSources_aMemberGetsTheUseFilteredList() {
+        stubOrgMembership(true);
         stubOrgListing(Map.of("d1", ResourceRole.OWNER, "d2", ResourceRole.VIEWER));
         when(applicationService.findById(APP_ID))
                 .thenReturn(Mono.just(Application.builder().id(APP_ID).organizationId(ORG_ID).build()));
 
+        StepVerifier.create(service.listAppDataSources(APP_ID, null, null).collectList())
+                .assertNext(views -> assertThat(views).extracting(view -> view.datasource().getId())
+                        .containsExactlyInAnyOrder("d1", "d2"))
+                .verifyComplete();
+        say("listAppDataSources: a member gets the USE-filtered list");
+    }
+
+    /**
+     * Catches the application listing using the wrong organization, or answering the application cases differently from
+     * production: the datasources of the application's organization are listed (with the same permission filter); an unknown
+     * application is NO_RESOURCE_FOUND (the real {@code ApplicationServiceImpl.findById}, over a repository that finds
+     * nothing, HTTP 500, as before NEW-132), with no membership check and no datasource read; an existing application of an
+     * organization the visitor does not belong to is an empty list, no datasource read (limit: an unknown id is still told
+     * apart from an existing foreign one, as it was before; that is the production behavior, pinned here, not prevented).
+     */
+    @Test
+    void listAppDataSources_listsTheApplicationsOrganization_unknownIsNoResourceFound_foreignIsEmpty() {
+        ApplicationRepository applicationRepository = mock(ApplicationRepository.class);
+        ApplicationServiceImpl productionApplicationService = new ApplicationServiceImpl(mock(MongoUpsertHelper.class),
+                mock(ResourcePermissionService.class), applicationRepository, mock(UserRepository.class), mock(ApplicationRecordService.class));
+        lenient().when(applicationService.findById(any())).thenAnswer(invocation -> productionApplicationService.findById(invocation.getArgument(0)));
+        stubOrgMembership(true);
+        lenient().when(orgMemberService.getOrgMember(OTHER_ORG_ID, VISITOR_ID)).thenReturn(Mono.empty());
+        stubOrgListing(Map.of("d1", ResourceRole.OWNER, "d2", ResourceRole.VIEWER));
+        when(applicationRepository.findByIdWithDsl(APP_ID))
+                .thenReturn(Mono.just(Application.builder().id(APP_ID).organizationId(ORG_ID).build()));
+        when(applicationRepository.findByIdWithDsl(FOREIGN_APP_ID))
+                .thenReturn(Mono.just(Application.builder().id(FOREIGN_APP_ID).organizationId(OTHER_ORG_ID).build()));
+        when(applicationRepository.findByIdWithDsl(UNKNOWN_APP_ID)).thenReturn(Mono.empty());
+
         StepVerifier.create(service.listAppDataSources(APP_ID, "alpha", null).collectList())
                 .assertNext(views -> assertThat(views).extracting(view -> view.datasource().getId()).containsExactly("d1"))
                 .verifyComplete();
-
-        when(applicationService.findById("unknown")).thenReturn(Mono.empty());
-        StepVerifier.create(service.listAppDataSources("unknown", null, null)).verifyComplete();
         verify(datasourceService, times(1)).getByOrgId(any());
-        say("listAppDataSources: application org listed, unknown application -> empty");
+
+        StepVerifier.create(service.listAppDataSources(UNKNOWN_APP_ID, null, null))
+                .expectErrorSatisfies(error -> assertBizError(error, BizError.NO_RESOURCE_FOUND, "CANT_FIND_APPLICATION")).verify();
+        StepVerifier.create(service.listAppDataSources(FOREIGN_APP_ID, null, null).collectList())
+                .assertNext(views -> assertThat(views).isEmpty())
+                .verifyComplete();
+        verify(datasourceService, times(1)).getByOrgId(any());
+        say("listAppDataSources: application org listed; unknown application -> NO_RESOURCE_FOUND; foreign application -> empty list; no extra datasource read");
+    }
+
+    // ------------------------------------------------------------------ P4: a list answer for a visitor who may not manage
+
+    private static final String REST_TYPE = "restApi";
+    private static final String GRAPHQL_TYPE = "graphql";
+    private static final String VIEWER_REST_ID = "v-rest";
+    private static final String VIEWER_GRAPHQL_ID = "v-gql";
+    private static final String VIEWER_JS_ID = "v-js";
+    private static final String VIEWER_SQL_ID = "v-sql";
+    private static final String OWNER_REST_ID = "o-rest";
+    private static final String DOWNGRADED_CREATOR_ID = "creator-rest";
+    private static final String GROUP_OWNER_ID = "group-rest";
+    private static final String NULL_CONFIG_ID = "null-config";
+    private static final String THROWING_ID = "throwing";
+    private static final String NEIGHBOUR_ID = "neighbour";
+    private static final String OTHER_CREATOR_ID = "u-other";
+    private static final String REST_URL = "https://api.example.org/v1";
+    private static final String THROWN_MESSAGE = "V-THROW-MESSAGE";
+    private static final String OPERATION = "op-1";
+    private static final String SPEC_KEY = "spec";
+    private static final String QUERY_CONFIG_KEY = "queryConfig";
+    private static final String MEMBER_BODY = "body";
+    private static final String MEMBER_HEADERS = "headers";
+    private static final String MEMBER_URL = "url";
+
+    /** A config whose {@code withoutManagerOnlyValues()} fails, with a message that quotes a value. */
+    private static final class ThrowingConfig implements DatasourceConnectionConfig {
+        @Override
+        public DatasourceConnectionConfig mergeWithUpdatedConfig(DatasourceConnectionConfig detailConfig) {
+            return detailConfig;
+        }
+
+        @Override
+        public DatasourceConnectionConfig withoutManagerOnlyValues() {
+            throw new IllegalStateException(THROWN_MESSAGE);
+        }
+    }
+
+    private static List<Property> markedProperties(String marker) {
+        return List.of(new Property("key-" + marker, "value-" + marker));
+    }
+
+    /** Markers {@code <item>-REST-H}, {@code -P}, {@code -F} and {@code -B}. */
+    private static RestApiDatasourceConfig restConfig(String item) {
+        return RestApiDatasourceConfig.builder().url(REST_URL)
+                .params(markedProperties(item + "-REST-P")).bodyFormData(markedProperties(item + "-REST-F"))
+                .headers(markedProperties(item + "-REST-H")).body(item + "-REST-B").build();
+    }
+
+    private static List<String> restMarkers(String item) {
+        return List.of(item + "-REST-H", item + "-REST-P", item + "-REST-F", item + "-REST-B");
+    }
+
+    private static GraphQLDatasourceConfig graphQlConfig(String item) {
+        return GraphQLDatasourceConfig.builder().url(REST_URL)
+                .params(markedProperties(item + "-GQL-P")).bodyFormData(markedProperties(item + "-GQL-F"))
+                .headers(markedProperties(item + "-GQL-H")).body(item + "-GQL-B").build();
+    }
+
+    private static List<String> graphQlMarkers(String item) {
+        return List.of(item + "-GQL-H", item + "-GQL-P", item + "-GQL-F", item + "-GQL-B");
+    }
+
+    /** Markers {@code <item>-JP} (param), {@code -JH} (header), {@code -JD} (dynamic param) and {@code -JE} ({@code extra}). */
+    private static JsDatasourceConnectionConfig pluginConfig(String item) {
+        JsDatasourceConnectionConfig config = jsConfig(Map.of(SPEC_KEY, item + "-JE"));
+        config.put("host", item + "-JP");
+        config.put(JsDatasourceConnectionConfig.HEADERS_KEY, List.of(Map.of("key", "Authorization", "value", item + "-JH")));
+        config.put("dynamicParamsConfig", Map.of("token", item + "-JD"));
+        return config;
+    }
+
+    private static List<String> pluginMarkers(String item) {
+        return List.of(item + "-JP", item + "-JH", item + "-JD", item + "-JE");
+    }
+
+    private static MysqlDatasourceConfig sqlConfig(String item) {
+        return MysqlDatasourceConfig.builder().database("app").host("db.example.org").enableTurnOffPreparedStatement(true)
+                .extParams(Map.of("option", item + "-X")).build();
+    }
+
+    private static Datasource withConfig(String id, String type, String createdBy, DatasourceConnectionConfig config) {
+        Datasource datasource = listed(id, "Name " + id, type, DatasourceStatus.NORMAL, createdBy);
+        datasource.setDetailConfig(config);
+        return datasource;
+    }
+
+    /** The datasources of one answer, new objects every call as the repository converts them: the service replaces their configs. */
+    private static List<Datasource> markedDatasources() {
+        return List.of(
+                withConfig(VIEWER_REST_ID, REST_TYPE, "u1", restConfig("V")),
+                withConfig(VIEWER_GRAPHQL_ID, GRAPHQL_TYPE, "u1", graphQlConfig("V")),
+                withConfig(VIEWER_JS_ID, JS_TYPE, "u1", pluginConfig("V")),
+                withConfig(VIEWER_SQL_ID, SQL_TYPE, "u1", sqlConfig("V")),
+                withConfig(OWNER_REST_ID, REST_TYPE, "u1", restConfig("O")),
+                withConfig(DOWNGRADED_CREATOR_ID, REST_TYPE, VISITOR_ID, restConfig("C")),
+                withConfig(GROUP_OWNER_ID, REST_TYPE, OTHER_CREATOR_ID, restConfig("G")),
+                withConfig(NULL_CONFIG_ID, REST_TYPE, "u1", null),
+                withConfig(THROWING_ID, REST_TYPE, "u1", new ThrowingConfig()),
+                withConfig(NEIGHBOUR_ID, REST_TYPE, "u1", restConfig("N")));
+    }
+
+    /**
+     * The effective role of the visitor per datasource. The creator's own OWNER grant of {@link #DOWNGRADED_CREATOR_ID} was
+     * changed to VIEWER; {@link #GROUP_OWNER_ID} was created by someone else and the visitor holds OWNER through a group.
+     */
+    private static final Map<String, ResourceRole> MARKED_ROLES = Map.of(
+            VIEWER_REST_ID, ResourceRole.VIEWER, VIEWER_GRAPHQL_ID, ResourceRole.VIEWER, VIEWER_JS_ID, ResourceRole.VIEWER,
+            VIEWER_SQL_ID, ResourceRole.VIEWER, OWNER_REST_ID, ResourceRole.OWNER, DOWNGRADED_CREATOR_ID, ResourceRole.VIEWER,
+            GROUP_OWNER_ID, ResourceRole.OWNER, NULL_CONFIG_ID, ResourceRole.VIEWER, THROWING_ID, ResourceRole.VIEWER,
+            NEIGHBOUR_ID, ResourceRole.VIEWER);
+
+    private static final String GROUP_HOLDER_ID = "group-of-the-visitor";
+
+    /**
+     * The visitor's permission on a datasource: held through a group ({@link #GROUP_HOLDER_ID}) for {@link #GROUP_OWNER_ID}, as a
+     * user (the visitor) for every other.
+     */
+    private static ResourcePermission markedPermission(String datasourceId, ResourceRole role) {
+        boolean throughGroup = GROUP_OWNER_ID.equals(datasourceId);
+        return ResourcePermission.builder()
+                .resourceType(ResourceType.DATASOURCE)
+                .resourceId(datasourceId)
+                .resourceHolder(throughGroup ? ResourceHolder.GROUP : ResourceHolder.USER)
+                .resourceHolderId(throughGroup ? GROUP_HOLDER_ID : VISITOR_ID)
+                .resourceRole(role)
+                .build();
+    }
+
+    /** The org (and application) listing of {@code stored}, with the visitor holding {@code roles}; each call reads new objects. */
+    private void stubMarkedListing(Supplier<List<Datasource>> stored, Map<String, ResourceRole> roles) {
+        stubOrgMembership(true);
+        lenient().when(applicationService.findById(APP_ID))
+                .thenReturn(Mono.just(Application.builder().id(APP_ID).organizationId(ORG_ID).build()));
+        lenient().when(datasourceService.getByOrgId(ORG_ID)).thenAnswer(invocation -> Flux.fromIterable(stored.get()));
+        Map<String, ResourcePermission> permissions = new HashMap<>();
+        roles.forEach((id, role) -> permissions.put(id, markedPermission(id, role)));
+        lenient().when(resourcePermissionService.getMaxMatchingPermission(eq(VISITOR_ID), anyCollection(), eq(USE_DATASOURCES)))
+                .thenReturn(Mono.just(permissions));
+        User creator = new User();
+        creator.setId("u1");
+        creator.setName("Una");
+        lenient().when(userService.getByIds(anyCollection())).thenReturn(Mono.just(Map.of("u1", creator)));
+        lenient().when(datasourceService.removePasswordTypeKeysFromJsDatasourcePluginConfig(any())).thenReturn(Mono.empty());
+        lenient().when(jsDatasourceHelper.processDynamicQueryConfig(any())).thenReturn(Mono.empty());
+    }
+
+    private Flux<DatasourceView> list(String listing) {
+        return ORG_LISTING.equals(listing) ? service.listOrgDataSources(ORG_ID, null, null) : service.listAppDataSources(APP_ID, null, null);
+    }
+
+    private static Map<String, DatasourceView> byId(List<DatasourceView> views) {
+        Map<String, DatasourceView> byId = new HashMap<>();
+        views.forEach(view -> byId.put(view.datasource().getId(), view));
+        return byId;
+    }
+
+    /** The whole config as JSON (no view), so that a member of any view is found. */
+    private static String fullJson(Datasource datasource) {
+        return JsonUtils.toJson(datasource.getDetailConfig());
+    }
+
+    private static void assertNoMarker(String item, String json, List<String> markers) {
+        for (String marker : markers) {
+            assertThat(json).as(item + " must not carry " + marker).doesNotContain(marker);
+        }
+    }
+
+    private static void assertEveryMarker(String item, String json, List<String> markers) {
+        for (String marker : markers) {
+            assertThat(json).as(item + " must carry " + marker).contains(marker);
+        }
+    }
+
+    /**
+     * P4 (S2), both listings, one answer: a datasource the visitor may use but not manage (VIEWER items of REST, GraphQL, JS
+     * plugin and SQL kinds, and a creator whose own grant was downgraded to VIEWER) is listed without its manager-only values;
+     * a manager's (OWNER, and OWNER through a group) is as stored. Assertions are per item and per marker. Catches the
+     * replacement removed (the VIEWER markers appear), the manage flag read as false for every item (the OWNER markers are
+     * gone), and the creator treated as a manager.
+     */
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {ORG_LISTING, APP_LISTING})
+    void listDataSources_aVisitorWhoMayOnlyUseGetsNoManagerOnlyValues_aManagerGetsTheStoredConfig(String listing) {
+        stubMarkedListing(DatasourceApiServiceImplTest::markedDatasources, MARKED_ROLES);
+
+        StepVerifier.create(list(listing).collectList())
+                .assertNext(views -> {
+                    Map<String, DatasourceView> byId = byId(views);
+                    assertThat(byId).containsOnlyKeys(MARKED_ROLES.keySet());
+
+                    DatasourceView viewerRest = byId.get(VIEWER_REST_ID);
+                    assertThat(viewerRest.edit()).isFalse();
+                    assertNoMarker(VIEWER_REST_ID, fullJson(viewerRest.datasource()), restMarkers("V"));
+                    JsonNode restTree = JsonUtils.readTree(JsonUtils.toJsonSafely(viewerRest.datasource().getDetailConfig(), JsonViews.Public.class));
+                    say("V-REST Public config: %s", restTree);
+                    assertThat(restTree.has(MEMBER_BODY)).as("the body key stays").isTrue();
+                    assertThat(restTree.get(MEMBER_BODY).isNull()).as("the body is an explicit JSON null").isTrue();
+                    assertThat(restTree.get(MEMBER_HEADERS).isArray() && restTree.get(MEMBER_HEADERS).isEmpty()).as("headers are []").isTrue();
+                    assertThat(restTree.get(MEMBER_URL).asString()).as("the url is kept").isEqualTo(REST_URL);
+
+                    DatasourceView viewerGraphQl = byId.get(VIEWER_GRAPHQL_ID);
+                    assertThat(viewerGraphQl.edit()).isFalse();
+                    assertNoMarker(VIEWER_GRAPHQL_ID, fullJson(viewerGraphQl.datasource()), graphQlMarkers("V"));
+
+                    DatasourceView viewerJs = byId.get(VIEWER_JS_ID);
+                    assertThat(viewerJs.edit()).isFalse();
+                    assertNoMarker(VIEWER_JS_ID, fullJson(viewerJs.datasource()), pluginMarkers("V"));
+                    assertThat(JsonUtils.toJson(viewerJs.datasource().getDetailConfig())).as("the JS config is {}").isEqualTo("{}");
+
+                    DatasourceView viewerSql = byId.get(VIEWER_SQL_ID);
+                    assertThat(viewerSql.edit()).isFalse();
+                    assertNoMarker(VIEWER_SQL_ID, fullJson(viewerSql.datasource()), List.of("V-X"));
+                    assertThat(((MysqlDatasourceConfig) viewerSql.datasource().getDetailConfig()).isEnableTurnOffPreparedStatement())
+                            .as("the SQL flag is kept").isTrue();
+
+                    DatasourceView downgradedCreator = byId.get(DOWNGRADED_CREATOR_ID);
+                    assertThat(downgradedCreator.edit()).isFalse();
+                    assertNoMarker(DOWNGRADED_CREATOR_ID, fullJson(downgradedCreator.datasource()), restMarkers("C"));
+
+                    DatasourceView owner = byId.get(OWNER_REST_ID);
+                    assertThat(owner.edit()).isTrue();
+                    assertEveryMarker(OWNER_REST_ID, fullJson(owner.datasource()), restMarkers("O"));
+
+                    DatasourceView groupOwner = byId.get(GROUP_OWNER_ID);
+                    assertThat(groupOwner.edit()).isTrue();
+                    assertEveryMarker(GROUP_OWNER_ID, fullJson(groupOwner.datasource()), restMarkers("G"));
+
+                    assertThat(byId.get(NULL_CONFIG_ID).datasource().getDetailConfig()).as("a null config stays null").isNull();
+                })
+                .verifyComplete();
+        say("%s: VIEWER and downgraded creator withheld, OWNER and group OWNER as stored, null config null", listing);
+    }
+
+    /**
+     * P4: a config whose {@code withoutManagerOnlyValues()} throws is listed as null for that datasource only, its neighbour
+     * keeps the withheld config it would have had, and the log names the datasource id, its type and the exception class but
+     * not the exception's message. Catches the failure failing the whole list, or leaving the full config in the answer.
+     */
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {ORG_LISTING, APP_LISTING})
+    void listDataSources_aConfigThatCannotBeWithheldIsNullForThatDatasourceOnly_andTheLogHasNoMessage(String listing) {
+        stubMarkedListing(DatasourceApiServiceImplTest::markedDatasources, MARKED_ROLES);
+        Logger serviceLogger = (Logger) LoggerFactory.getLogger(DatasourceApiServiceImpl.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        serviceLogger.addAppender(logs);
+        try {
+            StepVerifier.create(list(listing).collectList())
+                    .assertNext(views -> {
+                        Map<String, DatasourceView> byId = byId(views);
+                        assertThat(byId.get(THROWING_ID).datasource().getDetailConfig()).as("the config of the throwing item").isNull();
+                        assertThat(byId.get(THROWING_ID).edit()).isFalse();
+                        DatasourceView neighbour = byId.get(NEIGHBOUR_ID);
+                        assertThat(neighbour.datasource().getDetailConfig()).as("the neighbour keeps a config").isNotNull();
+                        assertNoMarker(NEIGHBOUR_ID, fullJson(neighbour.datasource()), restMarkers("N"));
+                        assertThat(((RestApiDatasourceConfig) neighbour.datasource().getDetailConfig()).getUrl()).isEqualTo(REST_URL);
+                    })
+                    .verifyComplete();
+        } finally {
+            serviceLogger.detachAppender(logs);
+        }
+        List<String> messages = logs.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+        say("%s: log lines %s", listing, messages);
+        assertThat(messages).hasSize(1);
+        assertThat(messages.get(0)).contains(THROWING_ID, REST_TYPE, IllegalStateException.class.getName()).doesNotContain(THROWN_MESSAGE);
+        assertThat(logs.list.get(0).getThrowableProxy()).as("no exception, so no message, is logged").isNull();
+    }
+
+    /**
+     * P4: the visitor's view is built from the full config. {@code processDynamicQueryConfig} is stubbed with an answer that
+     * records the {@code extra.spec} it receives and then sets the plugin definition's {@code queryConfig} to an operation:
+     * the VIEWER view keeps that {@code queryConfig} (derived metadata, kept by decision), and its config is empty. Catches
+     * the replacement moved before {@code processDynamicQueryConfig}: the answer then receives no {@code extra.spec}.
+     */
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {ORG_LISTING, APP_LISTING})
+    void listDataSources_theConfigIsWithheldOnlyAfterTheDynamicQueryConfigWasComputedFromTheFullConfig(String listing) {
+        stubMarkedListing(() -> List.of(withConfig(VIEWER_JS_ID, JS_TYPE, "u1", pluginConfig("V"))), Map.of(VIEWER_JS_ID, ResourceRole.VIEWER));
+        AtomicReference<Object> receivedExtra = new AtomicReference<>();
+        doAnswer(invocation -> {
+            Datasource datasource = invocation.getArgument(0);
+            receivedExtra.set(((JsDatasourceConnectionConfig) datasource.getDetailConfig()).getExtra());
+            DatasourcePluginDefinition definition = new DatasourcePluginDefinition();
+            definition.put(QUERY_CONFIG_KEY, Map.of("operations", List.of(OPERATION)));
+            datasource.setPluginDefinition(definition);
+            return Mono.empty();
+        }).when(jsDatasourceHelper).processDynamicQueryConfig(any());
+
+        StepVerifier.create(list(listing).collectList())
+                .assertNext(views -> {
+                    assertThat(views).hasSize(1);
+                    DatasourceView viewer = views.get(0);
+                    assertThat(viewer.edit()).isFalse();
+                    say("%s: the helper received extra %s; the view keeps %s and config %s", listing, receivedExtra.get(),
+                            viewer.datasource().getPluginDefinition(), JsonUtils.toJson(viewer.datasource().getDetailConfig()));
+                    assertThat(receivedExtra.get()).as("extra received by processDynamicQueryConfig").isEqualTo(Map.of(SPEC_KEY, "V-JE"));
+                    assertThat(JsonUtils.toJson(viewer.datasource().getPluginDefinition().get(QUERY_CONFIG_KEY))).contains(OPERATION);
+                    assertThat(JsonUtils.toJson(viewer.datasource().getDetailConfig())).isEqualTo("{}");
+                })
+                .verifyComplete();
+        verify(jsDatasourceHelper, times(1)).processDynamicQueryConfig(any());
+    }
+
+    /** The smallest list that stalled a listing (448 items completed). */
+    private static final int FIRST_STALLING_LIST_SIZE = 449;
+    private static final int LARGE_LIST_SIZE = 1000;
+    private static final Duration LARGE_LIST_WAIT = Duration.ofSeconds(5);
+    private static final String ORG_LISTING = "listOrgDataSources";
+    private static final String APP_LISTING = "listAppDataSources";
+
+    static Stream<Arguments> largeListings() {
+        return Stream.of(ORG_LISTING, APP_LISTING)
+                .flatMap(listing -> Stream.of(FIRST_STALLING_LIST_SIZE, LARGE_LIST_SIZE)
+                        .map(count -> Arguments.of(listing, count)));
+    }
+
+    /**
+     * Catches a listing that never answers once the organization has 449 or more datasources: every usable one is
+     * listed, the one without permission and the deleted one are not, and the answer comes within the wait.
+     */
+    @ParameterizedTest(name = "{0} with {1} datasources")
+    @MethodSource("largeListings")
+    void largeListings_answerEveryUsableDatasource(String listing, int count) {
+        stubVisitor();
+        List<Datasource> stored = new ArrayList<>();
+        Map<String, ResourcePermission> permissions = new HashMap<>();
+        List<String> usableIds = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            String id = "big-" + i;
+            stored.add(listed(id, "Name " + i, SQL_TYPE, DatasourceStatus.NORMAL, "u1"));
+            permissions.put(id, ResourcePermission.builder().resourceRole(ResourceRole.OWNER).build());
+            usableIds.add(id);
+        }
+        stored.add(listed("no-permission", "Without use", SQL_TYPE, DatasourceStatus.NORMAL, "u1"));
+        stored.add(listed("deleted", "Deleted", SQL_TYPE, DatasourceStatus.DELETED, "u1"));
+        lenient().when(orgMemberService.getOrgMember(ORG_ID, VISITOR_ID))
+                .thenReturn(Mono.just(new OrgMember(ORG_ID, VISITOR_ID, MemberRole.MEMBER, "CURRENT", 0L)));
+        lenient().when(applicationService.findById(APP_ID))
+                .thenReturn(Mono.just(Application.builder().id(APP_ID).organizationId(ORG_ID).build()));
+        when(datasourceService.getByOrgId(ORG_ID)).thenAnswer(invocation -> Flux.fromIterable(stored));
+        when(resourcePermissionService.getMaxMatchingPermission(eq(VISITOR_ID), anyCollection(), eq(USE_DATASOURCES)))
+                .thenReturn(Mono.just(permissions));
+        User creator = new User();
+        creator.setId("u1");
+        creator.setName("Una");
+        lenient().when(userService.getByIds(anyCollection())).thenReturn(Mono.just(Map.of("u1", creator)));
+        lenient().when(datasourceService.removePasswordTypeKeysFromJsDatasourcePluginConfig(any())).thenReturn(Mono.empty());
+        lenient().when(jsDatasourceHelper.processDynamicQueryConfig(any())).thenReturn(Mono.empty());
+
+        Flux<DatasourceView> views = ORG_LISTING.equals(listing)
+                ? service.listOrgDataSources(ORG_ID, null, null)
+                : service.listAppDataSources(APP_ID, null, null);
+        long startedAt = System.nanoTime();
+        StepVerifier.create(views.collectList())
+                .assertNext(listed -> {
+                    assertThat(listed).extracting(view -> view.datasource().getId())
+                            .containsExactlyInAnyOrderElementsOf(usableIds);
+                    assertThat(listed).allSatisfy(view -> {
+                        assertThat(view.edit()).as("edit flag").isTrue();
+                        assertThat(view.creatorName()).as("creator").isEqualTo("Una");
+                    });
+                })
+                .expectComplete()
+                .verify(LARGE_LIST_WAIT);
+        say("%s with %d datasources: %d listed in %d ms", listing, count, count, (System.nanoTime() - startedAt) / 1_000_000);
     }
 
     // ------------------------------------------------------------------ update
@@ -845,7 +1348,7 @@ class DatasourceApiServiceImplTest {
 
         StepVerifier.create(service.getPluginDynamicConfig(request)).expectNext(List.of("result")).verifyComplete();
 
-        verifyNoInteractions(datasourceRepository);
+        verifyNoInteractions(datasourceRepository, sessionUserService, resourcePermissionService);
         request.forEach(item -> assertThat(item.getDataSourceConfig()).doesNotContainKey(EXTRA_KEY));
         say("getPluginDynamicConfig: only blank datasource ids -> forwarded unchanged");
     }
@@ -857,10 +1360,50 @@ class DatasourceApiServiceImplTest {
     }
 
     /**
+     * The visitor may manage exactly {@code manageable}, and the single-id permission lookup answers that, as the real
+     * handler does for one id (it resolves the organization of that id). The batched lookups answer every asked id as
+     * granted, as the real handler does for an admin of the organization of the first id: a batched check would let
+     * every other id through. Returns the ids the single-id lookup was asked for, in order.
+     */
+    private List<String> stubManageableDatasources(String... manageable) {
+        stubVisitor();
+        Set<String> granted = Set.of(manageable);
+        List<String> askedIds = new ArrayList<>();
+        lenient().when(resourcePermissionService.getMaxMatchingPermission(eq(VISITOR_ID), any(String.class), eq(MANAGE_DATASOURCES)))
+                .thenAnswer(invocation -> {
+                    String datasourceId = invocation.getArgument(1);
+                    askedIds.add(datasourceId);
+                    return granted.contains(datasourceId)
+                           ? Mono.just(ResourcePermission.builder().resourceId(datasourceId).resourceRole(ResourceRole.OWNER).build())
+                           : Mono.empty();
+                });
+        lenient().when(resourcePermissionService.filterResourceWithPermission(eq(VISITOR_ID), anyCollection(), eq(MANAGE_DATASOURCES)))
+                .thenAnswer(invocation -> Flux.fromIterable(invocation.<Collection<String>>getArgument(1)));
+        lenient().when(resourcePermissionService.getMaxMatchingPermission(eq(VISITOR_ID), anyCollection(), eq(MANAGE_DATASOURCES)))
+                .thenAnswer(invocation -> Flux.fromIterable(invocation.<Collection<String>>getArgument(1))
+                        .collectMap(id -> id, id -> ResourcePermission.builder().resourceId(id).resourceRole(ResourceRole.OWNER).build()));
+        return askedIds;
+    }
+
+    /** The repository answers, from {@code stored}, the datasources whose id it is asked for, as {@code findAllById} does. */
+    private ArgumentCaptor<Iterable<String>> stubRepository(Datasource... stored) {
+        Map<String, Datasource> byId = new HashMap<>();
+        for (Datasource datasource : stored) {
+            byId.put(datasource.getId(), datasource);
+        }
+        ArgumentCaptor<Iterable<String>> askedIds = ArgumentCaptor.forClass(Iterable.class);
+        when(datasourceRepository.findAllById(askedIds.capture())).thenAnswer(invocation ->
+                Flux.fromIterable(invocation.<Iterable<String>>getArgument(0)).mapNotNull(byId::get));
+        return askedIds;
+    }
+
+    /**
      * Catches the wrong plugin config being forwarded: {@code extra} is taken only from JS-plugin datasources whose
      * config is a JS connection config with a non-null extra; each request with a non-blank datasource id gets the
      * {@code extra} key (null when its datasource supplied none), a request with a blank id is untouched, and the plugin
-     * client is called after the injection with the same requests and its result is returned.
+     * client is called after the injection with the same requests and its result is returned. The visitor may manage
+     * every stored datasource here; the permission is asked once for every non-blank id and the repository only for the
+     * ids it let through.
      */
     @Test
     void getPluginDynamicConfig_injectsExtraOfJsDatasourcesOnly_beforeCallingThePluginClient() {
@@ -873,12 +1416,13 @@ class DatasourceApiServiceImplTest {
         List<GetPluginDynamicConfigRequestDTO> request = List.of(withExtra, withoutExtra, nonJs, notJsConfig, unknown, blank);
         when(datasourceMetaInfoService.isJsDatasourcePlugin(any())).thenAnswer(invocation ->
                 JS_TYPE.equals(invocation.getArgument(0)));
-        ArgumentCaptor<Iterable<String>> askedIds = ArgumentCaptor.forClass(Iterable.class);
-        when(datasourceRepository.findAllById(askedIds.capture())).thenReturn(Flux.just(
+        List<String> permissionAskedIds = stubManageableDatasources("js-with-extra", "js-without-extra", "sql-with-extra",
+                "js-with-other-config");
+        ArgumentCaptor<Iterable<String>> askedIds = stubRepository(
                 stored("js-with-extra", JS_TYPE, jsConfig("EXTRA")),
                 stored("js-without-extra", JS_TYPE, jsConfig(null)),
                 stored("sql-with-extra", SQL_TYPE, jsConfig("NOT-FOR-SQL")),
-                stored("js-with-other-config", JS_TYPE, org.mockito.Mockito.mock(DatasourceConnectionConfig.class))));
+                stored("js-with-other-config", JS_TYPE, org.mockito.Mockito.mock(DatasourceConnectionConfig.class)));
         AtomicReference<Map<String, Object>> configAtClientCall = new AtomicReference<>();
         when(datasourcePluginClient.getPluginDynamicConfig(request)).thenReturn(Mono.defer(() -> {
             configAtClientCall.set(new HashMap<>(withExtra.getDataSourceConfig()));
@@ -887,8 +1431,10 @@ class DatasourceApiServiceImplTest {
 
         StepVerifier.create(service.getPluginDynamicConfig(request)).expectNext(List.of("client-result")).verifyComplete();
 
-        assertThat(askedIds.getValue()).containsExactlyInAnyOrder("js-with-extra", "js-without-extra", "sql-with-extra",
+        assertThat(permissionAskedIds).containsExactlyInAnyOrder("js-with-extra", "js-without-extra", "sql-with-extra",
                 "js-with-other-config", "unknown-id");
+        assertThat(askedIds.getValue()).containsExactlyInAnyOrder("js-with-extra", "js-without-extra", "sql-with-extra",
+                "js-with-other-config");
         assertThat(configAtClientCall.get()).containsEntry("k", "v").containsEntry(EXTRA_KEY, "EXTRA");
         assertThat(withoutExtra.getDataSourceConfig()).containsKey(EXTRA_KEY).containsEntry(EXTRA_KEY, null);
         assertThat(nonJs.getDataSourceConfig()).containsKey(EXTRA_KEY).containsEntry(EXTRA_KEY, null);
@@ -899,26 +1445,86 @@ class DatasourceApiServiceImplTest {
     }
 
     /**
-     * Pins the plan section 9 row "DatasourceApiServiceImpl.getPluginDynamicConfig loads the requested datasource ids
-     * ... with no permission or organization check": the request names a JS datasource of another organization, the
-     * datasource is loaded by id and its {@code extra} is copied into the request that is forwarded to the plugin
-     * service, and no session or permission service is touched. A fix changes this test on purpose.
+     * Catches another datasource's {@code extra} reaching the plugin service (BF-019, formerly pinned as "loads the
+     * requested datasource ids ... with no permission or organization check"): the visitor may not manage the requested
+     * JS datasource, so the repository is not asked at all, the request is forwarded with a null {@code extra}, and no
+     * error is raised (it is treated like an unknown id). Which organization the datasource is in is decided by the
+     * permission lookup of that id (the real handler resolves it from the datasource), so it is not modelled here.
      */
     @Test
-    void getPluginDynamicConfig_foreignOrganizationsDatasource_extraIsCopiedWithNoPermissionCheck_pinsDefect() {
-        Datasource foreign = stored("foreign-js", JS_TYPE, jsConfig("FOREIGN-EXTRA"));
-        foreign.setOrganizationId(OTHER_ORG_ID);
-        GetPluginDynamicConfigRequestDTO request = dto("foreign-js", new HashMap<>());
-        when(datasourceMetaInfoService.isJsDatasourcePlugin(JS_TYPE)).thenReturn(true);
-        when(datasourceRepository.findAllById(any())).thenReturn(Flux.just(foreign));
+    void getPluginDynamicConfig_datasourceTheVisitorMayNotManage_givesNoExtraAndIsNotLoaded() {
+        Datasource notManageable = stored("not-manageable-js", JS_TYPE, jsConfig("FOREIGN-EXTRA"));
+        notManageable.setOrganizationId(OTHER_ORG_ID);
+        GetPluginDynamicConfigRequestDTO request = dto("not-manageable-js", new HashMap<>());
+        lenient().when(datasourceMetaInfoService.isJsDatasourcePlugin(JS_TYPE)).thenReturn(true);
+        List<String> permissionAskedIds = stubManageableDatasources();
+        lenient().when(datasourceRepository.findAllById(any())).thenReturn(Flux.just(notManageable));
         when(datasourcePluginClient.getPluginDynamicConfig(List.of(request))).thenReturn(Mono.just(List.of()));
 
         StepVerifier.create(service.getPluginDynamicConfig(List.of(request))).expectNext(List.of()).verifyComplete();
 
-        assertThat(request.getDataSourceConfig()).containsEntry(EXTRA_KEY, "FOREIGN-EXTRA");
-        verifyNoInteractions(sessionUserService, resourcePermissionService);
-        say("getPluginDynamicConfig: extra of a datasource of %s copied, no permission or org check (section 9 defect pinned)",
-                OTHER_ORG_ID);
+        assertThat(request.getDataSourceConfig()).containsKey(EXTRA_KEY).containsEntry(EXTRA_KEY, null);
+        verify(datasourceRepository, never()).findAllById(any());
+        assertThat(permissionAskedIds).containsExactly("not-manageable-js");
+        say("getPluginDynamicConfig: datasource the visitor may not manage -> not loaded, extra null");
+    }
+
+    /**
+     * Catches the permission being checked for the whole request instead of for each datasource (a batched lookup grants
+     * an admin of the first id's organization every id): of two JS datasources only the one the visitor may manage gives
+     * its {@code extra}; the other request gets a null one. Both orders are run, so neither id is always the first.
+     */
+    @ParameterizedTest(name = "[{index}] manageable first: {0}")
+    @ValueSource(booleans = {true, false})
+    void getPluginDynamicConfig_mixedRequest_onlyTheManageableDatasourceGivesItsExtra(boolean manageableFirst) {
+        Datasource manageable = stored("manageable-js", JS_TYPE, jsConfig("OWN-EXTRA"));
+        Datasource foreign = stored("foreign-js", JS_TYPE, jsConfig("FOREIGN-EXTRA"));
+        foreign.setOrganizationId(OTHER_ORG_ID);
+        GetPluginDynamicConfigRequestDTO own = dto("manageable-js", new HashMap<>());
+        GetPluginDynamicConfigRequestDTO other = dto("foreign-js", new HashMap<>());
+        when(datasourceMetaInfoService.isJsDatasourcePlugin(JS_TYPE)).thenReturn(true);
+        List<String> permissionAskedIds = stubManageableDatasources("manageable-js");
+        ArgumentCaptor<Iterable<String>> repositoryAskedIds = stubRepository(manageable, foreign);
+        List<GetPluginDynamicConfigRequestDTO> request = manageableFirst ? List.of(own, other) : List.of(other, own);
+        when(datasourcePluginClient.getPluginDynamicConfig(request)).thenReturn(Mono.just(List.of("result")));
+
+        StepVerifier.create(service.getPluginDynamicConfig(request)).expectNext(List.of("result")).verifyComplete();
+
+        assertThat(other.getDataSourceConfig()).containsKey(EXTRA_KEY).containsEntry(EXTRA_KEY, null);
+        assertThat(own.getDataSourceConfig()).containsEntry(EXTRA_KEY, "OWN-EXTRA");
+        assertThat(repositoryAskedIds.getValue()).containsExactly("manageable-js");
+        assertThat(permissionAskedIds).containsExactlyInAnyOrder("manageable-js", "foreign-js");
+        say("getPluginDynamicConfig: mixed request (manageable first: %s) -> extra of the manageable datasource only",
+                manageableFirst);
+    }
+
+    /**
+     * Catches a failed visitor or permission lookup being forwarded anyway: the error is returned, and neither the
+     * repository nor the plugin client is subscribed.
+     */
+    @ParameterizedTest(name = "[{index}] {0} fails")
+    @ValueSource(strings = {"visitor", "permission"})
+    void getPluginDynamicConfig_lookupFails_errorIsReturnedAndNothingIsForwarded(String failing) {
+        GetPluginDynamicConfigRequestDTO request = dto("js-1", new HashMap<>());
+        BizException failure = denied();
+        if ("visitor".equals(failing)) {
+            when(sessionUserService.getVisitorId()).thenReturn(Mono.error(failure));
+        } else {
+            stubVisitor();
+            when(resourcePermissionService.getMaxMatchingPermission(eq(VISITOR_ID), any(String.class), eq(MANAGE_DATASOURCES)))
+                    .thenReturn(Mono.error(failure));
+        }
+        lenient().when(datasourceRepository.findAllById(any())).thenReturn(Flux.defer(() -> {
+            events.add("repository");
+            return Flux.empty();
+        }));
+        lenient().when(datasourcePluginClient.getPluginDynamicConfig(any())).thenReturn(logged("plugin client", List.of()));
+
+        StepVerifier.create(service.getPluginDynamicConfig(List.of(request))).expectErrorMatches(failure::equals).verify();
+
+        assertThat(events).isEmpty();
+        assertThat(request.getDataSourceConfig()).doesNotContainKey(EXTRA_KEY);
+        say("getPluginDynamicConfig: %s lookup fails -> error returned, nothing loaded or forwarded", failing);
     }
 
     /**
@@ -930,7 +1536,8 @@ class DatasourceApiServiceImplTest {
     void getPluginDynamicConfig_nullDataSourceConfig_throwsNullPointerException_pinsDefect() {
         GetPluginDynamicConfigRequestDTO request = dto("js-1", null);
         when(datasourceMetaInfoService.isJsDatasourcePlugin(JS_TYPE)).thenReturn(true);
-        when(datasourceRepository.findAllById(any())).thenReturn(Flux.just(stored("js-1", JS_TYPE, jsConfig("E"))));
+        stubManageableDatasources("js-1");
+        stubRepository(stored("js-1", JS_TYPE, jsConfig("E")));
         lenient().when(datasourcePluginClient.getPluginDynamicConfig(any())).thenReturn(Mono.just(List.of()));
 
         StepVerifier.create(service.getPluginDynamicConfig(List.of(request)))

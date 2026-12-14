@@ -1,7 +1,7 @@
 ##
 ## Build Lowcoder api-service application
 ##
-FROM maven:3.9-eclipse-temurin-17 AS build-api-service
+FROM maven:3.9-eclipse-temurin-25@sha256:93b8a14ea2f412782e4e842651273b4d903e35cc496284f178fbbe2d67d00976 AS build-api-service
 
 # Build lowcoder-api
 COPY ./server/api-service /lowcoder-server
@@ -17,7 +17,6 @@ COPY server/api-service/lowcoder-server/src/main/resources/application.yaml /low
 # Add bootstrapfile
 COPY deploy/docker/api-service/entrypoint.sh /lowcoder/api-service/entrypoint.sh
 COPY deploy/docker/api-service/init.sh /lowcoder/api-service/init.sh
-ENV JAVA_OPTS="-Xmx2G -Xms512M"
 RUN chmod +x /lowcoder/api-service/*.sh
 
 ##
@@ -26,11 +25,11 @@ RUN chmod +x /lowcoder/api-service/*.sh
 ## To create a separate image out of it, build it with:
 ##   DOCKER_BUILDKIT=1 docker build -f deploy/docker/Dockerfile -t lowcoderorg/lowcoder-ce-api-service --target lowcoder-ce-api-service .
 ##
-FROM eclipse-temurin:17.0.21_9-jdk-jammy AS lowcoder-ce-api-service
+FROM eclipse-temurin:25.0.5.1_2-jdk-jammy@sha256:43d6f1775a0660b561c1c42edfdf8538a89672a040961acb3730c3ccc53c53de AS lowcoder-ce-api-service
 LABEL maintainer="lowcoder"
 
-RUN apt-get update && apt-get install -y --no-install-recommends gosu \
-  && rm -rf /var/cache/apt/lists \
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && apt-get install -y --no-install-recommends gosu \
+  && rm -rf /var/lib/apt/lists/* \
   && addgroup --system --gid 9001 lowcoder \
   && adduser --system --disabled-password --no-create-home --uid 9001 --gid 9001 lowcoder
 
@@ -51,25 +50,29 @@ CMD [ "/bin/bash" , "/lowcoder/api-service/entrypoint.sh" ]
 ##
 ## Build lowcoder node service
 ##
-FROM ubuntu:jammy AS build-node-service
+FROM ubuntu:jammy-20261114.1@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb AS build-node-service
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y curl ca-certificates build-essential gnupg
 
 # Add nodejs repo and keys
 RUN mkdir -p /etc/apt/keyrings \
   && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
-  && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list
+  && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_26.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list
 
 # Download nodejs and install yarn
 RUN apt-get update \
-  && apt-get install --no-install-recommends -y nodejs=22.23.5-1nodesource1 \
-  && npm install -g yarn
+  && apt-get install --no-install-recommends -y nodejs=26.14.0-1nodesource1 \
+  && npm install -g --ignore-scripts yarn@1.22.22
 
 # Copy and build the node-service app
 COPY server/node-service/ /lowcoder/node-service/app/
 WORKDIR /lowcoder/node-service/app/
+# tree-sitter@0.21.1 has no linux-arm64 prebuild and forces -std=c++17; Node >= 24 headers need C++20
+ENV CXXFLAGS=-std=c++20
 RUN yarn --immutable
 RUN yarn build
+# The jest suite of the build is done: ship the production dependencies only
+RUN yarn workspaces focus --production
 
 # Copy startup script
 COPY deploy/docker/node-service/entrypoint.sh /lowcoder/node-service/entrypoint.sh
@@ -82,21 +85,22 @@ RUN chmod +x /lowcoder/node-service/*.sh
 ## To create a separate image out of it, build it with:
 ##   DOCKER_BUILDKIT=1 docker build -f deploy/docker/Dockerfile -t lowcoderorg/lowcoder-ce-node-service --target lowcoder-ce-node-service .
 ##
-FROM ubuntu:jammy AS lowcoder-ce-node-service
+FROM ubuntu:jammy-20261114.1@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb AS lowcoder-ce-node-service
 LABEL maintainer="lowcoder"
 
-RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y curl ca-certificates gnupg
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y curl ca-certificates gnupg
 
 # Add nodejs repo and keys
 RUN mkdir -p /etc/apt/keyrings \
   && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
-  && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list
+  && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_26.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list
 
 # Download nodejs and install yarn
 RUN apt-get update \
-  && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y nodejs=22.23.5-1nodesource1 gosu \
-  && npm install -g yarn \
-  && rm -rf /var/cache/apt/lists \
+  && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y nodejs=26.14.0-1nodesource1 gosu \
+  && npm install -g --ignore-scripts yarn@1.22.22 \
+  && rm -rf /usr/lib/node_modules/npm /usr/bin/npm /usr/bin/npx \
+  && rm -rf /var/lib/apt/lists/* \
   && addgroup --system --gid 9001 lowcoder \
   && adduser --system --disabled-password --no-create-home --uid 9001 --gid 9001 lowcoder
 
@@ -119,18 +123,20 @@ CMD [ "/bin/sh", "/lowcoder/node-service/entrypoint.sh" ]
 ##
 ## Standalone image is built from server/proxy-service/Dockerfile
 ##
-FROM node:22.23.5-slim AS build-proxy-service
+FROM node:26.14.0-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS build-proxy-service
 
 # Copy only the build inputs, so local build/ and node_modules folders are never picked up
 COPY server/proxy-service/package.json server/proxy-service/yarn.lock server/proxy-service/tsconfig.json /lowcoder/proxy-service/app/
 COPY server/proxy-service/scripts /lowcoder/proxy-service/app/scripts
 COPY server/proxy-service/src /lowcoder/proxy-service/app/src
 WORKDIR /lowcoder/proxy-service/app
-RUN yarn install --frozen-lockfile
+# Node 26 images ship no Yarn
+RUN npm install -g --ignore-scripts yarn@1.22.22
+RUN yarn install --frozen-lockfile --ignore-scripts
 RUN yarn build
 # Keep only runtime dependencies
 RUN rm -rf node_modules \
-  && yarn install --frozen-lockfile --production \
+  && yarn install --frozen-lockfile --production --ignore-scripts \
   && yarn cache clean
 
 # Copy startup script
@@ -144,11 +150,11 @@ RUN chmod +x /lowcoder/proxy-service/*.sh
 ##
 ## Standalone image is built from deploy/docker/agora-token-service/Dockerfile
 ##
-FROM node:22.23.5-slim AS build-agora-token-service
+FROM node:26.14.0-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS build-agora-token-service
 
 WORKDIR /lowcoder/agora-token-service/app
-COPY deploy/docker/agora-token-service/package.json ./
-RUN npm install --omit=dev
+COPY deploy/docker/agora-token-service/package.json deploy/docker/agora-token-service/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
 COPY deploy/docker/agora-token-service/server.js ./
 
 # Copy startup script
@@ -160,19 +166,17 @@ RUN chmod +x /lowcoder/agora-token-service/*.sh
 ##
 ## Build hocuspocus server (for all-in-one image)
 ##
-## Standalone image is built from deploy/docker/hocuspocus/Dockerfile - keep
-## HOCUSPOCUS_SERVER_VERSION in sync with it.
+## Standalone image is built from deploy/docker/hocuspocus/Dockerfile; both install from
+## client/packages/lowcoder/hocuspocus-server.package.json and its lockfile, which pin the version.
 ## @hocuspocus/server 4.x requires node >= 22.
 ##
-FROM node:22.23.5-slim AS build-hocuspocus
-
-ARG HOCUSPOCUS_SERVER_VERSION=4.3.0
+FROM node:26.14.0-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS build-hocuspocus
 
 WORKDIR /lowcoder/hocuspocus/app
+COPY client/packages/lowcoder/hocuspocus-server.package.json ./package.json
+COPY client/packages/lowcoder/hocuspocus-server.package-lock.json ./package-lock.json
+RUN npm ci --omit=dev --ignore-scripts
 COPY client/packages/lowcoder/hocuspocus-server.js ./
-# hocuspocus-server.js uses ESM imports; declare the package type so Node does not reparse it
-RUN npm install --save-exact @hocuspocus/server@${HOCUSPOCUS_SERVER_VERSION} \
-  && npm pkg set type=module
 
 # Copy startup script
 COPY deploy/docker/hocuspocus/entrypoint.sh /lowcoder/hocuspocus/entrypoint.sh
@@ -183,7 +187,7 @@ RUN chmod +x /lowcoder/hocuspocus/*.sh
 ##
 ## Build lowcoder client application
 ##
-FROM node:22.23.5-slim AS build-client
+FROM node:22.23.5-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS build-client
 
 # curl is required for yarn build to succeed, because it calls it while building client
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
@@ -224,8 +228,14 @@ RUN yarn build
 ## To create a separate image out of it, build it with:
 ##   DOCKER_BUILDKIT=1 docker build -f deploy/docker/Dockerfile -t lowcoderorg/lowcoder-ce-frontend --target lowcoder-ce-frontend .
 ##
-FROM nginx:1.31.9 AS lowcoder-ce-frontend
+FROM nginx:1.31.10@sha256:a786635fd3c7b9a57ea089ab1c0713e510f3b548b65fe699ce3d59e4a926b37e AS lowcoder-ce-frontend
 LABEL maintainer="lowcoder"
+
+# Hold the nginx.org packages of the base image so the distribution upgrade cannot move nginx or its modules
+RUN apt-get update \
+  && apt-mark hold $(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'nginx*' | awk '$1 == "ii" {print $2}') \
+  && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
+  && rm -rf /var/lib/apt/lists/*
 
 # Change default nginx user into lowcoder user and remove default nginx config
 RUN usermod --login lowcoder --uid 9001 nginx \
@@ -238,7 +248,7 @@ COPY --chown=lowcoder:lowcoder --from=build-client /lowcoder-client/packages/low
 # Copy lowcoder components
 COPY --chown=lowcoder:lowcoder --from=build-client /lowcoder-client/packages/lowcoder-comps/lowcoder-comps /lowcoder/client-comps
 # Copy lowcoder SDK
-COPY --chown=lowcoder:lowcoder --from=build-client /lowcoder-client/packages/lowcoder-sdk /lowcoder/client-sdk
+COPY --chown=lowcoder:lowcoder --from=build-client /lowcoder-client/packages/lowcoder-sdk/dist /lowcoder/client-sdk/dist
 # Copy lowcoder SDK webpack bundle
 COPY --chown=lowcoder:lowcoder --from=build-client /lowcoder-client/packages/lowcoder-sdk-webpack-bundle/dist /lowcoder/client-embed
 
@@ -265,7 +275,7 @@ EXPOSE 3443
 ##
 ## Build lowcoder client (Enterprise) application
 ##
-FROM node:22.23.5-slim AS build-client-ee
+FROM node:22.23.5-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS build-client-ee
 
 # curl is required for yarn build to succeed, because it calls it while building client
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
@@ -306,8 +316,14 @@ RUN yarn build
 ## To create a separate image out of it, build it with:
 ##   DOCKER_BUILDKIT=1 docker build -f deploy/docker/Dockerfile -t lowcoderorg/lowcoder-ee-frontend --target lowcoder-ee-frontend .
 ##
-FROM nginx:1.31.9 AS lowcoder-enterprise-frontend
+FROM nginx:1.31.10@sha256:a786635fd3c7b9a57ea089ab1c0713e510f3b548b65fe699ce3d59e4a926b37e AS lowcoder-enterprise-frontend
 LABEL maintainer="lowcoder"
+
+# Hold the nginx.org packages of the base image so the distribution upgrade cannot move nginx or its modules
+RUN apt-get update \
+  && apt-mark hold $(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'nginx*' | awk '$1 == "ii" {print $2}') \
+  && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
+  && rm -rf /var/lib/apt/lists/*
 
 # Change default nginx user into lowcoder user and remove default nginx config
 RUN usermod --login lowcoder --uid 9001 nginx \
@@ -320,7 +336,7 @@ COPY --chown=lowcoder:lowcoder --from=build-client-ee /lowcoder-client-ee/packag
 # Copy lowcoder components
 COPY --chown=lowcoder:lowcoder --from=build-client-ee /lowcoder-client-ee/packages/lowcoder-comps/lowcoder-comps /lowcoder/client-comps
 # Copy lowcoder SDK
-COPY --chown=lowcoder:lowcoder --from=build-client-ee /lowcoder-client-ee/packages/lowcoder-sdk /lowcoder/client-sdk
+COPY --chown=lowcoder:lowcoder --from=build-client-ee /lowcoder-client-ee/packages/lowcoder-sdk/dist /lowcoder/client-sdk/dist
 # Copy lowcoder SDK webpack bundle
 COPY --chown=lowcoder:lowcoder --from=build-client-ee /lowcoder-client-ee/packages/lowcoder-sdk-webpack-bundle/dist /lowcoder/client-embed
 
@@ -347,18 +363,19 @@ EXPOSE 3444
 ##
 ## Build Lowcoder all-in-one image
 ##
-FROM ubuntu:jammy
+FROM ubuntu:jammy-20261114.1@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
 LABEL maintainer="lowcoder"
 
 # Install essential tools
 RUN apt-get update \
+  && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
   && DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y curl ca-certificates gnupg bash lsb-release \
   && rm -rf /var/cache/apt/lists /var/lib/apt/lists/* /var/log/dpkg.log \
   && apt-get clean
 
 # Add required apt repositories and signing keys
 RUN curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /usr/share/keyrings/nodesource-keyring.gpg \
-  && echo "deb [signed-by=/usr/share/keyrings/nodesource-keyring.gpg] https://deb.nodesource.com/node_22.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list \
+  && echo "deb [signed-by=/usr/share/keyrings/nodesource-keyring.gpg] https://deb.nodesource.com/node_26.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list \
   && curl -fsSL https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg \
   && echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb `lsb_release -cs` main" | tee /etc/apt/sources.list.d/redis.list \
   && curl -fsSL https://www.mongodb.org/static/pgp/server-7.0.asc | gpg --dearmor -o /usr/share/keyrings/mongodb-archive-keyring.gpg \
@@ -369,22 +386,27 @@ RUN curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg -
 
 # Install required packages
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y install --no-install-recommends -y \
-      nginx=1.31.9-1~jammy \
-      mongodb-org=7.0.48 \
-      redis=6:8.10.3-1rl1~jammy1 \
+      nginx=1.31.10-1~jammy \
+      mongodb-org-server=7.0.48 \
+      mongodb-mongosh=2.14.3 \
+      redis=6:8.12.1-1rl1~jammy1 \
+      redis-server=6:8.12.1-1rl1~jammy1 \
+      redis-tools=6:8.12.1-1rl1~jammy1 \
       supervisor \
       gosu \
-      nodejs=22.23.5-1nodesource1 \
-      openjdk-17-jdk-headless=17.0.21.1+2-1~22.04.1 \
-  && npm install -g yarn \
+      nodejs=26.14.0-1nodesource1 \
+      openjdk-25-jdk-headless \
+  && java -version 2>&1 | grep -Eq 'version "25\.0\.([6-9]|[1-9][0-9]|5\.[1-9])' \
+  && npm install -g --ignore-scripts yarn@1.22.22 \
+  && rm -rf /usr/lib/node_modules/npm /usr/bin/npm /usr/bin/npx \
   && rm -rf /var/cache/apt/lists /var/lib/apt/lists/* /var/log/dpkg.log \
   && apt-get clean \
   && rm -rf /tmp/*
 
 # Use configuration setup from official nginx image
 RUN rm -rf /etc/nginx/nginx.conf
-COPY --from=nginx:1.31.9 /docker-entrypoint.d /docker-entrypoint.d
-COPY --from=nginx:1.31.9 /docker-entrypoint.sh /docker-entrypoint.sh
+COPY --from=nginx:1.31.10@sha256:a786635fd3c7b9a57ea089ab1c0713e510f3b548b65fe699ce3d59e4a926b37e /docker-entrypoint.d /docker-entrypoint.d
+COPY --from=nginx:1.31.10@sha256:a786635fd3c7b9a57ea089ab1c0713e510f3b548b65fe699ce3d59e4a926b37e /docker-entrypoint.sh /docker-entrypoint.sh
 
 # Add lowcoder user
 RUN usermod --login lowcoder --uid 9001 nginx \
@@ -406,13 +428,16 @@ COPY --chown=lowcoder:lowcoder --from=build-client /lowcoder-client/packages/low
 #    copy lowcoder components
 COPY --chown=lowcoder:lowcoder --from=build-client /lowcoder-client/packages/lowcoder-comps/lowcoder-comps /lowcoder/client-comps
 #    copy lowcoder SDK
-COPY --chown=lowcoder:lowcoder --from=build-client /lowcoder-client/packages/lowcoder-sdk /lowcoder/client-sdk
+COPY --chown=lowcoder:lowcoder --from=build-client /lowcoder-client/packages/lowcoder-sdk/dist /lowcoder/client-sdk/dist
 #    copy lowcoder SDK webpack bundle
 COPY --chown=lowcoder:lowcoder --from=build-client /lowcoder-client/packages/lowcoder-sdk-webpack-bundle/dist /lowcoder/client-embed
 RUN mkdir -p /lowcoder/assets/ && chown lowcoder:lowcoder /lowcoder/assets/
 
 # Add lowcoder api-service
 COPY --chown=lowcoder:lowcoder --from=lowcoder-ce-api-service /lowcoder/api-service /lowcoder/api-service
+# The all-in-one container shares its memory with the other services: the api-service JVM takes a quarter of it.
+# Not a LOWCODER_* name, so the entrypoint loader never touches it; LOWCODER_API_SERVICE_HEAP_PERCENTAGE overrides it.
+ENV API_SERVICE_DEFAULT_HEAP_PERCENTAGE=25
 RUN mkdir -p /lowcoder/plugins/ && chown lowcoder:lowcoder /lowcoder/plugins/
 
 # Add lowcoder node-service

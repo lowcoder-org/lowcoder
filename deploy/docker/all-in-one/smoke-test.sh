@@ -38,7 +38,15 @@ readonly STARTUP_TIMEOUT=300
 readonly DISABLED_STARTUP_WAIT=20
 readonly POLL_INTERVAL=3
 
-readonly REQUIRED_NODE_MAJOR="v22"
+readonly REQUIRED_NODE_MAJOR="v26"
+readonly REQUIRED_NODE_VERSION="v26.14.0"
+readonly REQUIRED_NGINX_VERSION="nginx version: nginx/1.31.10"
+readonly REQUIRED_REDIS_VERSION="v=8.12.1 "
+readonly REQUIRED_MONGOD_VERSION="db version v7.0.48"
+readonly MSG_TOOL_ABSENT="TOOL_ABSENT"
+
+# api-service heap of the all-in-one image: 25 % of the container memory (API_SERVICE_DEFAULT_HEAP_PERCENTAGE in the Dockerfile)
+readonly EXPECTED_API_SERVICE_HEAP_OPTION="-XX:MaxRAMPercentage=25"
 
 readonly PROGRAMS_DEFAULT="redis mongodb hocuspocus agora-token-service api-service node-service proxy-service frontend"
 readonly PROGRAMS_NEW="hocuspocus agora-token-service proxy-service"
@@ -116,6 +124,19 @@ check() {
 }
 
 # check_absent <description> <unexpected substring> <container> <command...>
+# Like check, but the whole output (trimmed) must equal the expectation: "26.14.0" must not accept "26.14.01"
+check_exact() {
+    local description="$1" expected="$2" container="$3"
+    shift 3
+    local output
+    output=$(docker exec "$container" "$@" 2>&1 | head -n 1 | tr -d '\r')
+    if [[ "$output" == "$expected" ]]; then
+        report "$STATUS_PASS" "$description"
+    else
+        report "$STATUS_FAIL" "$description" "expected exactly: ${expected}"$'\n'"got: ${output}"
+    fi
+}
+
 check_absent() {
     local description="$1" unexpected="$2" container="$3"
     shift 3
@@ -197,6 +218,19 @@ check_program_user() {
     fi
 }
 
+# check_api_service_heap_option <container> <expected JAVA_TOOL_OPTIONS>
+check_api_service_heap_option() {
+    local container="$1" expected="$2" pid environ
+    pid=$(docker exec "$container" supervisorctl -c /lowcoder/etc/supervisord.conf pid api-service 2>&1)
+    # as the JVM's user: another user's environment is not readable without CAP_SYS_PTRACE
+    environ=$(docker exec --user lowcoder "$container" sh -c "tr '\\0' '\\n' < /proc/${pid}/environ" 2>&1)
+    if echo "$environ" | grep -qxF "JAVA_TOOL_OPTIONS=${expected}"; then
+        report "$STATUS_PASS" "api-service JVM gets JAVA_TOOL_OPTIONS=${expected}"
+    else
+        report "$STATUS_FAIL" "api-service JVM gets JAVA_TOOL_OPTIONS=${expected}" "pid: ${pid}, JAVA_TOOL_OPTIONS lines: $(echo "$environ" | grep JAVA_TOOL_OPTIONS)"
+    fi
+}
+
 dump_logs() {
     local container="$1" program
     log "container logs of ${container}:"
@@ -229,7 +263,18 @@ scenario_default() {
 
     check_programs_running "$c" "$PROGRAMS_DEFAULT"
 
+    check_api_service_heap_option "$c" "$EXPECTED_API_SERVICE_HEAP_OPTION"
+
     check "system node is ${REQUIRED_NODE_MAJOR}" "$REQUIRED_NODE_MAJOR" "$c" node --version
+    check_exact "system node is ${REQUIRED_NODE_VERSION}" "$REQUIRED_NODE_VERSION" "$c" node --version
+    check_exact "nginx is ${REQUIRED_NGINX_VERSION}" "$REQUIRED_NGINX_VERSION" "$c" nginx -v
+    check "redis is ${REQUIRED_REDIS_VERSION}" "$REQUIRED_REDIS_VERSION" "$c" redis-server --version
+    check_exact "mongod is ${REQUIRED_MONGOD_VERSION}" "$REQUIRED_MONGOD_VERSION" "$c" mongod --version
+    check "yarn is available" "1." "$c" yarn --version
+    # tools removed on purpose (CVE remediation p3): npm and the MongoDB database tools
+    for tool in npm mongodump mongorestore; do
+        check "$tool is not installed" "$MSG_TOOL_ABSENT" "$c" sh -c "command -v $tool || echo $MSG_TOOL_ABSENT"
+    done
 
     # existing services keep working on the new node version
     check "api-service responds" "$MSG_API_UP" "$c" curl -sS "$URL_API_SERVICE"

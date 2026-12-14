@@ -20,7 +20,7 @@ import {
 import { useSelector } from "react-redux";
 import styled from "styled-components";
 import { QueryTutorials } from "util/tutorialUtils";
-import { EsConfig } from "../../api/datasourceApi";
+import { DatasourceInfo, EsConfig, ListedConfig } from "../../api/datasourceApi";
 import { getDataSource } from "../../redux/selectors/datasourceSelectors";
 import { dropdownControl } from "../controls/dropdownControl";
 import { ParamsJsonControl, ParamsStringControl } from "../controls/paramsControl";
@@ -136,6 +136,10 @@ const SeparatorWrapper = styled.div`
 `;
 const separator = <SeparatorWrapper>/</SeparatorWrapper>;
 
+/** The connection string shown before the path; none while the datasource list withholds it (`null`) or has no config. */
+export const esConnectionPrefix = (info?: DatasourceInfo): string | undefined =>
+  (info?.datasource.datasourceConfig as ListedConfig<EsConfig> | null | undefined)?.connectionString || undefined;
+
 const EsQueryPropertyView = (props: {
   children: ChildrenType;
   dispatch: DispatchType;
@@ -146,7 +150,7 @@ const EsQueryPropertyView = (props: {
   const datasource = useSelector(getDataSource).find(
     (info) => info.datasource.id === props.datasourceId
   );
-  const esConfig = datasource?.datasource.datasourceConfig as EsConfig;
+  const connectionPrefix = esConnectionPrefix(datasource);
 
   const currentApis: readonly {
     httpMethod: ValueFromOption<typeof HttpMethodOptions>;
@@ -233,9 +237,9 @@ const EsQueryPropertyView = (props: {
       <QueryConfigWrapper>
         <QueryConfigLabel>URL</QueryConfigLabel>
         <QueryConfigItemWrapper direction={"row"}>
-          {esConfig?.connectionString && (
+          {connectionPrefix && (
             <>
-              <ReadOnlyField>{esConfig?.connectionString}</ReadOnlyField>
+              <ReadOnlyField>{connectionPrefix}</ReadOnlyField>
               {separator}
             </>
           )}

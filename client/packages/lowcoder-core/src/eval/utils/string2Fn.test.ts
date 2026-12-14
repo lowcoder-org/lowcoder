@@ -1,4 +1,6 @@
-import { evalFunction, evalJson } from "./string2Fn";
+import { CodeFunction } from "../types/evalTypes";
+import { ValueAndMsg } from "../types/valueAndMsg";
+import { evalFunction, evalJson, string2Fn } from "./string2Fn";
 
 function test1() {
   return 5;
@@ -164,4 +166,71 @@ test("evalFunction return promise", async () => {
   };
   const ret = await evalFunction("return input1.setValue(456)//abc", context, methods).value();
   expect(context.input1.value).toBe(456);
+});
+
+// #1504: a "Function" body built with isAsync runs as the body of an async function.
+describe("string2Fn Function with isAsync", () => {
+  const AWAIT_SCRIPT = "const v = await q.run(); return v + 1";
+  const context = { q: {} };
+  const methods = { q: { run: async () => 42 } };
+
+  function toFunction(script: string, isAsync?: boolean): CodeFunction {
+    const fn = string2Fn(script, "Function", methods, isAsync);
+    return (fn(context) as ValueAndMsg<CodeFunction>).value;
+  }
+
+  async function settle(script: string, isAsync?: boolean) {
+    let returnedPromise = false;
+    try {
+      const returned = toFunction(script, isAsync)();
+      returnedPromise = returned instanceof Promise;
+      const outcome = { returnedPromise, value: await returned, error: undefined as Error | undefined };
+      console.log("input:", { script, isAsync }, "result:", outcome);
+      return outcome;
+    } catch (error) {
+      const outcome = { returnedPromise, value: undefined, error: error as Error };
+      console.log("input:", { script, isAsync }, "result:", {
+        returnedPromise,
+        error: `${(error as Error).name}: ${(error as Error).message}`,
+      });
+      return outcome;
+    }
+  }
+
+  it("a top-level await resolves the awaited value", async () => {
+    const outcome = await settle(AWAIT_SCRIPT, true);
+    expect(outcome.error).toBeUndefined();
+    expect(outcome.value).toBe(43);
+  });
+
+  it("a body that starts with return can await", async () => {
+    const outcome = await settle("return await q.run()", true);
+    expect(outcome.error).toBeUndefined();
+    expect(outcome.value).toBe(42);
+  });
+
+  it("a body without await gives a promise of its value", async () => {
+    const outcome = await settle("const v = 2; return v * 3", true);
+    expect(outcome.returnedPromise).toBe(true);
+    expect(outcome.value).toBe(6);
+  });
+
+  it("without isAsync a top-level await is a SyntaxError", async () => {
+    const outcome = await settle(AWAIT_SCRIPT);
+    expect(outcome.returnedPromise).toBe(false);
+    expect(outcome.error?.name).toBe("SyntaxError");
+  });
+
+  it("a throw after await rejects the returned promise with the same error type", async () => {
+    const outcome = await settle('await q.run(); throw new TypeError("boom")', true);
+    expect(outcome.returnedPromise).toBe(true);
+    expect(outcome.error?.name).toBe("TypeError");
+    expect(outcome.error?.message).toBe("boom");
+  });
+
+  it("the sandbox is kept across an await", async () => {
+    const outcome = await settle("const before = String(fetch); await null; return [before, String(fetch)]", true);
+    expect(outcome.error).toBeUndefined();
+    expect(outcome.value).toEqual(["", ""]);
+  });
 });

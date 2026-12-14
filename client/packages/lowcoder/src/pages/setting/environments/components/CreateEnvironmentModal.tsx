@@ -4,6 +4,7 @@ import { useSelector } from 'react-redux';
 import { selectMasterEnvironment, selectHasMasterEnvironment } from 'redux/selectors/enterpriseSelectors';
 import { Environment } from '../types/environment.types';
 import { trans } from 'i18n';
+import { toLoggableApiError } from 'api/apiUtils';
 
 const { Option } = Select;
 
@@ -52,7 +53,7 @@ const CreateEnvironmentModal: React.FC<CreateEnvironmentModalProps> = ({
       onClose();
     } catch (error) {
       if (error instanceof Error) {
-        console.error("Form validation or submission error:", error);
+        console.error("Form validation or submission error:", toLoggableApiError(error));
       }
     } finally {
       setSubmitLoading(false);

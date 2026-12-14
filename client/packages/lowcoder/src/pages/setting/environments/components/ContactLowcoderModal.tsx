@@ -5,6 +5,7 @@ import { useSelector } from 'react-redux';
 import { trans } from 'i18n';
 import { Environment } from '../types/environment.types';
 import { getEnvironmentDeploymentId } from '../services/environments.service';
+import { toLoggableApiError } from 'api/apiUtils';
 import { HubspotModal } from '../../hubspotModal';
 import { getUser } from 'redux/selectors/usersSelectors';
 
@@ -51,7 +52,8 @@ const ContactLowcoderModal: React.FC<ContactLowcoderModalProps> = ({
         setDeploymentId(id);
         setShowHubspotModal(true);
       } catch (err) {
-        console.error('Failed to fetch deployment ID:', err);
+        // the raw error holds the request config, whose Authorization header is the environment API key
+        console.error('Failed to fetch deployment ID:', toLoggableApiError(err));
         setError(err instanceof Error ? err.message : trans('environments.contactLowcoder_failedToFetchDeploymentId'));
       } finally {
         setIsLoading(false);

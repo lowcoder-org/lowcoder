@@ -1,12 +1,14 @@
 package org.lowcoder.sdk.util;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.*;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.*;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.math.NumberUtils;
 import org.lowcoder.sdk.exception.PluginException;
+import tools.jackson.databind.node.StringNode;
 import tv.twelvetone.json.Json;
 import tv.twelvetone.json.JsonObject.Member;
 import tv.twelvetone.json.JsonValue;
@@ -19,7 +21,6 @@ import java.util.Map.Entry;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.apache.commons.lang3.StringUtils.isBlank;
-import static org.apache.commons.lang3.StringUtils.replace;
 import static org.lowcoder.sdk.exception.PluginCommonError.JSON_PARSE_ERROR;
 import static org.lowcoder.sdk.util.JsonUtils.*;
 import static org.lowcoder.sdk.util.MustacheHelper.*;
@@ -51,7 +52,7 @@ class RjsonMustacheParser {
                 return traverse(RjsonParser.parse(oneTokenStr), Map.of());
             } catch (Throwable e) {
                 // return as a textNode if fails to parse
-                return TextNode.valueOf(oneTokenStr);
+                return StringNode.valueOf(oneTokenStr);
             }
         }
 
@@ -124,39 +125,39 @@ class RjsonMustacheParser {
 
     private static String tryResolveAsString(String input, Map<String, Object> paramMap) {
         JsonNode jsonNode = tryResolve(Json.INSTANCE.value(input), paramMap, true);
-        return jsonNode.textValue();
+        return jsonNode.stringValue();
     }
 
     private static JsonNode tryResolve(JsonValue jsonValue, Map<String, Object> paramMap, boolean toStringType) {
 
         String input = jsonValue.asString().trim();
         if (isBlank(input)) {
-            return TextNode.valueOf(input);
+            return StringNode.valueOf(input);
         }
 
         var checkStringResult = checkString(input);
         if (checkStringResult.isRawStr()) {
-            return TextNode.valueOf(input);
+            return StringNode.valueOf(input);
         }
 
         if (toStringType || checkStringResult.isQuotedStr()) {
-            return TextNode.valueOf(MustacheHelper.renderMustacheString(checkStringResult.result(), paramMap));
+            return StringNode.valueOf(MustacheHelper.renderMustacheTokens(tokenize(checkStringResult.result()), paramMap, true, token -> isGeneratedMustache(token, paramMap)));
         }
 
         List<String> tokenize = tokenize(input);
         if (tokenize.isEmpty()) {
-            return TextNode.valueOf(input);
+            return StringNode.valueOf(input);
         }
 
         if (tokenize.size() == 1) {
             String token = tokenize.get(0);
-            if (token.startsWith("{{") && token.endsWith("}}")) {
+            if (isGeneratedMustache(token, paramMap)) {
                 Object mustacheValue = paramMap.get(token.substring(2, token.length() - 2).trim());
                 return convertToJsonNode(mustacheValue);
             }
         }
 
-        return TextNode.valueOf(MustacheHelper.renderMustacheTokens(tokenize, paramMap));
+        return StringNode.valueOf(MustacheHelper.renderMustacheTokens(tokenize, paramMap, true, token -> isGeneratedMustache(token, paramMap)));
     }
 
     private static JsonNode convertToJsonNode(Object mustacheValue) {
@@ -176,7 +177,7 @@ class RjsonMustacheParser {
             return BooleanNode.valueOf((boolean) mustacheValue);
         }
 
-        return TextNode.valueOf(mustacheValue.toString());
+        return StringNode.valueOf(mustacheValue.toString());
     }
 
     @Nullable
@@ -196,15 +197,17 @@ class RjsonMustacheParser {
         if (number instanceof Double) {
             return DoubleNode.valueOf((double) number);
         }
-        throw new PluginException(JSON_PARSE_ERROR, "JSON_PARSE_ERROR", number, "unknown number node: " + number.getClass().getSimpleName());
+        // BF-096: BigInteger (a parameter or a literal past the long range), BigDecimal, Short and the other Number types
+        // used to throw "unknown number node"; they get the node the production mapper gives them inside a list or map
+        return valueToTree(number);
     }
 
     private static StringCheckResult checkString(String str) {
         String escapedLeftPar = "\\{\\{";
         String escapedRightPar = "\\}\\}";
         if (str.contains(escapedLeftPar) && str.contains(escapedRightPar)) {
-            var newStr = replace(str, escapedLeftPar, "{{");
-            newStr = replace(newStr, escapedRightPar, "}}");
+            var newStr = Strings.CS.replace(str, escapedLeftPar, "{{");
+            newStr = Strings.CS.replace(newStr, escapedRightPar, "}}");
             return new StringCheckResult(2, newStr);
         }
 
@@ -250,6 +253,17 @@ class RjsonMustacheParser {
     @Nonnull
     private static String generateToken(AtomicInteger replaceCount) {
         return REPLACE_TOKEN + replaceCount.getAndIncrement();
+    }
+
+    /**
+     * Whether {@code token} is a mustache of the template: before parsing, {@link #escapeEvaluatedTokens} writes each one
+     * as an escaped generated key, so after parsing a mustache is one whose key {@code paramMap} holds. Any other text in
+     * braces is the template's own escaped mustache, {@code \{\{x\}\}}, and is the literal text {@code {{x}}} (BF-097:
+     * it was unescaped and rendered against the generated keys, so it became null or ""). Limit: an escaped mustache
+     * whose key is a generated one ({@code #replace0}) is read as that generated mustache.
+     */
+    private static boolean isGeneratedMustache(String token, Map<String, ?> paramMap) {
+        return isMustacheToken(token) && paramMap.containsKey(removeCurlyBraces(token));
     }
 
 }

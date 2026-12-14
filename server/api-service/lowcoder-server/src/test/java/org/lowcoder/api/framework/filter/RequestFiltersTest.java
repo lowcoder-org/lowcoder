@@ -88,12 +88,13 @@ class RequestFiltersTest {
 
     /** Catches a filter order that no longer follows {@link FilterOrder}. */
     @ParameterizedTest
-    @EnumSource(value = FilterOrder.class, names = {"REQUEST_COST", "API_DELAY_FILTER", "USER_BAN"})
+    @EnumSource(value = FilterOrder.class, names = {"REQUEST_COST", "API_DELAY_FILTER", "USER_BAN", "REQUEST_BYTES_IN_FLIGHT"})
     void orderedFilters_useTheirFilterOrder(FilterOrder order) {
         Ordered filter = switch (order) {
             case REQUEST_COST -> new RequestCostFilter();
             case API_DELAY_FILTER -> new APIDelayFilter();
             case USER_BAN -> banFilter;
+            case REQUEST_BYTES_IN_FLIGHT -> new RequestBytesInFlightFilter((RequestBytesBudget) null, 1);
             default -> throw new IllegalArgumentException(order.name());
         };
 

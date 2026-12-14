@@ -2,6 +2,7 @@ package org.lowcoder.api.bundle;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -9,6 +10,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -19,6 +21,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -26,8 +29,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lowcoder.api.application.view.ApplicationPermissionView;
 import org.lowcoder.api.bundle.BundleEndpoints.BundlePublicToMarketplaceRequest;
 import org.lowcoder.api.bundle.BundleEndpoints.CreateBundleRequest;
@@ -77,6 +82,7 @@ import org.lowcoder.infra.mongo.MongoUpsertHelper;
 import org.lowcoder.sdk.config.CommonConfig;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
+import org.lowcoder.sdk.util.JsonUtils;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -90,16 +96,18 @@ import reactor.test.StepVerifier;
  * {@link BundleApiServiceImpl} with every collaborator mocked: the permission and status checks before each mutation, the
  * view-request matrix, the readable permission errors, the permission and element operations, creation and update.
  *
- * <p>Pinned production defects (owner decision D-6: fixes are deferred, a fix changes these tests on purpose), each in a
- * test named {@code ..._pinsTheSection9Row}:
- * <ul>
- * <li>"getPermissions looks up the org by the creator's user id; no permission check":
- * {@link #getPermissions_looksUpTheOrganizationByTheCreatorsUserId_andChecksNoPermission_pinsTheSection9Row}</li>
- * <li>"moveApp/addApp check only MANAGE_APPLICATIONS on the app, never the bundle":
- * {@link #moveAndAddApp_checkNoBundlePermission_pinsTheSection9Row}</li>
- * <li>"getElements has no permission/status/org check":
- * {@link #getElements_hasNoPermissionStatusOrOrgCheck_pinsTheSection9Row}</li>
- * </ul>
+ * <p>Fixed since: "getPermissions looks up the org by the creator's user id; no permission check" (BF-145: the method is
+ * gone, {@code GET /bundles/{id}/permissions} now uses {@code getBundlePermissions}), now asserted by
+ * {@link #getBundlePermissions_readsAfterTheReadCheck_andBuildsTheView},
+ * {@link #getBundlePermissions_deniedRead_andWrongStatus} and
+ * {@link #getBundlePermissions_withTheRealOrganizationService_findsTheBundlesOrganizationBF145}; "moveApp/addApp check
+ * only MANAGE_APPLICATIONS on the app, never the bundle" (BF-011), now asserted by
+ * {@link #moveAndAddApp_withoutTheBundlePermission_areRefused_andChangeNothing} and
+ * {@link #moveAndAddApp_withABundleOfAnotherOrganization_areRefused_andChangeNothing}; "getElements has no
+ * permission/status/org check" (BF-020), now asserted by {@link #getElements_withoutReadPermission_isRefused_andReadsNoElements}
+ * and {@link #getElements_ofABundleThatIsNotNormal_isBadRequest_andReadsNoElements}; "the bundle flag setters ask
+ * application actions" (BF-035), now the PUBLIC_TO_ALL, PUBLIC_TO_MARKETPLACE and AGENCY_PROFILE rows of
+ * {@link #mutatingOperation_checksPermissionAndStatus_beforeAnyChange}, which expect SET_BUNDLES_*.
  * Pinned as behaviour (no row): the null-flag NullPointerException of the view request (reachable only with documents
  * lacking the flag fields) and the application-copied EDIT action comparison of the readable error message.
  */
@@ -255,9 +263,9 @@ class BundleApiServiceImplPermissionsTest {
         GRANT(ResourceAction.MANAGE_BUNDLES, BundleStatus.NORMAL, false),
         UPDATE_PERMISSION(ResourceAction.MANAGE_BUNDLES, BundleStatus.NORMAL, false),
         REMOVE_PERMISSION(ResourceAction.MANAGE_BUNDLES, BundleStatus.NORMAL, false),
-        PUBLIC_TO_ALL(ResourceAction.SET_APPLICATIONS_PUBLIC, BundleStatus.NORMAL, false),
-        PUBLIC_TO_MARKETPLACE(ResourceAction.SET_APPLICATIONS_PUBLIC_TO_MARKETPLACE, BundleStatus.NORMAL, false),
-        AGENCY_PROFILE(ResourceAction.SET_APPLICATIONS_AS_AGENCY_PROFILE, BundleStatus.NORMAL, false),
+        PUBLIC_TO_ALL(ResourceAction.SET_BUNDLES_PUBLIC, BundleStatus.NORMAL, false),
+        PUBLIC_TO_MARKETPLACE(ResourceAction.SET_BUNDLES_PUBLIC_TO_MARKETPLACE, BundleStatus.NORMAL, false),
+        AGENCY_PROFILE(ResourceAction.SET_BUNDLES_AS_AGENCY_PROFILE, BundleStatus.NORMAL, false),
         REORDER(ResourceAction.MANAGE_BUNDLES, null, false);
 
         final ResourceAction action;
@@ -327,8 +335,8 @@ class BundleApiServiceImplPermissionsTest {
     /**
      * Catches a viewer toggling the public/marketplace/agency flags, editing permissions or changing the state of a bundle:
      * every mutating operation asks the permission its action requires (MANAGE_BUNDLES; PUBLISH_BUNDLES through
-     * {@code checkAndReturnMaxPermission}; and, as the code stands, the SET_APPLICATIONS_* actions for the three flags: they
-     * are application actions, see the log candidate D6), requires the bundle status it needs (NORMAL, RECYCLED for restore
+     * {@code checkAndReturnMaxPermission}; the bundle actions SET_BUNDLES_* for the three flags, BF-035: they asked the
+     * application actions SET_APPLICATIONS_*, which no user could pass on a bundle id), requires the bundle status it needs (NORMAL, RECYCLED for restore
      * and delete) with BAD_REQUEST otherwise, in the order the code has (recycle, restore, delete, publish check the status
      * first; the others the permission first), and mutates nothing when either check fails (counted subscriptions).
      */
@@ -533,7 +541,7 @@ class BundleApiServiceImplPermissionsTest {
 
     private void stubCreateFlow(Bundle created) {
         lenient().when(orgMemberService.getOrgMember(ORG, VISITOR)).thenReturn(Mono.just(member()));
-        lenient().when(orgDevChecker.checkCurrentOrgDev()).thenAnswer(invocation -> loggedVoid("dev"));
+        lenient().when(orgDevChecker.checkOrgDev(any())).thenAnswer(invocation -> loggedVoid("dev"));
         lenient().when(bundleService.findByUserId(VISITOR)).thenReturn(Flux.just(bundle));
         lenient().when(bundleService.create(any(Bundle.class), eq(VISITOR))).thenAnswer(invocation -> logged("create", created));
         lenient().when(folderApiService.checkFolderExist("folder-1")).thenAnswer(invocation -> logged("folderExist", new Folder()));
@@ -583,12 +591,38 @@ class BundleApiServiceImplPermissionsTest {
                 .expectErrorSatisfies(error -> assertBizError(error, BizError.BUNDLE_NAME_CONFLICT, "BUNDLE_NAME_CONFLICT")).verify();
 
         BizException devDenied = new BizException(BizError.NEED_DEV_TO_CREATE_RESOURCE, "NEED_DEV_TO_CREATE_RESOURCE");
-        when(orgDevChecker.checkCurrentOrgDev()).thenReturn(Mono.error(devDenied));
+        when(orgDevChecker.checkOrgDev(any())).thenReturn(Mono.error(devDenied));
         StepVerifier.create(service.create(createRequest("Fresh", null, "folder-1")))
                 .expectErrorSatisfies(error -> assertThat(error).isSameAs(devDenied)).verify();
 
         assertThat(events).doesNotContain("create", "folderExist");
         say("create refusals -> nothing created");
+    }
+
+    /**
+     * D-11/D-41: the developer check runs on the TARGET workspace (the request's {@code orgId}), not the visitor's
+     * current one. An admin of its own, current workspace who is a plain member of the target still needs the real
+     * {@link org.lowcoder.api.usermanagement.OrgDevChecker#checkOrgDev} to refuse, so the call must carry the target
+     * membership; the current-workspace cache is never even read in {@code create}.
+     */
+    @Test
+    void create_developerOfTheCurrentWorkspace_butNotOfTheTargetWorkspace_isRefused() {
+        OrgMember targetMember = member();
+        stubCreateFlow(createdBundle());
+        when(orgMemberService.getOrgMember(ORG, VISITOR)).thenReturn(Mono.just(targetMember));
+        when(orgDevChecker.checkOrgDev(targetMember)).thenReturn(Mono.error(
+                new BizException(BizError.NEED_DEV_TO_CREATE_RESOURCE, "NEED_DEV_TO_CREATE_RESOURCE")));
+        lenient().when(sessionUserService.getVisitorOrgMemberCache())
+                .thenReturn(Mono.just(new OrgMember("other-org", VISITOR, MemberRole.ADMIN, "normal", 0L)));
+
+        StepVerifier.create(service.create(createRequest("Fresh", null, null)))
+                .expectErrorSatisfies(error -> assertBizError(error, BizError.NEED_DEV_TO_CREATE_RESOURCE, "NEED_DEV_TO_CREATE_RESOURCE"))
+                .verify();
+
+        verify(orgDevChecker).checkOrgDev(targetMember);
+        verify(sessionUserService, never()).getVisitorOrgMemberCache();
+        assertThat(events).doesNotContain("create");
+        say("create: admin of the current workspace, plain member of the target -> refused, target checked");
     }
 
     /**
@@ -792,8 +826,8 @@ class BundleApiServiceImplPermissionsTest {
      * visitor outside the organization NO_PERMISSION_TO_REQUEST_APP / INSUFFICIENT_PERMISSION, otherwise
      * NO_PERMISSION_TO_REQUEST_APP with NO_PERMISSION_TO_EDIT or NO_PERMISSION_TO_VIEW. The bundle variant picks the EDIT key
      * for EDIT_BUNDLES. The id-based variant was copied from the application code and compares with EDIT_APPLICATIONS, so even
-     * EDIT_BUNDLES gives the VIEW key there (pinned as behaviour, no row: its only caller, getEditingBundle, passes
-     * READ_BUNDLES, so no user sees it today).
+     * EDIT_BUNDLES gives the VIEW key there (pinned as behaviour, no row: its callers, getEditingBundle and getElements,
+     * pass READ_BUNDLES, so no user sees it today).
      */
     @ParameterizedTest(name = "bundle variant {0}, {1}, {2} -> {3}")
     @MethodSource("messageRows")
@@ -871,47 +905,14 @@ class BundleApiServiceImplPermissionsTest {
     }
 
     /**
-     * Pins the plan section 9 row "getPermissions looks up the org by the creator's user id; no permission check" (the
-     * method behind {@code GET /bundles/{id}/permissions}, {@code BundleController.getBundlePermissions}): the organization
-     * is looked up with {@code bundle.getCreatedBy()}, a user id, not with the bundle's organization id (the sibling
-     * {@code getBundlePermissions} uses the organization id), and no permission, status or organization is checked at all.
-     * A fix changes this test on purpose. What this test cannot show: with the mocked {@code OrganizationService} here the
-     * lookup by the creator's id is stubbed to succeed; that the endpoint "always fails" with the real service is shown by the
-     * next test.
+     * BF-145 with the real {@code OrganizationServiceImpl} over a mocked repository that knows the bundle's organization:
+     * {@code getBundlePermissions}, which {@code GET /bundles/{id}/permissions} now uses, finds the organization by the
+     * bundle's organization id; the removed {@code getPermissions} looked it up by the creator's user id and failed here with
+     * UNABLE_TO_FIND_VALID_ORG. Catches: the organization looked up by the creator again. Limit: the repository is a mock that
+     * returns the organization for its id only (what a database does), no database is involved.
      */
     @Test
-    void getPermissions_looksUpTheOrganizationByTheCreatorsUserId_andChecksNoPermission_pinsTheSection9Row() {
-        Organization organization = new Organization();
-        organization.setName("Org Name");
-        when(organizationService.getById(VISITOR)).thenReturn(Mono.just(organization));
-        stubPermissionLists(List.of());
-
-        StepVerifier.create(service.getPermissions(BUNDLE_ID)).assertNext(view -> {
-            assertThat(view.getCreatorId()).isEqualTo(VISITOR);
-            assertThat(view.getOrgName()).isEqualTo("Org Name");
-            assertThat(view.getGroupPermissions()).extracting(PermissionItemView::getId).containsExactly("g1");
-            assertThat(view.getUserPermissions()).extracting(PermissionItemView::getId).containsExactly("u1");
-        }).verifyComplete();
-
-        verify(organizationService).getById(VISITOR);
-        verify(organizationService, never()).getById(ORG);
-        verify(resourcePermissionService, never()).checkResourcePermissionWithError(anyString(), anyString(), any(ResourceAction.class));
-        verify(resourcePermissionService, never()).checkAndReturnMaxPermission(anyString(), anyString(), any(ResourceAction.class));
-        verify(resourcePermissionService, never()).checkUserPermissionStatusOnResource(anyString(), anyString(), any(ResourceAction.class));
-        verifyNoInteractions(sessionUserService);
-        say("getPermissions: organization looked up by creator id %s, no permission check (section 9 row pinned)", VISITOR);
-    }
-
-    /**
-     * Shows the consequence of the same section 9 row with the real {@code OrganizationServiceImpl} over a mocked
-     * repository that knows the bundle's organization: {@code getPermissions} (organization looked up by the creator's user
-     * id) fails with UNABLE_TO_FIND_VALID_ORG (key INVALID_ORG_ID) for a bundle whose organization exists, while the sibling
-     * {@code getBundlePermissions} (organization looked up by the organization id) succeeds on the same fixtures. A fix
-     * changes this test on purpose. Limit: the repository is a mock that returns the organization for its id only (what a
-     * database does), no database is involved.
-     */
-    @Test
-    void getPermissions_withTheRealOrganizationService_failsWhileGetBundlePermissionsWorks_pinsTheSection9Row() {
+    void getBundlePermissions_withTheRealOrganizationService_findsTheBundlesOrganizationBF145() {
         // object-id-like ids (no dash: an id with a dash is looked up as a GID)
         bundle.setCreatedBy("5f1234abcd");
         bundle.setOrganizationId("6a9876fedc");
@@ -928,11 +929,14 @@ class BundleApiServiceImplPermissionsTest {
         BundleApiServiceImpl withRealOrganizations = newService(realOrganizations);
         stubPermissionLists(List.of());
 
-        StepVerifier.create(withRealOrganizations.getPermissions(BUNDLE_ID))
-                .expectErrorSatisfies(error -> assertBizError(error, BizError.UNABLE_TO_FIND_VALID_ORG, "INVALID_ORG_ID")).verify();
         StepVerifier.create(withRealOrganizations.getBundlePermissions(BUNDLE_ID))
-                .assertNext(view -> assertThat(view.getOrgName()).isEqualTo("Org Name")).verifyComplete();
-        say("getPermissions fails with UNABLE_TO_FIND_VALID_ORG, getBundlePermissions works (section 9 row pinned)");
+                .assertNext(view -> {
+                    assertThat(view.getOrgName()).isEqualTo("Org Name");
+                    assertThat(view.getCreatorId()).isEqualTo("5f1234abcd");
+                }).verifyComplete();
+        verify(organizationRepository).findByIdAndState("6a9876fedc", OrganizationState.ACTIVE);
+        verify(organizationRepository, never()).findByIdAndState("5f1234abcd", OrganizationState.ACTIVE);
+        say("getBundlePermissions finds the bundle's organization by its organization id (BF-145)");
     }
 
     // ------------------------------------------------------------------ moveApp / addApp
@@ -940,7 +944,59 @@ class BundleApiServiceImplPermissionsTest {
     private Application app() {
         Application application = mock(Application.class);
         lenient().when(application.getId()).thenReturn(APP_ID);
+        lenient().when(application.getOrganizationId()).thenReturn(ORG);
         return application;
+    }
+
+    private static final String UI_SECRET = "ui-secret-7f3a";
+    private static final String QUERY_SECRET = "query-secret-91c2";
+    private static final String MODULE_SECRET = "module-secret-5d0e";
+    private static final Set<String> DSL_DERIVED = Set.of("editingApplicationDSL", "editingApplicationDSLOrNull", "editingQueries", "editingModules");
+
+    /** A real {@link Application}, every field set, its editing DSL carrying the three secrets (D-42). */
+    private Application realAppWithSecrets(String id) {
+        Map<String, Object> moduleComp = new HashMap<>();
+        moduleComp.put("appId", MODULE_SECRET);
+        Map<String, Object> module = new HashMap<>();
+        module.put("compType", "module");
+        module.put("comp", moduleComp);
+
+        Map<String, Object> uiComp = new HashMap<>();
+        uiComp.put("text", UI_SECRET);
+        Map<String, Object> ui = new HashMap<>();
+        ui.put("compType", "normal");
+        ui.put("comp", uiComp);
+        ui.put("items", List.of(module));
+
+        Map<String, Object> queryComp = new HashMap<>();
+        queryComp.put("body", QUERY_SECRET);
+        Map<String, Object> query = new HashMap<>();
+        query.put("id", "q-" + id);
+        query.put("name", "query-" + id);
+        query.put("comp", queryComp);
+        query.put("compType", "restApi");
+
+        Map<String, Object> dsl = new HashMap<>();
+        dsl.put("ui", ui);
+        dsl.put("queries", List.of(query));
+
+        return Application.builder()
+                .id(id)
+                .gid("gid-" + id)
+                .slug("slug-" + id)
+                .organizationId(ORG)
+                .name("App " + id)
+                .applicationType(org.lowcoder.domain.application.model.ApplicationType.APPLICATION.getValue())
+                .applicationStatus(org.lowcoder.domain.application.model.ApplicationStatus.NORMAL)
+                .editingApplicationDSL(dsl)
+                .publicToAll(true)
+                .publicToMarketplace(true)
+                .agencyProfile(true)
+                .editingUserId("editing-user")
+                .lastEditedAt(CREATED_AT)
+                .createdBy("creator")
+                .createdAt(CREATED_AT)
+                .build();
     }
 
     private Bundle bundleWithApps(String id, List<Application> applications) {
@@ -970,10 +1026,11 @@ class BundleApiServiceImplPermissionsTest {
     }
 
     /**
-     * Catches an application moved or added without the permission on the application, or a wrong move: the application
-     * permission (MANAGE_APPLICATIONS) is asked first, a denial stops everything (nothing deleted or written); a blank target
-     * only removes the old relation; otherwise the application leaves the old bundle's editing DSL, enters the new one's, both
-     * are saved and the new relation is created.
+     * Catches an application moved or added without the permissions, or a wrong move: the application permission
+     * (MANAGE_APPLICATIONS) is asked first, then MANAGE_BUNDLES on each bundle that is written, then each of those bundles is
+     * read to compare its organization (BF-011); a blank bundle id is not checked; a blank target only removes the old relation
+     * (for addApp, the removal of a relation of the blank id, which matches nothing); otherwise the application leaves the old
+     * bundle's editing DSL, enters the new one's, both are saved and the new relation is created.
      */
     @Test
     void moveApp_andAddApp_changeTheBundlesAfterTheApplicationPermission() {
@@ -984,22 +1041,24 @@ class BundleApiServiceImplPermissionsTest {
 
         StepVerifier.create(service.moveApp(APP_ID, "from-bundle", "to-bundle")).verifyComplete();
 
-        assertThat(events).containsExactly("perm:" + ResourceAction.MANAGE_APPLICATIONS, "deleteRelation:from-bundle", "findFrom", "save:from-bundle",
-                "repoFindTo", "save:to-bundle", "createRelation:to-bundle");
+        assertThat(events).containsExactly("perm:" + ResourceAction.MANAGE_APPLICATIONS, "perm:" + ResourceAction.MANAGE_BUNDLES + "@from-bundle",
+                "perm:" + ResourceAction.MANAGE_BUNDLES + "@to-bundle", "findFrom", "findTo",
+                "deleteRelation:from-bundle", "findFrom", "save:from-bundle", "repoFindTo", "save:to-bundle", "createRelation:to-bundle");
         assertThat(applicationsOf(from)).isEmpty();
-        assertThat(applicationsOf(to)).containsExactly(application);
+        assertThat(applicationsOf(to)).extracting(Application::getId).containsExactly(APP_ID);
 
         events.clear();
         Bundle target = bundleWithApps("to-bundle", List.of());
         stubRelations(from, target, application);
         StepVerifier.create(service.addApp(APP_ID, "to-bundle")).verifyComplete();
-        assertThat(events).containsExactly("perm:" + ResourceAction.MANAGE_APPLICATIONS, "deleteRelation:to-bundle", "findTo", "save:to-bundle",
-                "createRelation:to-bundle");
-        assertThat(applicationsOf(target)).containsExactly(application);
+        assertThat(events).containsExactly("perm:" + ResourceAction.MANAGE_APPLICATIONS, "perm:" + ResourceAction.MANAGE_BUNDLES + "@to-bundle",
+                "findTo", "deleteRelation:to-bundle", "findTo", "save:to-bundle", "createRelation:to-bundle");
+        assertThat(applicationsOf(target)).extracting(Application::getId).containsExactly(APP_ID);
 
         events.clear();
         StepVerifier.create(service.moveApp(APP_ID, "from-bundle", "")).verifyComplete();
-        assertThat(events).containsExactly("perm:" + ResourceAction.MANAGE_APPLICATIONS, "deleteRelation:from-bundle");
+        assertThat(events).containsExactly("perm:" + ResourceAction.MANAGE_APPLICATIONS, "perm:" + ResourceAction.MANAGE_BUNDLES + "@from-bundle",
+                "findFrom", "deleteRelation:from-bundle");
         events.clear();
         StepVerifier.create(service.addApp(APP_ID, " ")).verifyComplete();
         assertThat(events).containsExactly("perm:" + ResourceAction.MANAGE_APPLICATIONS, "deleteRelation: ");
@@ -1018,8 +1077,56 @@ class BundleApiServiceImplPermissionsTest {
         StepVerifier.create(service.moveApp(APP_ID, "from-bundle", "to-bundle")).verifyComplete();
 
         assertThat(applicationsOf(from)).isEmpty();
-        assertThat(applicationsOf(to)).containsExactly(application);
+        assertThat(applicationsOf(to)).extracting(Application::getId).containsExactly(APP_ID);
         say("move from a bundle without DSL -> empty application list created");
+    }
+
+    /**
+     * D-42 change B: {@code addApp} and {@code moveApp} store a detached copy of the application, without its editing DSL,
+     * in the target bundle's editing DSL, whatever the adder may do; the repository instance is not mutated.
+     */
+    @Test
+    void addApp_andMoveApp_storeADetachedCopyWithoutTheEditingDsl() throws Exception {
+        Application real = realAppWithSecrets(APP_ID);
+        Bundle from = bundleWithApps("from-bundle", List.of(real));
+        Bundle to = bundleWithApps("to-bundle", List.of());
+        stubRelations(from, to, real);
+        when(applicationRepository.findById(APP_ID)).thenReturn(Mono.just(real));
+        ArgumentCaptor<Bundle> savedBundle = ArgumentCaptor.forClass(Bundle.class);
+
+        StepVerifier.create(service.addApp(APP_ID, "to-bundle")).verifyComplete();
+
+        verify(bundleRepository, org.mockito.Mockito.atLeastOnce()).save(savedBundle.capture());
+        Bundle toSaved = savedBundle.getAllValues().stream().filter(b -> "to-bundle".equals(b.getId())).findFirst().orElseThrow();
+        List<Application> toApps = applicationsOf(toSaved);
+        assertThat(toApps).hasSize(1);
+        Application storedCopy = toApps.get(0);
+        assertThat(storedCopy).isNotSameAs(real);
+        assertThat(storedCopy.getId()).isEqualTo(APP_ID);
+        assertThat(storedCopy.getEditingApplicationDSL()).isEmpty();
+        assertThat(storedCopy.getEditingQueries()).isEmpty();
+        assertThat(storedCopy.getEditingModules()).isEmpty();
+        String dslJson = JsonUtils.getObjectMapper().writeValueAsString(toSaved.getEditingBundleDSL());
+        say("addApp stored bundle DSL: %s", dslJson);
+        assertThat(dslJson).contains(APP_ID).doesNotContain(UI_SECRET).doesNotContain(QUERY_SECRET).doesNotContain(MODULE_SECRET);
+        assertThat(real.getEditingApplicationDSL()).as("the repository instance is not mutated").isNotEmpty();
+
+        events.clear();
+        savedBundle = ArgumentCaptor.forClass(Bundle.class);
+        Bundle moveTo = bundleWithApps("to-bundle", List.of());
+        stubRelations(from, moveTo, real);
+        when(applicationRepository.findById(APP_ID)).thenReturn(Mono.just(real));
+
+        StepVerifier.create(service.moveApp(APP_ID, "from-bundle", "to-bundle")).verifyComplete();
+
+        assertThat(applicationsOf(from)).as("from loses the app").isEmpty();
+        verify(bundleRepository, org.mockito.Mockito.atLeastOnce()).save(savedBundle.capture());
+        Bundle moveToSaved = savedBundle.getAllValues().stream().filter(b -> "to-bundle".equals(b.getId())).reduce((first, second) -> second).orElseThrow();
+        List<Application> moveToApps = applicationsOf(moveToSaved);
+        assertThat(moveToApps).hasSize(1);
+        assertThat(moveToApps.get(0)).isNotSameAs(real);
+        assertThat(moveToApps.get(0).getEditingApplicationDSL()).isEmpty();
+        say("addApp/moveApp store a detached copy without the editing DSL");
     }
 
     /** Catches a move or add by a visitor without the application permission: the denial is the result and nothing is changed. */
@@ -1039,32 +1146,89 @@ class BundleApiServiceImplPermissionsTest {
     }
 
     /**
-     * Pins the plan section 9 row "moveApp/addApp check only MANAGE_APPLICATIONS on the app, never the bundle": a visitor who
-     * manages the application but has NO permission on either bundle (every bundle permission check would be denied here, and
-     * none is ever asked) moves or adds the application into any bundle: the target bundle's editing DSL and relations are
-     * written. A fix changes this test on purpose. What this test cannot show: the organization of the bundles is not compared
-     * either, and no real permission service is involved.
+     * No relation was deleted or created and no bundle saved. The relation calls are asserted on the logged events, which are
+     * added on subscription: moveApp and addApp build those calls eagerly as arguments of {@code then}, so an invocation alone
+     * does not mean the relation was changed.
      */
-    @Test
-    void moveAndAddApp_checkNoBundlePermission_pinsTheSection9Row() {
+    private void assertNothingWritten() {
+        assertThat(events).noneMatch(event -> event.startsWith("deleteRelation:") || event.startsWith("createRelation:"));
+        verify(bundleRepository, never()).save(any());
+    }
+
+    /**
+     * BF-011 (was the pin of the plan section 9 row "moveApp/addApp check only MANAGE_APPLICATIONS on the app, never the
+     * bundle"): a visitor who manages the application but may not manage the bundle is refused with NOT_AUTHORIZED, for the
+     * source bundle of a move as for the target of a move or add; no relation is deleted or created and no bundle is saved.
+     */
+    @ParameterizedTest(name = "denied bundle {0}")
+    @ValueSource(strings = {"from-bundle", "to-bundle"})
+    void moveAndAddApp_withoutTheBundlePermission_areRefused_andChangeNothing(String deniedBundleId) {
+        Application application = app();
+        stubRelations(bundleWithApps("from-bundle", List.of(application)), bundleWithApps("to-bundle", List.of()), application);
+        BizException denial = new BizException(BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED");
+        when(resourcePermissionService.checkResourcePermissionWithError(VISITOR, deniedBundleId, ResourceAction.MANAGE_BUNDLES))
+                .thenReturn(Mono.error(denial));
+
+        StepVerifier.create(service.moveApp(APP_ID, "from-bundle", "to-bundle"))
+                .expectErrorSatisfies(error -> assertThat(error).isSameAs(denial)).verify();
+        if ("to-bundle".equals(deniedBundleId)) {
+            StepVerifier.create(service.addApp(APP_ID, "to-bundle"))
+                    .expectErrorSatisfies(error -> assertThat(error).isSameAs(denial)).verify();
+        }
+
+        assertNothingWritten();
+        say("move/add without MANAGE_BUNDLES on %s -> NOT_AUTHORIZED, nothing changed; events %s", deniedBundleId, events);
+    }
+
+    /**
+     * BF-011: a bundle of another organization is refused with APPLICATION_AND_ORG_NOT_MATCH even when the visitor may manage
+     * it (as a member of both organizations can), whether it is the source or the target; nothing is changed.
+     */
+    @ParameterizedTest(name = "foreign bundle {0}")
+    @ValueSource(strings = {"from-bundle", "to-bundle"})
+    void moveAndAddApp_withABundleOfAnotherOrganization_areRefused_andChangeNothing(String foreignBundleId) {
         Application application = app();
         Bundle from = bundleWithApps("from-bundle", List.of(application));
-        Bundle foreignTarget = bundleWithApps("to-bundle", List.of());
-        foreignTarget.setOrganizationId("someone-elses-org");
-        stubRelations(from, foreignTarget, application);
-        lenient().when(resourcePermissionService.checkResourcePermissionWithError(eq(VISITOR), eq("from-bundle"), any(ResourceAction.class)))
-                .thenReturn(Mono.error(new BizException(BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED")));
-        lenient().when(resourcePermissionService.checkResourcePermissionWithError(eq(VISITOR), eq("to-bundle"), any(ResourceAction.class)))
-                .thenReturn(Mono.error(new BizException(BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED")));
+        Bundle to = bundleWithApps("to-bundle", List.of());
+        ("from-bundle".equals(foreignBundleId) ? from : to).setOrganizationId("someone-elses-org");
+        stubRelations(from, to, application);
 
-        StepVerifier.create(service.moveApp(APP_ID, "from-bundle", "to-bundle")).verifyComplete();
-        StepVerifier.create(service.addApp(APP_ID, "to-bundle")).verifyComplete();
+        StepVerifier.create(service.moveApp(APP_ID, "from-bundle", "to-bundle"))
+                .expectErrorSatisfies(error -> assertBizError(error, BizError.APPLICATION_AND_ORG_NOT_MATCH, "APPLICATION_AND_ORG_NOT_MATCH"))
+                .verify();
+        if ("to-bundle".equals(foreignBundleId)) {
+            StepVerifier.create(service.addApp(APP_ID, "to-bundle"))
+                    .expectErrorSatisfies(error -> assertBizError(error, BizError.APPLICATION_AND_ORG_NOT_MATCH, "APPLICATION_AND_ORG_NOT_MATCH"))
+                    .verify();
+        }
 
-        assertThat(applicationsOf(foreignTarget)).contains(application);
-        verify(resourcePermissionService, never()).checkResourcePermissionWithError(eq(VISITOR), eq("from-bundle"), any(ResourceAction.class));
-        verify(resourcePermissionService, never()).checkResourcePermissionWithError(eq(VISITOR), eq("to-bundle"), any(ResourceAction.class));
-        verify(resourcePermissionService, never()).checkAndReturnMaxPermission(anyString(), anyString(), any(ResourceAction.class));
-        say("move/add wrote into a bundle without any bundle permission (section 9 row pinned)");
+        assertThat(applicationsOf(from)).containsExactly(application);
+        assertThat(applicationsOf(to)).isEmpty();
+        assertNothingWritten();
+        say("move/add with %s of another org -> APPLICATION_AND_ORG_NOT_MATCH, nothing changed", foreignBundleId);
+    }
+
+    /**
+     * BF-011, the fail-closed fallback of the organization comparison: should the bundle or application lookup come back empty,
+     * the move or add is refused (BUNDLE_NOT_EXIST, APPLICATION_NOT_FOUND) instead of passing with nothing compared; nothing is
+     * changed. With the real services this is not the answer for a missing resource: the permission check, mocked as granted
+     * here, already fails with NO_RESOURCE_FOUND, and BundleServiceImpl.findById itself errors instead of completing empty.
+     */
+    @Test
+    void moveAndAddApp_whenABundleOrApplicationLookupIsEmpty_areRefused_andChangeNothing() {
+        Application application = app();
+        stubRelations(bundleWithApps("from-bundle", List.of(application)), bundleWithApps("to-bundle", List.of()), application);
+        when(bundleService.findById("no-such-bundle")).thenReturn(Mono.empty());
+
+        StepVerifier.create(service.addApp(APP_ID, "no-such-bundle"))
+                .expectErrorSatisfies(error -> assertBizError(error, BizError.BUNDLE_NOT_EXIST, "BUNDLE_NOT_EXIST")).verify();
+
+        when(applicationRepository.findById(APP_ID)).thenReturn(Mono.empty());
+        StepVerifier.create(service.moveApp(APP_ID, "from-bundle", "to-bundle"))
+                .expectErrorSatisfies(error -> assertBizError(error, BizError.APPLICATION_NOT_FOUND, "APPLICATION_NOT_FOUND")).verify();
+
+        assertNothingWritten();
+        say("empty bundle lookup -> BUNDLE_NOT_EXIST, empty application lookup -> APPLICATION_NOT_FOUND, nothing changed");
     }
 
     // ------------------------------------------------------------------ getElements
@@ -1073,13 +1237,22 @@ class BundleApiServiceImplPermissionsTest {
         return BiRelation.builder().targetId(target).extParam1(position).build();
     }
 
+    private void readGranted(String bundleId) {
+        when(resourcePermissionService.checkUserPermissionStatusOnResource(VISITOR, bundleId, ResourceAction.READ_BUNDLES))
+                .thenReturn(Mono.just(UserPermissionOnResourceStatus.success(permission(bundleId))));
+    }
+
     /**
-     * Catches elements in the wrong order or wrongly numbered: the bundle's element relations are sorted by the numeric
-     * position in extParam1, each target is resolved through the application service, and each result is wrapped with its
-     * index in the sorted order. A null or non-numeric position is a NumberFormatException (pinned as behaviour).
+     * Catches elements in the wrong order or wrongly numbered: once the read check passes, the bundle's element relations are
+     * sorted by the numeric position in extParam1, each target is resolved through the application service, and each result
+     * is wrapped with its index in the sorted order. A null or non-numeric position is a NumberFormatException (pinned as
+     * behaviour).
      */
     @Test
     void getElements_sortsByPosition_andIndexesTheApplications() {
+        readGranted(BUNDLE_ID);
+        readGranted("bad-bundle");
+        when(bundleService.findById("bad-bundle")).thenReturn(Mono.just(bundle("bad-bundle", BundleStatus.NORMAL)));
         Application a0 = mock(Application.class);
         Application a1 = mock(Application.class);
         Application a2 = mock(Application.class);
@@ -1088,6 +1261,10 @@ class BundleApiServiceImplPermissionsTest {
         when(applicationServiceImpl.findById("t0")).thenReturn(Mono.just(a0));
         when(applicationServiceImpl.findById("t1")).thenReturn(Mono.just(a1));
         when(applicationServiceImpl.findById("t2")).thenReturn(Mono.just(a2));
+        for (String target : new String[] {"t0", "t1", "t2"}) {
+            when(resourcePermissionService.checkUserPermissionStatusOnResource(VISITOR, target, ResourceAction.EDIT_APPLICATIONS))
+                    .thenReturn(Mono.just(status(Status.OK)));
+        }
 
         StepVerifier.create(service.getElements(BUNDLE_ID, null).cast(BundleApplication.class).collectList()).assertNext(elements -> {
             assertThat(elements).extracting(BundleApplication::application).containsExactly(a0, a1, a2);
@@ -1103,22 +1280,151 @@ class BundleApiServiceImplPermissionsTest {
     }
 
     /**
-     * Pins the plan section 9 row "getElements has no permission/status/org check" (behind
-     * {@code GET /bundles/{id}/elements}, {@code BundleController.getElements}): the elements of any bundle id are listed with
-     * nothing but the relation lookup: no session, organization, permission or status is consulted. A fix changes this test on
-     * purpose. What this test cannot show: how the controller maps the elements to the response.
+     * BF-020 (was the pin of the plan section 9 row "getElements has no permission/status/org check", behind
+     * {@code GET /bundles/{id}/elements}, {@code BundleController.getElements}): a visitor who may not read the bundle gets the
+     * readable error of {@code checkPermissionWithReadableErrorMsg} (another organization's bundle: INSUFFICIENT_PERMISSION),
+     * and neither the bundle nor its element relations are read.
+     */
+    @ParameterizedTest(name = "{0} -> {1}")
+    @CsvSource({"NOT_IN_ORG, INSUFFICIENT_PERMISSION", "NOT_ENOUGH, NO_PERMISSION_TO_VIEW", "ANONYMOUS, USER_NOT_SIGNED_IN"})
+    void getElements_withoutReadPermission_isRefused_andReadsNoElements(Status denial, String messageKey) {
+        when(resourcePermissionService.checkUserPermissionStatusOnResource(VISITOR, "someone-elses-bundle", ResourceAction.READ_BUNDLES))
+                .thenReturn(Mono.just(status(denial)));
+        AtomicInteger bundleReads = new AtomicInteger();
+        when(bundleService.findById("someone-elses-bundle")).thenReturn(Mono.defer(() -> {
+            bundleReads.incrementAndGet();
+            return Mono.just(bundle("someone-elses-bundle", BundleStatus.NORMAL));
+        }));
+        AtomicInteger relationReads = new AtomicInteger();
+        when(biRelationService.getBySourceId(BiRelationBizType.BUNDLE_ELEMENT, "someone-elses-bundle"))
+                .thenReturn(Flux.defer(() -> {
+                    relationReads.incrementAndGet();
+                    return Flux.just(relation("t0", "0"));
+                }));
+        lenient().when(applicationServiceImpl.findById("t0")).thenReturn(Mono.just(mock(Application.class)));
+        BizError expected = denial == Status.ANONYMOUS ? BizError.USER_NOT_SIGNED_IN : BizError.NO_PERMISSION_TO_REQUEST_APP;
+
+        StepVerifier.create(service.getElements("someone-elses-bundle", null))
+                .expectErrorSatisfies(error -> assertBizError(error, expected, messageKey)).verify();
+
+        assertThat(bundleReads).as("the bundle is not read").hasValue(0);
+        assertThat(relationReads).as("the element relations are not read").hasValue(0);
+        verify(applicationServiceImpl, never()).findById(anyString());
+        verify(resourcePermissionService, never()).checkUserPermissionStatusOnResource(anyString(), anyString(), eq(ResourceAction.EDIT_APPLICATIONS));
+        say("getElements %s -> %s, nothing read", denial, messageKey);
+    }
+
+    /** BF-020: a recycled or deleted bundle is BAD_REQUEST even for a visitor who may read it, and its elements are not read. */
+    @ParameterizedTest
+    @EnumSource(value = BundleStatus.class, names = {"RECYCLED", "DELETED"})
+    void getElements_ofABundleThatIsNotNormal_isBadRequest_andReadsNoElements(BundleStatus status) {
+        readGranted(BUNDLE_ID);
+        bundle.setBundleStatus(status);
+        AtomicInteger relationReads = new AtomicInteger();
+        when(biRelationService.getBySourceId(BiRelationBizType.BUNDLE_ELEMENT, BUNDLE_ID)).thenReturn(Flux.defer(() -> {
+            relationReads.incrementAndGet();
+            return Flux.just(relation("t0", "0"));
+        }));
+        lenient().when(applicationServiceImpl.findById("t0")).thenReturn(Mono.just(mock(Application.class)));
+
+        StepVerifier.create(service.getElements(BUNDLE_ID, null))
+                .expectErrorSatisfies(error -> assertBizError(error, BizError.UNSUPPORTED_OPERATION, "BAD_REQUEST")).verify();
+
+        assertThat(relationReads).hasValue(0);
+        verify(applicationServiceImpl, never()).findById(anyString());
+        verify(resourcePermissionService, never()).checkUserPermissionStatusOnResource(anyString(), anyString(), eq(ResourceAction.EDIT_APPLICATIONS));
+        say("getElements of a %s bundle -> BAD_REQUEST, nothing read", status);
+    }
+
+    /**
+     * D-42: an element the visitor may edit (EDIT_APPLICATIONS) is the loaded instance itself, DSL included; one it may not
+     * edit is a detached copy without it (every other property equal, position and order kept), and exactly one single-id
+     * permission check is made per element, never a batched one.
      */
     @Test
-    void getElements_hasNoPermissionStatusOrOrgCheck_pinsTheSection9Row() {
-        bundle.setBundleStatus(BundleStatus.DELETED);
-        Application application = mock(Application.class);
-        when(biRelationService.getBySourceId(BiRelationBizType.BUNDLE_ELEMENT, "someone-elses-bundle")).thenReturn(Flux.just(relation("t0", "0")));
-        when(applicationServiceImpl.findById("t0")).thenReturn(Mono.just(application));
+    void getElements_keepsTheEditingDslForAnEditor_andAnswersADetachedCopyOtherwise() throws Exception {
+        readGranted(BUNDLE_ID);
+        when(biRelationService.getBySourceId(BiRelationBizType.BUNDLE_ELEMENT, BUNDLE_ID))
+                .thenReturn(Flux.just(relation("locked-app", "2"), relation("editable-app", "1")));
+        Application editable = realAppWithSecrets("editable-app");
+        Application locked = realAppWithSecrets("locked-app");
+        when(applicationServiceImpl.findById("editable-app")).thenReturn(Mono.just(editable));
+        when(applicationServiceImpl.findById("locked-app")).thenReturn(Mono.just(locked));
+        when(resourcePermissionService.checkUserPermissionStatusOnResource(VISITOR, "editable-app", ResourceAction.EDIT_APPLICATIONS))
+                .thenReturn(Mono.just(status(Status.OK)));
+        when(resourcePermissionService.checkUserPermissionStatusOnResource(VISITOR, "locked-app", ResourceAction.EDIT_APPLICATIONS))
+                .thenReturn(Mono.just(status(Status.NOT_ENOUGH)));
+        assertThat(locked.getEditingQueries()).as("precondition: locked has queries").isNotEmpty();
+        assertThat(locked.getEditingModules()).as("precondition: locked has modules").contains(MODULE_SECRET);
+        assertThat(JsonUtils.getObjectMapper().writeValueAsString(locked)).as("precondition: fixture is detectable")
+                .contains(UI_SECRET).contains(QUERY_SECRET).contains(MODULE_SECRET);
 
-        StepVerifier.create(service.getElements("someone-elses-bundle", null)).expectNextCount(1).verifyComplete();
+        List<BundleApplication> elements = service.getElements(BUNDLE_ID, null).cast(BundleApplication.class).collectList().block();
 
-        verifyNoInteractions(sessionUserService, resourcePermissionService, orgMemberService, bundleService, organizationService);
-        say("getElements listed another bundle's elements without any check (section 9 row pinned)");
+        assertThat(elements).extracting(BundleApplication::position).containsExactly(0L, 1L);
+        assertThat(elements).extracting(e -> e.application().getId()).containsExactly("editable-app", "locked-app");
+        Application editableElement = elements.get(0).application();
+        Application lockedElement = elements.get(1).application();
+        assertThat(editableElement).isSameAs(editable);
+        assertThat(JsonUtils.getObjectMapper().writeValueAsString(editableElement)).contains(UI_SECRET).contains(QUERY_SECRET).contains(MODULE_SECRET);
+
+        assertThat(lockedElement).isNotSameAs(locked);
+        assertThat(lockedElement.getEditingApplicationDSLOrNull()).isEmpty();
+        assertThat(lockedElement.getEditingApplicationDSL()).isEmpty();
+        assertThat(lockedElement.getEditingQueries()).isEmpty();
+        assertThat(lockedElement.getEditingModules()).isEmpty();
+        String lockedJson = JsonUtils.getObjectMapper().writeValueAsString(lockedElement);
+        say("locked element JSON: %s", lockedJson);
+        assertThat(lockedJson).doesNotContain(UI_SECRET).doesNotContain(QUERY_SECRET).doesNotContain(MODULE_SECRET)
+                .contains("locked-app").contains(locked.getName());
+        // The whole BundleApplication list also carries the editable element's secrets: that element is the loaded
+        // instance itself, unfiltered (the editor may see its own draft); only the locked element's copy is sanitized.
+        String wholeListJson = JsonUtils.getObjectMapper().writeValueAsString(elements);
+        assertThat(wholeListJson).contains(UI_SECRET).contains("editable-app").contains("locked-app");
+
+        var originalTree = JsonUtils.getObjectMapper().valueToTree(locked);
+        var copyTree = JsonUtils.getObjectMapper().valueToTree(lockedElement);
+        assertThat(copyTree.propertyNames()).containsExactlyInAnyOrderElementsOf(originalTree.propertyNames());
+        originalTree.propertyNames().forEach(field -> {
+            if (DSL_DERIVED.contains(field)) {
+                return;
+            }
+            assertThat(copyTree.get(field)).as("property " + field).isEqualTo(originalTree.get(field));
+        });
+        assertThat(copyTree.get("editingApplicationDSL").size()).isZero();
+        assertThat(copyTree.get("editingApplicationDSLOrNull").size()).isZero();
+        assertThat(copyTree.get("editingQueries").size()).isZero();
+        assertThat(copyTree.get("editingModules").size()).isZero();
+
+        assertThat(locked.getEditingApplicationDSL()).as("the loaded locked instance is not mutated").isNotEmpty();
+        assertThat(locked.getEditingModules()).contains(MODULE_SECRET);
+
+        verify(resourcePermissionService, times(1)).checkUserPermissionStatusOnResource(VISITOR, "editable-app", ResourceAction.EDIT_APPLICATIONS);
+        verify(resourcePermissionService, times(1)).checkUserPermissionStatusOnResource(VISITOR, "locked-app", ResourceAction.EDIT_APPLICATIONS);
+        verify(resourcePermissionService, times(2)).checkUserPermissionStatusOnResource(anyString(), anyString(), eq(ResourceAction.EDIT_APPLICATIONS));
+        verify(resourcePermissionService, never()).getMaxMatchingPermission(anyString(), anyCollection(), any());
+        verify(resourcePermissionService, never()).filterResourceWithPermission(anyString(), anyCollection(), any());
+        verify(resourcePermissionService, never()).haveAllEnoughPermissions(anyString(), anyCollection(), any());
+        say("editable element unchanged, locked element a sanitized copy; exactly one single-id check per element");
+    }
+
+    /** D-42: an empty permission answer (no matching row) counts as no permission; the element is the sanitized copy. */
+    @Test
+    void getElements_withAnEmptyPermissionAnswer_answersTheCopy() {
+        readGranted(BUNDLE_ID);
+        when(biRelationService.getBySourceId(BiRelationBizType.BUNDLE_ELEMENT, BUNDLE_ID)).thenReturn(Flux.just(relation("app-x", "0")));
+        Application real = realAppWithSecrets("app-x");
+        when(applicationServiceImpl.findById("app-x")).thenReturn(Mono.just(real));
+        when(resourcePermissionService.checkUserPermissionStatusOnResource(VISITOR, "app-x", ResourceAction.EDIT_APPLICATIONS))
+                .thenReturn(Mono.empty());
+
+        StepVerifier.create(service.getElements(BUNDLE_ID, null).cast(BundleApplication.class).collectList()).assertNext(elements -> {
+            assertThat(elements).hasSize(1);
+            Application element = elements.get(0).application();
+            assertThat(element).isNotSameAs(real);
+            assertThat(element.getEditingApplicationDSL()).isEmpty();
+        }).verifyComplete();
+        say("empty permission answer -> fail closed, the copy is answered");
     }
 
     // ------------------------------------------------------------------ small ones

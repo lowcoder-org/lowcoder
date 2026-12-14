@@ -1,7 +1,7 @@
 import { createReducer } from "util/reducerUtils";
 import { ReduxAction, ReduxActionTypes } from "constants/reduxActionConstants";
-import { CommonSettingResponseData, ThemeType } from "api/commonSettingApi";
-import { GenericApiResponse } from "api/apiResponses";
+import { CommonSettingResponseData, FetchCommonSettingSuccessPayload, ThemeType } from "api/commonSettingApi";
+import { omit } from "lodash";
 
 export interface NpmRegistryConfigEntry {
   scope: {
@@ -25,6 +25,7 @@ export interface CommonSettingsState {
     themeList?: ThemeType[] | null;
     defaultTheme?: string | null;
     defaultHomePage?: string | null;
+    restrictNonDevelopersToHomePage?: boolean | null;
     preloadCSS?: string | null;
     preloadJavaScript?: string | null;
     preloadLibs?: string[] | null;
@@ -38,6 +39,17 @@ export interface CommonSettingsState {
   fetching: boolean;
   saving: boolean;
 }
+
+/**
+ * The settings the server withholds from a sanitized answer (the server's `OrganizationCommonSettings.excludedKeys`
+ * that this client keeps). A fetch is authoritative for them: an answer without one removes it from the state.
+ */
+export const WITHHELD_SETTING_KEYS = [
+  "npmRegistries",
+  "npmRegistries_updateTime",
+  "PASSWORD_RESET_EMAIL_TEMPLATE",
+  "PASSWORD_RESET_EMAIL_TEMPLATE_updateTime",
+] as const;
 
 const initialState: CommonSettingsState = {
   settings: {},
@@ -56,12 +68,12 @@ const commonSettingsReducer = createReducer(initialState, {
 
   [ReduxActionTypes.FETCH_COMMON_SETTING_SUCCESS]: (
     state: CommonSettingsState,
-    action: ReduxAction<GenericApiResponse<CommonSettingResponseData>>
+    action: ReduxAction<FetchCommonSettingSuccessPayload>
   ): CommonSettingsState => {
     return {
       ...state,
       settings: {
-        ...state.settings,
+        ...omit(state.settings, WITHHELD_SETTING_KEYS),
         ...action.payload.data,
         themeList: action.payload.data.themeList || [],
         defaultTheme: action.payload.data.defaultTheme || null,

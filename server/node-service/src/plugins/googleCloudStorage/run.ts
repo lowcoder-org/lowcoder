@@ -1,11 +1,14 @@
 import { Storage } from "@google-cloud/storage";
 import { ServiceError } from "../../common/error";
+import { googleOutboundInterceptor } from "../../common/googleOutbound";
 import { DataSourceDataType } from "./dataSourceConfig";
 import { ActionDataType } from "./queryConfig";
 
 function getClient(params: DataSourceDataType) {
+  const credentials = JSON.parse(params.privateKey);
   return new Storage({
-    credentials: JSON.parse(params.privateKey),
+    credentials,
+    interceptors_: [googleOutboundInterceptor({ quotaProject: !!credentials?.quota_project_id })],
   });
 }
 

@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import reactor.core.publisher.Mono;
 
 @RestController
@@ -30,6 +31,8 @@ public interface UserEndpoints
 	public static final String TAG_USER_MANAGEMENT = "User APIs";
 	public static final String TAG_USER_PASSWORD_MANAGEMENT = "User Password APIs";
 	public static final String TAG_USER_PROFILE_PHOTO_MANAGEMENT = "User Profile Photo APIs";
+	/** The path of {@code setPassword}, under each of the two URL prefixes of this interface. */
+	public static final String SET_PASSWORD_PATH = "/password";
 	@Operation(
 			tags = TAG_USER_MANAGEMENT,
 			operationId = "createUserAndAddToOrg",
@@ -165,7 +168,7 @@ public interface UserEndpoints
 			tags = TAG_USER_PASSWORD_MANAGEMENT,
 		    operationId = "updatePassword",
 		    summary = "Update User Password",
-		    description = "Allow the User to update their Password within Lowcoder, enhancing security and account management."
+		    description = "Changes the password of the calling user: the signed-in user, or the creator of the API key that authenticates the call. Requires the current password."
 	)
     @PutMapping("/password")
     public Mono<ResponseView<Boolean>> updatePassword(@RequestBody UpdatePasswordRequest request);
@@ -201,10 +204,13 @@ public interface UserEndpoints
 			tags = TAG_USER_PASSWORD_MANAGEMENT,
 		    operationId = "setPassword",
 		    summary = "Set User Password",
-		    description = "Set a new Password for the User within Lowcoder, ensuring secure access to their account."
+		    description = "Set a new Password for the User within Lowcoder, ensuring secure access to their account. "
+		    		+ "Send the password in the request body. The password query parameter is deprecated: "
+		    		+ "it is used only when the body has no password, and it is removed in the next release."
 	)
-    @PostMapping("/password")
-    public Mono<ResponseView<Boolean>> setPassword(@RequestParam String password);
+    @PostMapping(SET_PASSWORD_PATH)
+    public Mono<ResponseView<Boolean>> setPassword(@RequestBody(required = false) SetPasswordRequest request,
+            @Parameter(deprecated = true) @RequestParam(required = false) String password);
 
 	@Operation(
 			tags = TAG_USER_MANAGEMENT,
@@ -232,6 +238,20 @@ public interface UserEndpoints
 
 	public record ResetLostPasswordRequest(String token, String userEmail, String newPassword) {
 	}
+
+    /**
+     * The new password of {@code setPassword}. {@link #toString()} leaves the password out: the request decoder formats the
+     * decoded object at DEBUG, and the generated string would write the password to the log. Limit: only this string is
+     * redacted; the value itself is as sent.
+     */
+    public record SetPasswordRequest(String password) {
+        static final String LOG_TEXT = "SetPasswordRequest[password=<omitted>]";
+
+        @Override
+        public String toString() {
+            return LOG_TEXT;
+        }
+    }
 
     public record UpdatePasswordRequest(String oldPassword, String newPassword) {
     }

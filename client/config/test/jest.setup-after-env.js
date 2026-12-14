@@ -40,6 +40,8 @@ Object.defineProperty(window, "navigator", {
     userAgent: '',
     language: '',
     browserLanguage: '',
+    // the mock replaces jsdom's navigator, which reports online: code that reads it must not see an offline browser
+    onLine: true,
   },
 });
 

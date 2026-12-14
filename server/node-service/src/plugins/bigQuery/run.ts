@@ -1,11 +1,16 @@
 import { DataSourceDataType } from "./dataSourceConfig";
 import { ActionDataType } from "./queryConfig";
 import { BigQuery } from "@google-cloud/bigquery";
+import { googleOutboundInterceptor } from "../../common/googleOutbound";
 
 function getClient(params: DataSourceDataType) {
+  const credentials = JSON.parse(params.privateKey);
+  // spread: BigQueryOptions does not declare interceptors_, which the client's base class reads
+  const outbound = { interceptors_: [googleOutboundInterceptor({ quotaProject: !!credentials?.quota_project_id })] };
   return new BigQuery({
-    credentials: JSON.parse(params.privateKey),
+    credentials,
     location: params.region,
+    ...outbound,
   });
 }
 

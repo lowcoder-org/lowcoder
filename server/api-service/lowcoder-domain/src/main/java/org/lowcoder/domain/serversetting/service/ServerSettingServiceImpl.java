@@ -3,6 +3,7 @@ package org.lowcoder.domain.serversetting.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.lowcoder.domain.serversetting.model.ServerSetting;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.*;
@@ -10,7 +11,7 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-import javax.annotation.PostConstruct;
+import jakarta.annotation.PostConstruct;
 import java.util.*;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
@@ -20,6 +21,9 @@ import java.util.stream.StreamSupport;
 @Slf4j
 @Service
 public class ServerSettingServiceImpl implements ServerSettingService {
+
+    /** Published in place of the value of an excluded key. */
+    static final String MASKED_VALUE = "stored on the server";
 
     private final Environment environment;
     private final ServerSettingRepository repository;
@@ -52,26 +56,34 @@ public class ServerSettingServiceImpl implements ServerSettingService {
         Map<String, String> defaults = getEnvironmentVariablesDefaults();
 
         Map<String, String> envVariables = new TreeMap<>(System.getenv().entrySet().stream()
-                .filter(entry -> StringUtils.startsWith(entry.getKey(), "LOWCODER_"))
+                .filter(entry -> Strings.CS.startsWith(entry.getKey(), "LOWCODER_"))
                 .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
 
-        Map<String, String> merged = new TreeMap<>(defaults);
-        merged.keySet().removeAll(envVariables.keySet());
-        merged.putAll(envVariables);
-
-        Flux.fromIterable(merged.keySet())
-                .map(key -> {
-                    String value = envVariables.getOrDefault(key, "");
-                    if(EXCLUDED_KEYS.contains(key)) {
-                        value = "stored on the server";
-                    }
-                    return ServerSetting.builder()
-                            .key(key)
-                            .value(value)
-                            .build();
-                })
+        Flux.fromIterable(publishedValues(defaults, envVariables, EXCLUDED_KEYS).entrySet())
+                .map(entry -> ServerSetting.builder()
+                        .key(entry.getKey())
+                        .value(entry.getValue())
+                        .build())
                 .flatMap(repository::save)
                 .subscribe();
+    }
+
+    /**
+     * The values {@code /api/serverSettings} publishes: one entry per key of {@code defaults} and of
+     * {@code environmentVariables}. The value is the environment's when the key is set there, otherwise the
+     * default. A key in {@code excludedKeys} is published as {@link #MASKED_VALUE}.
+     * <p>
+     * Not covered: a default that holds a {@code :} (a URL, for example) or is empty is not in
+     * {@code defaults}, so such a key is published only when the environment sets it. An environment value
+     * is published as written, also when it is not a valid value of the setting.
+     */
+    static Map<String, String> publishedValues(Map<String, String> defaults,
+                                               Map<String, String> environmentVariables,
+                                               Collection<String> excludedKeys) {
+        Map<String, String> published = new TreeMap<>(defaults);
+        published.putAll(environmentVariables);
+        published.replaceAll((key, value) -> excludedKeys.contains(key) ? MASKED_VALUE : value);
+        return published;
     }
 
 
@@ -87,7 +99,7 @@ public class ServerSettingServiceImpl implements ServerSettingService {
                 if (names.length > 0) {
                     Arrays.stream(names).forEach(name -> {
                         String rawValue = Objects.toString(propertySource.getProperty(name), "");
-                        if (rawValue != null && StringUtils.contains(rawValue, "${LOWCODER_")) {
+                        if (rawValue != null && Strings.CS.contains(rawValue, "${LOWCODER_")) {
                             String defaultValue = StringUtils.substringBetween(rawValue, "${", "}");
                             String[] keyValue = StringUtils.split(defaultValue, ":");
                             if (keyValue.length == 2 && !defaults.containsKey(keyValue[0])) {

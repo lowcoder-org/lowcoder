@@ -8,7 +8,7 @@ import java.nio.file.Path;
 import java.util.Enumeration;
 import java.util.Objects;
 
-import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -38,7 +38,7 @@ public class PluginClassLoader extends URLClassLoader
 			return clazz;
 		}
 		
-		if (StringUtils.startsWithAny(name, excludedPaths))
+		if (Strings.CS.startsWithAny(name, excludedPaths))
 		{
 			try 
 			{
@@ -54,24 +54,21 @@ public class PluginClassLoader extends URLClassLoader
 		
 		try
 		{
-			clazz = super.loadClass(name, resolve);
-			if (clazz != null)
-			{
-				return clazz;
-			}
+			return super.loadClass(name, resolve);
 		}
 		catch(NoClassDefFoundError cause)
 		{
+			// BF-083: logged with the class that could not be defined, then thrown as the ClassLoader contract requires;
+			// it used to be answered with null
 			log.error("[{}]  ::  Error loading class - {}", name, cause.getMessage(), cause );
+			throw cause;
 		}
-		
-		return null; 
 	}
 
 	@Override
 	public URL getResource(String name) {
         Objects.requireNonNull(name);
-		if (StringUtils.startsWithAny(name, excludedPaths))
+		if (Strings.CS.startsWithAny(name, excludedPaths))
 		{
 			return appClassLoader.getResource(name);
 		}
@@ -83,7 +80,7 @@ public class PluginClassLoader extends URLClassLoader
 	public Enumeration<URL> getResources(String name) throws IOException 
 	{
 		Objects.requireNonNull(name);
-		if (StringUtils.startsWithAny(name, excludedPaths))
+		if (Strings.CS.startsWithAny(name, excludedPaths))
 		{
 			return appClassLoader.getResources(name);
 		}

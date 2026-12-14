@@ -2,7 +2,7 @@
 
 export const en = {
   "marketplace": {
-    "eyebrow": "Made with Lowcoder",
+    "eyebrow": "Made with {brandName}",
     "title": "Find your next inspiration",
     "description": "Explore useful apps, discover how they work, and meet the people who built them.",
     "community": "Community",
@@ -61,10 +61,10 @@ export const en = {
     "appsDescription": "Your apps, modules and folders. Build something that makes work better.",
     "folderDescription": "Keep related apps together. Open a folder to explore what is inside.",
     "trashDescription": "Review deleted apps. Restore what you need, or remove it permanently.",
-    "marketplaceDescription": "A little inspiration for your next build. Explore apps made with Lowcoder.",
+    "marketplaceDescription": "A little inspiration for your next build. Explore apps made with {brandName}.",
     "datasourceDescription": "Connect your databases and services. Use them across your workspace.",
     "queriesDescription": "Build, test and share reusable queries across your apps.",
-    "newsDescription": "Ideas, product updates and practical ways to build with Lowcoder.",
+    "newsDescription": "Ideas, product updates and practical ways to build with {brandName}.",
     "profileDescription": "Make yourself at home. Manage your profile and personal preferences.",
     "blogPosts": "From the blog",
     "videos": "Watch and learn",
@@ -426,7 +426,9 @@ export const en = {
   "api": {
     "publishSuccess": "Published Successfully",
     "recoverFailed": "Recovery Failed",
-    "needUpdate": "Your current version is outdated. Please upgrade to the latest version."
+    "needUpdate": "Your current version is outdated. Please upgrade to the latest version.",
+    "editingDslNotSaved": "Your latest changes are not saved yet. Trying again...",
+    "editingDslRefused": "Your latest changes were not saved: {message}. They are sent again with your next change."
   },
   "codeEditor": {
     "notSupportAutoFormat": "The current code editor does not support auto-formatting.",
@@ -494,6 +496,7 @@ export const en = {
     "selectedComponents": "Selected Components...",
     "displayComponents": "control Display",
     "lockComponents": "control Position",
+    "searchNoResults": "No components, modals or queries match \"{search}\"",
   },
 
   // second part
@@ -1187,6 +1190,12 @@ export const en = {
   // fifth part
 
   "query": {
+    "smtpTlsMode": "TLS mode",
+    "smtpTlsModeStartTls": "STARTTLS (when offered)",
+    "smtpTlsModeStartTlsRequired": "STARTTLS (required)",
+    "smtpTlsModeSslTls": "SSL/TLS (implicit)",
+    "streamInvalidMessage": "The stream message is not valid JSON: {error}",
+    "streamBinaryTooLarge": "The binary stream message has {size} bytes, more than the limit of {limit} bytes",
     "noQueries": "No Data Queries available.",
     "queryTutorialButton": "View {value} documents",
     "datasource": "Your Data Sources",
@@ -1292,6 +1301,7 @@ export const en = {
     "password": "Password",
     "encryptedServer": "-------- Encrypted on the Server Side --------",
     "uriRequiredMessage": "Please Enter a URI",
+    "connectionStringCredentialsHint": "Put the username and password in the fields below, not in the URL.",
     "urlRequiredMessage": "Please Enter a URL",
     "uriErrorMessage": "Please Enter a Correct URI",
     "urlErrorMessage": "Please Enter a Correct URL",
@@ -1303,6 +1313,10 @@ export const en = {
     "passwordRequiredMessage": "Please Enter Your Password",
     "authentication": "Authentication",
     "authenticationType": "Authentication Type",
+    "authTypeNone": "None",
+    "authTypeBasic": "Basic",
+    "authTypeDigest": "Digest",
+    "authTypeOAuth2InheritFromLogin": "OAuth 2.0 (Inherit from login)",
     "sslCertVerificationType": "SSL Cert Verification",
     "sslCertVerificationTypeDefault": "Verify CA Cert",
     "sslCertVerificationTypeSelf": "Verify Self-Signed Cert",
@@ -1376,7 +1390,8 @@ export const en = {
     "bulkInsert": "Bulk Insert",
     "bulkUpdate": "Bulk Update",
     "table": "Table",
-    "primaryKeyColumn": "Primary Key Column"
+    "primaryKeyColumn": "Primary Key Column",
+    "bulkUpdateFilterRuleTooltip": "Optional. Only the rows whose key column value is in the records AND that match every condition here are updated; a record whose row does not match is skipped. The key column need not be the table's primary key."
   },
   "EsQuery": {
     "rawCommand": "Raw Command",
@@ -1428,7 +1443,15 @@ export const en = {
   },
   "snowflake": {
     "accountIdentifierTooltip": "See ",
-    "extParamsTooltip": "Configure Additional Connection Parameters"
+    "extParamsTooltip": "Configure Additional Connection Parameters",
+    "authType": "Authentication",
+    "authTypePassword": "Password",
+    "authTypeKeyPair": "Key pair",
+    "privateKey": "Private key",
+    "privateKeyRequireMsg": "Please Enter the Private Key",
+    "privateKeyPassphrase": "Passphrase",
+    "privateKeyPassphraseNeedsKeyMsg": "Enter the new private key as well: the stored passphrase belongs to the stored key.",
+    "userNameRequireMsg": "Please Enter a User Name"
   },
   "lowcoderQuery": {
     "queryOrgUsers": "Query Workspace Users"
@@ -2171,7 +2194,7 @@ export const en = {
     "offlineStatus": "Offline",
     "authenticationFailed": "Authentication failed",
     "applicationIdLabel": "Application ID",
-    "applicationIdTooltip": "Scopes the signal room to this application. All users of the same app share presence and notifications.",
+    "applicationIdTooltip": "Names a sub-room of this application. All users of the same sub-room share presence and notifications.",
     "userIdLabel": "User ID",
     "userIdTooltip": "Current user's unique identifier",
     "userNameLabel": "User Name",
@@ -4143,7 +4166,7 @@ export const en = {
     "warn": "Show a warning notification",
     "error": "Show an error notification",
     "showMethod": "Show notification with configured settings",
-    "closeMethod": "Close the notification",
+    "closeMethod": "Close a notification by ID; without an ID, the one shown last",
     "openMethod": "Show an info notification (alias for info)",
     
     // Property labels
@@ -4151,7 +4174,15 @@ export const en = {
     "titlePlaceholder": "Notification title",
     "description": "Description",
     "descriptionPlaceholder": "Notification description",
+    "textFormat": "Text Format",
+    "textFormatTooltip": "Markdown also accepts inline HTML; scripts and event attributes are removed.",
+    "textFormatText": "Plain Text",
+    "textFormatMarkdown": "Markdown",
+    "invalidTextFormatError": "Toast format must be \"text\" or \"markdown\", got: {value}",
     "type": "Type",
+    "notificationId": "Notification ID",
+    "notificationIdTooltip": "Identifies the notification shown by show(). Showing again with the same ID replaces the open one. Empty: a new ID each time.",
+    "invalidIdError": "Toast ID must be text or a number, got: {value}",
     "duration": "Duration (seconds)",
     "durationTooltip": "Time in seconds before auto-close. Set to 0 to disable auto-close.",
     "placement": "Placement",
@@ -4179,8 +4210,10 @@ export const en = {
     "typeError": "Error",
     
     // Placement options
+    "placementTop": "Top",
     "placementTopLeft": "Top Left",
     "placementTopRight": "Top Right",
+    "placementBottom": "Bottom",
     "placementBottomLeft": "Bottom Left",
     "placementBottomRight": "Bottom Right",
     
@@ -4191,6 +4224,9 @@ export const en = {
     "closeDesc": "Triggered when the notification is closed or dismissed",
     
     // Exposed state descriptions
+    "notificationIdDesc": "The configured notification ID",
+    "lastNotificationIdDesc": "ID of the notification this component showed last",
+    "eventNotificationIdDesc": "ID of the notification that raised the current click or close event",
     "visibleDesc": "Whether the notification is currently visible",
     "titleDesc": "The configured title of the notification",
     "descriptionDesc": "The configured description of the notification",
@@ -4393,6 +4429,8 @@ export const en = {
     "defaultHomeTitle": "Default Homepage",
     "defaultHomeHelp": "The Homepage is the App All Non-Developers Will See by Default When They Log In. Note: Make Sure the Selected App is Accessible to Non-Developers.",
     "defaultHomePlaceholder": "Select the Default Homepage",
+    "restrictToHomeTitle": "Keep Non-Developers on the Homepage",
+    "restrictToHomeHelp": "Members who are neither developers nor admins are sent to the Default Homepage from every workspace page (apps list, folders, settings). It hides these pages; it does not change what they may open.",
     "saveBtn": "Save",
     "preloadJSTitle": "Preload JavaScript",
     "preloadJSHelp": "Set Up Preloaded JavaScript Code for All Apps in the Current Workspace.",
@@ -4552,7 +4590,9 @@ export const en = {
     "globalPromptWhenEventTriggered": "Displays a Global Prompt When an Event is Triggered",
     "emptyEventTest": "The Current Module Has No Events to Test",
     "emptyEvent": "No Event Has Been Added",
-    "event": "Event"
+    "event": "Event",
+    "loadedEvent": "Module Loaded",
+    "loadedEventDesc": "Triggered when the module has loaded and its methods and outputs can be used"
   },
   "resultPanel": {
     "returnFunction": "The Return Value is a Function.",

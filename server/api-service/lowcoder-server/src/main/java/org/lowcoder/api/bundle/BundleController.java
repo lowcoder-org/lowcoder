@@ -1,6 +1,7 @@
 package org.lowcoder.api.bundle;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.lowcoder.api.bundle.view.BundleInfoView;
 import org.lowcoder.api.bundle.view.BundlePermissionView;
 import org.lowcoder.api.bundle.view.MarketplaceBundleInfoView;
@@ -15,6 +16,7 @@ import org.lowcoder.domain.bundle.model.BundleRequestType;
 import org.lowcoder.domain.bundle.model.BundleStatus;
 import org.lowcoder.domain.bundle.service.BundleService;
 import org.lowcoder.domain.permission.model.ResourceRole;
+import org.lowcoder.plugin.api.event.LowcoderEvent.EventType;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -28,6 +30,7 @@ import static org.lowcoder.plugin.api.event.LowcoderEvent.EventType.*;
 import static org.lowcoder.sdk.exception.BizError.INVALID_PARAMETER;
 import static org.lowcoder.sdk.util.ExceptionUtils.ofError;
 
+@Slf4j
 @RequiredArgsConstructor
 @RestController
 public class BundleController implements BundleEndpoints
@@ -52,6 +55,7 @@ public class BundleController implements BundleEndpoints
             bundleApiService.delete(objectId)
                 .delayUntil(f -> businessEventPublisher.publishBundleCommonEvent(
                         BundleInfoView.builder()
+                                .bundleId(f.getId())
                                 .bundleGid(f.getGid())
                                 .editingBundleDSL(f.getEditingBundleDSL())
                                 .image(f.getImage())
@@ -78,7 +82,6 @@ public class BundleController implements BundleEndpoints
         return bundleService.findById(bundle.getId())
                 .zipWhen(__ -> bundleApiService.update(bundle))
                 .delayUntil(tuple2 -> {
-                    Bundle old = tuple2.getT1();
                     return businessEventPublisher.publishBundleCommonEvent(tuple2.getT2(), BUNDLE_UPDATE);
                 })
                 .map(tuple2 -> ResponseView.success(tuple2.getT2()));
@@ -94,15 +97,34 @@ public class BundleController implements BundleEndpoints
     public Mono<ResponseView<Boolean>> recycle(@PathVariable String bundleId) {
         return gidService.convertBundleIdToObjectId(bundleId).flatMap(objectId ->
             bundleApiService.recycle(objectId)
-                .delayUntil(__ -> businessEventPublisher.publishBundleCommonEvent(bundleId, null, null, BUNDLE_RECYCLED))
+                .delayUntil(__ -> publishBundleStatusEvent(objectId, BUNDLE_RECYCLED))
                 .map(ResponseView::success));
+    }
+
+    /**
+     * Publishes the event of a status change of the bundle {@code objectId}. The event is built from the stored bundle: the
+     * publisher's id-based overload looks its id up as an application, which a bundle never is. An event never fails the
+     * request, so a failed lookup is logged and the event is skipped.
+     */
+    private Mono<Void> publishBundleStatusEvent(String objectId, EventType eventType) {
+        return bundleService.findById(objectId)
+                .map(bundle -> BundleInfoView.builder()
+                        .bundleId(objectId)
+                        .bundleGid(bundle.getGid())
+                        .name(bundle.getName())
+                        .build())
+                .flatMap(view -> businessEventPublisher.publishBundleCommonEvent(view, eventType))
+                .onErrorResume(throwable -> {
+                    log.error("publishBundleStatusEvent error. {}, {}", objectId, eventType, throwable);
+                    return Mono.empty();
+                });
     }
 
     @Override
     public Mono<ResponseView<Boolean>> restore(@PathVariable String bundleId) {
         return gidService.convertBundleIdToObjectId(bundleId).flatMap(objectId ->
             bundleApiService.restore(objectId)
-                .delayUntil(__ -> businessEventPublisher.publishBundleCommonEvent(bundleId, null, null, BUNDLE_RESTORE))
+                .delayUntil(__ -> publishBundleStatusEvent(objectId, BUNDLE_RESTORE))
                 .map(ResponseView::success));
     }
 
@@ -133,7 +155,7 @@ public class BundleController implements BundleEndpoints
             gidService.convertBundleIdToObjectId(toBundleId).flatMap(objectIdTo ->
                 gidService.convertApplicationIdToObjectId(applicationId).flatMap(appId ->
                     bundleApiService.moveApp(appId, objectIdFrom, objectIdTo)
-                        .then(businessEventPublisher.publishBundleCommonEvent(applicationId, fromBundleId, toBundleId, APPLICATION_MOVE))
+                        .then(businessEventPublisher.publishApplicationMoveBetweenBundlesEvent(appId, objectIdFrom, objectIdTo))
                         .then(Mono.fromSupplier(() -> ResponseView.success(null))))));
     }
 
@@ -189,10 +211,15 @@ public class BundleController implements BundleEndpoints
                 .then(Mono.fromSupplier(() -> ResponseView.success(null))));
     }
 
+    /**
+     * The permissions of a bundle, for a visitor who may read it (BF-145: this called a second listing that looked the
+     * organization up by the creator's user id, so it always failed, and checked no permission; it now uses
+     * {@code getBundlePermissions}, which checks READ_BUNDLES, requires a NORMAL bundle and reads the bundle's organization).
+     */
     @Override
     public Mono<ResponseView<BundlePermissionView>> getBundlePermissions(@PathVariable String bundleId) {
         return gidService.convertBundleIdToObjectId(bundleId).flatMap(objectId ->
-            bundleApiService.getPermissions(objectId)
+            bundleApiService.getBundlePermissions(objectId)
                 .map(ResponseView::success));
     }
 

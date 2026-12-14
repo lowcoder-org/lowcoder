@@ -8,6 +8,7 @@ import org.lowcoder.api.home.UserHomeApiService;
 import org.lowcoder.api.home.UserHomepageView;
 import org.lowcoder.api.util.BusinessEventPublisher;
 import org.lowcoder.api.util.GidService;
+import org.lowcoder.api.util.Pagination;
 import org.lowcoder.domain.application.model.Application;
 import org.lowcoder.domain.application.model.ApplicationRequestType;
 import org.lowcoder.domain.application.model.ApplicationStatus;
@@ -126,10 +127,12 @@ public class ApplicationController implements ApplicationEndpoints {
     @Override
     public Mono<ResponseView<ApplicationView>> update(@PathVariable String applicationId,
             @RequestBody Application newApplication,
-            @RequestParam(required = false) Boolean updateStatus) {
+            @RequestParam(required = false) Boolean updateStatus,
+            @RequestParam(required = false) String editingDslSession,
+            @RequestParam(required = false) String editingDslSequence) {
         return gidService.convertApplicationIdToObjectId(applicationId).flatMap(appId ->
                 applicationApiService.getEditingApplication(appId, true).flatMap(originalApplicationView ->
-                    applicationApiService.update(appId, newApplication, updateStatus)
+                    applicationApiService.update(appId, newApplication, updateStatus, org.lowcoder.domain.application.model.EditingDslSaveMarker.parse(editingDslSession, editingDslSequence))
                         .delayUntil(applicationView -> businessEventPublisher.publishApplicationCommonEvent(originalApplicationView, applicationView, APPLICATION_UPDATE))
                         .map(ResponseView::success)));
     }
@@ -138,19 +141,19 @@ public class ApplicationController implements ApplicationEndpoints {
     public Mono<ResponseView<ApplicationView>> publish(@PathVariable String applicationId,
                                                        @RequestBody(required = false) ApplicationPublishRequest applicationPublishRequest) {
         return gidService.convertApplicationIdToObjectId(applicationId).flatMap(appId ->
-                    applicationRecordService.getLatestRecordByApplicationId(applicationId)
+                    applicationRecordService.getLatestRecordByApplicationId(appId)
                         .map(applicationRecord -> {
                             String tag = applicationRecord.getTag(); // Assuming format is 1.0.0
                             String newtag = "1.0.0";
 
-                            if (tag != null && tag.matches("\\d+\\.\\d+\\.\\d+")) { // Validate tag format
+                            if (tag != null && tag.matches(ApplicationPublishRequest.VERSION_TAG_PATTERN)) { // Validate tag format
                                 String[] parts = tag.split("\\."); // Split by "."
-                                int major = Integer.parseInt(parts[0]);
-                                int minor = Integer.parseInt(parts[1]);
-                                int patch = Integer.parseInt(parts[2]);
-
-                                patch++; // Increment the patch version
-                                newtag = String.format("%d.%d.%d", major, minor, patch);
+                                try {
+                                    // the pattern admits only parts that fit an int; the patch part is increased
+                                    newtag = String.format("%d.%d.%d", Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]) + 1);
+                                } catch (NumberFormatException e) {
+                                    // not reachable for a tag the pattern admits; keep 1.0.0, as for any tag that does not match
+                                }
                             }
 
                             return newtag;
@@ -200,9 +203,7 @@ public class ApplicationController implements ApplicationEndpoints {
         var flux = userHomeApiService.getAllAuthorisedApplications4CurrentOrgMember(applicationTypeEnum, applicationStatus, withContainerSize, name, category)
                 .cache();
         Mono<Long> countMono = flux.count();
-        var flux1 = flux.skip((long) (pageNum - 1) * pageSize);
-        if(pageSize > 0) flux1 = flux1.take(pageSize);
-        return flux1.collectList().zipWith(countMono)
+        return Pagination.pageOf(flux, pageNum, pageSize).collectList().zipWith(countMono)
                 .map(tuple -> PageResponseView.success(tuple.getT1(), pageNum, pageSize, Math.toIntExact(tuple.getT2())));
     }
 
@@ -307,7 +308,7 @@ public class ApplicationController implements ApplicationEndpoints {
             @RequestParam(required = false, defaultValue = "1") Integer pageNum,
             @RequestParam(required = false, defaultValue = "1000") Integer pageSize) {
 
-        return gidService.convertLibraryQueryIdToObjectId(applicationId).flatMap(appId -> {
+        return gidService.convertApplicationIdToObjectId(applicationId).flatMap(appId -> {
             var flx = applicationApiService.getGroupsOrMembersWithoutPermissions(appId)
                     .flatMapMany(Flux::fromIterable)
                     .filter(item -> {
@@ -325,9 +326,7 @@ public class ApplicationController implements ApplicationEndpoints {
                     })
                     .cache();
             var countMono = flx.count();
-            var flux1 = flx.skip((long) (pageNum - 1) * pageSize);
-            if (pageSize > 0) flux1 = flux1.take(pageSize);
-            return flux1.collectList()
+            return Pagination.pageOf(flx, pageNum, pageSize).collectList()
                     .zipWith(countMono)
                     .map(tuple -> PageResponseView.success(tuple.getT1(), pageNum, pageSize, Math.toIntExact(tuple.getT2())));
         });

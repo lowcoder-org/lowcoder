@@ -22,6 +22,7 @@ public enum BizError {
     REQUEST_THROTTLED(429, 5009),
     SERVER_NOT_READY(503, 5010),
     REDIRECT(302, 5011),
+    TOO_MANY_LARGE_REQUESTS(503, 5012),
 
 
     // ORG related, code range 5100 - 5149
@@ -64,6 +65,8 @@ public enum BizError {
 
     NO_PERMISSION_TO_REQUEST_APP(403, 5308),
     APPLICATION_AND_ORG_NOT_MATCH(400, 5309),
+    EDITING_DSL_OUTDATED(409, 5310),
+    EDITING_DSL_SAVE_MARKER_INVALID(400, 5311),
 
     // datasource related, code range 5500 - 5600
     DATASOURCE_NOT_FOUND(500, 5500),
@@ -134,6 +137,7 @@ public enum BizError {
     // user related, code range 6200 - 6250,
     INVALID_USER_STATUS(500, 6200),
     USER_BANNED(500, 6201),
+    PASSWORD_CHANGED_SESSIONS_NOT_ENDED(500, 6202),
 
     // license related, code range 6251 - 6300
     CANT_DEPLOY_IN_AIR_GAPPED_ENV(400, 6251),

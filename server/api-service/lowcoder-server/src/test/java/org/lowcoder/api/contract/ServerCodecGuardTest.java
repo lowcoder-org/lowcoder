@@ -1,26 +1,29 @@
 package org.lowcoder.api.contract;
 
-import com.fasterxml.jackson.core.StreamReadConstraints;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationConfig;
-import com.fasterxml.jackson.databind.introspect.AnnotatedClass;
-import com.fasterxml.jackson.databind.introspect.AnnotatedClassResolver;
-import com.fasterxml.jackson.databind.jsontype.NamedType;
+import tools.jackson.core.StreamReadConstraints;
+import tools.jackson.databind.introspect.AnnotatedClass;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.jsontype.NamedType;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.lowcoder.api.contract.support.ContractHarness;
+import org.lowcoder.api.framework.configuration.CustomWebFluxConfiguration;
 import org.lowcoder.sdk.auth.AbstractAuthConfig;
 import org.lowcoder.sdk.contract.BoundarySites;
 import org.lowcoder.sdk.contract.ClientCodecs;
 import org.lowcoder.sdk.contract.ClientCodecs.MapperProfile;
+import org.lowcoder.sdk.contract.JacksonIntrospection;
 import org.lowcoder.sdk.util.JsonUtils;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.http.codec.ServerCodecConfigurer;
-import org.springframework.http.codec.json.Jackson2JsonDecoder;
-import org.springframework.http.codec.json.Jackson2JsonEncoder;
+import org.springframework.http.codec.json.JacksonJsonDecoder;
+import org.springframework.http.codec.json.JacksonJsonEncoder;
+import org.springframework.util.MimeType;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -32,21 +35,20 @@ import static org.assertj.core.api.Assertions.assertThat;
  * {@code server-codec-guard}; evidence E3, E4, E7). It pins today's configuration, so a Jackson or Spring upgrade
  * that changes a default the application does not set fails here first.
  *
- * <p>Sites: {@code CustomWebFluxConfiguration.java:34} (the {@code objectMapper} bean), {@code :49} and {@code :51}
- * (decoder and encoder), and that file's attested import row.
+ * <p>Sites in {@code CustomWebFluxConfiguration}: the {@code objectMapper} bean, the decoder and encoder, the source of
+ * the query request mapper, and that file's attested import row.
  */
 class ServerCodecGuardTest {
 
     private static final String OBJECT_MAPPER_BEAN_NAME = "objectMapper";
-    /** E7: {@code spring.codec.max-in-memory-size} defaults to 20MB ({@code CustomWebFluxConfiguration.java:29-30}). */
+    /** E7: {@code spring.http.codecs.max-in-memory-size} defaults to 20MB ({@code CustomWebFluxConfiguration.codecMaxInMemorySize}). */
     static final int SERVER_MAX_IN_MEMORY_SIZE = 20 * 1024 * 1024;
-    /** E3: Jackson's defaults, which {@code JsonUtils} does not override. */
+    /** E3: the Jackson 2 limits, which {@code JsonUtils} sets because the Jackson 3 defaults differ (nesting depth, string length). */
     private static final int MAX_NESTING_DEPTH = 1000;
     private static final int MAX_NUMBER_LENGTH = 1000;
     private static final int MAX_STRING_LENGTH = 20_000_000;
     /** E4. */
-    private static final MapperProfile PRODUCTION_PROFILE = new MapperProfile(true, true, false,
-            List.of("jackson-module-parameter-names", "jackson-datatype-jsr310"));
+    private static final MapperProfile PRODUCTION_PROFILE = new MapperProfile(true, true, false, List.of());
     /** The type ids registered at {@code JsonUtils.java:36-41}; they are part of the wire contract. */
     private static final Set<String> AUTH_CONFIG_TYPE_IDS = Set.of("FORM", "GITHUB", "GOOGLE", "ORY", "KEYCLOAK", "GENERIC");
 
@@ -65,21 +67,48 @@ class ServerCodecGuardTest {
 
     @BoundarySites({
             "lowcoder-server/src/main/java/org/lowcoder/api/framework/configuration/CustomWebFluxConfiguration.java#CustomWebFluxConfiguration.objectMapper#getObjectMapper#1",
-            "lowcoder-server/src/main/java/org/lowcoder/api/framework/configuration/CustomWebFluxConfiguration.java#CustomWebFluxConfiguration.configureHttpMessageCodecs#jackson2JsonDecoder#1",
-            "lowcoder-server/src/main/java/org/lowcoder/api/framework/configuration/CustomWebFluxConfiguration.java#CustomWebFluxConfiguration.configureHttpMessageCodecs#jackson2JsonEncoder#1",
+            "lowcoder-server/src/main/java/org/lowcoder/api/framework/configuration/CustomWebFluxConfiguration.java#CustomWebFluxConfiguration.configureHttpMessageCodecs#jacksonJsonDecoder#1",
+            "lowcoder-server/src/main/java/org/lowcoder/api/framework/configuration/CustomWebFluxConfiguration.java#CustomWebFluxConfiguration.configureHttpMessageCodecs#jacksonJsonEncoder#1",
+            "lowcoder-server/src/main/java/org/lowcoder/api/framework/configuration/CustomWebFluxConfiguration.java#CustomWebFluxConfiguration.queryRequestMapper#getObjectMapper#1",
             "lowcoder-server/src/main/java/org/lowcoder/api/framework/configuration/CustomWebFluxConfiguration.java#<file>#import#1"})
     @Test
     void serverCodecsUseTheProductionMapper() {
         ServerCodecConfigurer codecs = context.getBean(ServerCodecConfigurer.class);
-        Jackson2JsonEncoder encoder = ClientCodecs.encoder(codecs.getWriters());
-        Jackson2JsonDecoder decoder = ClientCodecs.decoder(codecs.getReaders());
-        ObjectMapper production = JsonUtils.getObjectMapper();
-        System.out.println("[ServerCodecGuardTest] encoder mapper " + ClientCodecs.profile(encoder.getObjectMapper())
+        JacksonJsonEncoder encoder = ClientCodecs.encoder(codecs.getWriters());
+        JacksonJsonDecoder decoder = ClientCodecs.decoder(codecs.getReaders());
+        JsonMapper production = JsonUtils.getObjectMapper();
+        System.out.println("[ServerCodecGuardTest] encoder mapper " + ClientCodecs.profile(encoder.getMapper())
                 + ", decoder maxInMemorySize " + decoder.getMaxInMemorySize());
-        assertThat(encoder.getObjectMapper()).as("server encoder mapper").isSameAs(production);
-        assertThat(decoder.getObjectMapper()).as("server decoder mapper").isSameAs(production);
+        assertThat(encoder.getMapper()).as("server encoder mapper").isSameAs(production);
+        assertThat(decoder.getMapper()).as("server decoder mapper").isSameAs(production);
         assertThat(context.getBean(OBJECT_MAPPER_BEAN_NAME)).as("objectMapper bean").isSameAs(production);
         assertThat(decoder.getMaxInMemorySize()).as("server decoder maxInMemorySize").isEqualTo(SERVER_MAX_IN_MEMORY_SIZE);
+    }
+
+    /**
+     * The mapper of the query requests is the production mapper but for the longest string, which follows the request
+     * size ({@code CustomWebFluxConfiguration.queryRequestMapper}).
+     */
+    @Test
+    void queryRequestsAreDecodedByTheProductionMapperWithStringsAsLongAsARequest() {
+        JacksonJsonDecoder decoder = ClientCodecs.decoder(context.getBean(ServerCodecConfigurer.class).getReaders());
+        for (Class<?> type : CustomWebFluxConfiguration.QUERY_REQUEST_TYPES) {
+            Map<MimeType, JsonMapper> mappers = decoder.getMappersForType(type);
+            assertThat(mappers).as("one mapper per decodable type of " + type.getSimpleName())
+                    .containsOnlyKeys(decoder.getDecodableMimeTypes().toArray(MimeType[]::new));
+            assertThat(new HashSet<>(mappers.values())).hasSize(1);
+            JsonMapper mapper = mappers.values().iterator().next();
+            StreamReadConstraints constraints = mapper.tokenStreamFactory().streamReadConstraints();
+            System.out.println("[ServerCodecGuardTest] " + type.getSimpleName() + " mapper " + ClientCodecs.profile(mapper)
+                    + ", string=" + constraints.getMaxStringLength());
+            assertThat(mapper).isNotSameAs(JsonUtils.getObjectMapper());
+            assertThat(ClientCodecs.profile(mapper)).isEqualTo(PRODUCTION_PROFILE);
+            assertThat(constraints.getMaxNestingDepth()).isEqualTo(MAX_NESTING_DEPTH);
+            assertThat(constraints.getMaxNumberLength()).isEqualTo(MAX_NUMBER_LENGTH);
+            assertThat(constraints.getMaxStringLength()).isEqualTo(Math.max(MAX_STRING_LENGTH, SERVER_MAX_IN_MEMORY_SIZE));
+            assertThat(authConfigTypeIds(mapper)).isEqualTo(AUTH_CONFIG_TYPE_IDS);
+        }
+        assertThat(decoder.getMappersForType(Map.class)).as("other bodies use the production mapper").isNullOrEmpty();
     }
 
     @Test
@@ -91,7 +120,7 @@ class ServerCodecGuardTest {
 
     @Test
     void productionMapperReadLimitsAreUnchanged() {
-        StreamReadConstraints constraints = JsonUtils.getObjectMapper().getFactory().streamReadConstraints();
+        StreamReadConstraints constraints = JsonUtils.getObjectMapper().tokenStreamFactory().streamReadConstraints();
         System.out.println("[ServerCodecGuardTest] StreamReadConstraints nesting=" + constraints.getMaxNestingDepth()
                 + " number=" + constraints.getMaxNumberLength() + " string=" + constraints.getMaxStringLength());
         assertThat(constraints.getMaxNestingDepth()).isEqualTo(MAX_NESTING_DEPTH);
@@ -101,14 +130,16 @@ class ServerCodecGuardTest {
 
     @Test
     void productionMapperRegistersTheSixAuthConfigTypeIds() {
-        ObjectMapper mapper = JsonUtils.getObjectMapper();
-        SerializationConfig config = mapper.getSerializationConfig();
-        AnnotatedClass authConfig = AnnotatedClassResolver.resolveWithoutSuperTypes(config, AbstractAuthConfig.class);
-        Set<String> typeIds = mapper.getSubtypeResolver().collectAndResolveSubtypesByTypeId(config, authConfig).stream()
+        Set<String> typeIds = authConfigTypeIds(JsonUtils.getObjectMapper());
+        System.out.println("[ServerCodecGuardTest] AbstractAuthConfig type ids " + typeIds);
+        assertThat(typeIds).isEqualTo(AUTH_CONFIG_TYPE_IDS);
+    }
+
+    private static Set<String> authConfigTypeIds(JsonMapper mapper) {
+        AnnotatedClass authConfig = JacksonIntrospection.serializationClass(mapper, mapper.constructType(AbstractAuthConfig.class));
+        return JacksonIntrospection.subtypesByTypeId(mapper, authConfig).stream()
                 .filter(NamedType::hasName)
                 .map(NamedType::getName)
                 .collect(Collectors.toCollection(TreeSet::new));
-        System.out.println("[ServerCodecGuardTest] AbstractAuthConfig type ids " + typeIds);
-        assertThat(typeIds).isEqualTo(AUTH_CONFIG_TYPE_IDS);
     }
 }

@@ -15,7 +15,6 @@ import org.lowcoder.api.util.BusinessEventPublisher;
 import org.lowcoder.api.util.GidService;
 import org.lowcoder.domain.datasource.model.Datasource;
 import org.lowcoder.domain.datasource.service.DatasourceService;
-import org.lowcoder.domain.datasource.service.DatasourceStructureService;
 import org.lowcoder.domain.permission.model.ResourceRole;
 import org.lowcoder.domain.permission.service.ResourcePermissionService;
 import org.lowcoder.domain.plugin.client.dto.GetPluginDynamicConfigRequestDTO;
@@ -35,6 +34,7 @@ import java.util.Locale;
 import static org.lowcoder.api.util.Pagination.fluxToPageResponseView;
 import static org.lowcoder.plugin.api.event.LowcoderEvent.EventType.*;
 import static org.lowcoder.sdk.exception.BizError.INVALID_PARAMETER;
+import static org.lowcoder.sdk.util.ExceptionUtils.deferredError;
 import static org.lowcoder.sdk.util.ExceptionUtils.ofError;
 import static org.lowcoder.sdk.util.LocaleUtils.getLocale;
 
@@ -43,7 +43,8 @@ import static org.lowcoder.sdk.util.LocaleUtils.getLocale;
 @Slf4j
 public class DatasourceController implements DatasourceEndpoints
 {
-    private final DatasourceStructureService datasourceStructureService;
+    // No DatasourceStructureService here: a structure is read only through
+    // DatasourceApiService.getStructureWithPermission, which checks USE_DATASOURCES first.
     private final DatasourceApiService datasourceApiService;
     private final UpsertDatasourceRequestMapper upsertDatasourceRequestMapper;
     private final BusinessEventPublisher businessEventPublisher;
@@ -114,7 +115,7 @@ public class DatasourceController implements DatasourceEndpoints
     public Mono<ResponseView<DatasourceStructure>> getStructure(@PathVariable String datasourceId,
             @RequestParam(required = false, defaultValue = "false") boolean ignoreCache) {
         return gidService.convertDatasourceIdToObjectId(datasourceId).flatMap(objectId ->
-            datasourceStructureService.getStructure(objectId, ignoreCache)
+            datasourceApiService.getStructureWithPermission(objectId, ignoreCache)
                 .map(ResponseView::success));
     }
 
@@ -152,7 +153,7 @@ public class DatasourceController implements DatasourceEndpoints
         if (StringUtils.isBlank(orgId)) {
             return ofError(BizError.INVALID_PARAMETER, "ORG_ID_EMPTY");
         }
-        return gidService.convertOrganizationIdToObjectId(orgId).flatMap(objectId ->
+        return gidService.convertOrganizationIdToObjectIdOrRefuse(orgId).flatMap(objectId ->
             fluxToPageResponseView(pageNum, pageSize, datasourceApiService.listOrgDataSources(objectId, name, type)));
     }
 
@@ -223,8 +224,16 @@ public class DatasourceController implements DatasourceEndpoints
 
     @Override
     public Mono<ResponseView<Object>> info(@RequestParam(required = false) String datasourceId) {
-        return gidService.convertDatasourceIdToObjectId(datasourceId).flatMap(objectId ->
-            Mono.just(ResponseView.success(datasourceApiService.info(objectId))));
+        if (StringUtils.isBlank(datasourceId)) {
+            // the conversion cannot carry a missing id; the service answers INVALID_PARAMETER for it
+            return datasourceApiService.info(datasourceId).map(ResponseView::success);
+        }
+        // a gid that names no datasource completes the conversion empty: it is answered as a datasource the visitor may not
+        // manage, so that it is told apart from none by nothing the visitor can see
+        return gidService.convertDatasourceIdToObjectId(datasourceId)
+                .switchIfEmpty(deferredError(BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED"))
+                .flatMap(datasourceApiService::info)
+                .map(ResponseView::success);
     }
 
 }

@@ -28,6 +28,8 @@ const usersReducer = createReducer(initialState, {
     ...state,
     user: {
       ...defaultUser,
+      // the app shell renders this state before the page is replaced and stores its language
+      uiLanguage: state.user.uiLanguage,
     },
     newCurrentUser: defaultCurrentUser,
     rawCurrentUser: defaultCurrentUser,

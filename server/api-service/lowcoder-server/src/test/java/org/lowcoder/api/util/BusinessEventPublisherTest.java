@@ -20,12 +20,17 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.lowcoder.api.application.view.ApplicationInfoView;
@@ -80,6 +85,7 @@ import org.lowcoder.sdk.exception.BizException;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -95,9 +101,9 @@ import reactor.test.StepVerifier;
  *
  * <p>Effects pinned as behaviour (none ruled a defect), each named in its test:
  * <ul>
- * <li>an audit event is lost, not an error, when its application cannot be loaded for the details, including the
- * recycle and restore calls of {@code ApplicationController} (:62, :71) when the application is addressed by a slug:
- * {@link #applicationCommon_idForm_applicationNotFoundByTheSecondLookup_publishesNothing}</li>
+ * <li>an audit event is lost, not an error, when its application cannot be loaded for the details:
+ * {@link #applicationCommon_idForm_unresolvableApplication_publishesNothing} (an application addressed by its slug is
+ * resolved since BF-136: {@link #applicationCommon_idForm_slug_publishesTheEventWithTheObjectIdBF136})</li>
  * <li>the application common events fall back to an {@code OrgMember} with null ids, giving an audit event with null orgId
  * and userId: {@link #applicationCommon_visitorOrgMemberLookupFails_publishesAnEventWithNullOrgAndUser}</li>
  * <li>a failing visitor lookup gives no audit event and no error: {@link #failingVisitorLookup_isSwallowed_noEventNoError}</li>
@@ -112,7 +118,10 @@ class BusinessEventPublisherTest {
     private static final String USER = "user-1";
     private static final String TOKEN = "token-abc";
     private static final String APP_ID = "app-1";
+    /** A slug of the application {@link #APP_ID}: what ApplicationController passes when the path names the app by slug. */
+    private static final String APP_SLUG = "app-slug";
     private static final String BUNDLE_ID = "bundle-1";
+    private static final String OTHER_BUNDLE_ID = "bundle-2";
     private static final String FOLDER_TO = "f-to";
     private static final String FOLDER_FROM = "f-from";
     private static final String GROUP_ID = "group-1";
@@ -176,7 +185,6 @@ class BusinessEventPublisherTest {
         lenient().when(app.getTitle(any())).thenReturn(Mono.just("title"));
         lenient().when(applicationService.findById(APP_ID)).thenReturn(Mono.just(app));
         lenient().when(applicationService.findByIdWithoutDsl(APP_ID)).thenReturn(Mono.just(app));
-        lenient().when(applicationService.findByIdWithoutDsl(BUNDLE_ID)).thenReturn(Mono.just(app));
 
         folderTo.setId(FOLDER_TO);
         folderTo.setName("Folder To");
@@ -284,7 +292,7 @@ class BusinessEventPublisherTest {
         APP_PUBLISH(ApplicationCommonEvent.class, true, true),
         APP_VERSION(ApplicationCommonEvent.class, true, true),
         BUNDLE_VIEW(ApplicationCommonEvent.class, true, true),
-        BUNDLE_ID(ApplicationCommonEvent.class, true, true),
+        APP_MOVE_BUNDLES(ApplicationCommonEvent.class, true, false),
         LOGIN(UserLoginEvent.class, false, false),
         LOGOUT(UserLogoutEvent.class, false, false),
         GROUP_CREATE(GroupCreateEvent.class, false, false),
@@ -325,7 +333,7 @@ class BusinessEventPublisherTest {
             case APP_PUBLISH -> publisher.publishApplicationPublishEvent(APP_ID, new ApplicationPublishRequest("release notes", "v2"));
             case APP_VERSION -> publisher.publishApplicationVersionChangeEvent(APP_ID, "v3");
             case BUNDLE_VIEW -> publisher.publishBundleCommonEvent(bundleView(), EventType.BUNDLE_UPDATE);
-            case BUNDLE_ID -> publisher.publishBundleCommonEvent(BUNDLE_ID, FOLDER_FROM, FOLDER_TO, EventType.BUNDLE_UPDATE);
+            case APP_MOVE_BUNDLES -> publisher.publishApplicationMoveBetweenBundlesEvent(APP_ID, BUNDLE_ID, OTHER_BUNDLE_ID);
             case LOGIN -> publisher.publishUserLoginEvent("GITHUB");
             case LOGOUT -> publisher.publishUserLogoutEvent();
             case GROUP_CREATE -> publisher.publishGroupCreateEvent(group);
@@ -387,10 +395,11 @@ class BusinessEventPublisherTest {
                     "applicationDescription", "desc", "type", EventType.APPLICATION_PUBLISH, "commitMessage", "release notes", "tag", "v2");
             case APP_VERSION -> fields("applicationId", APP_ID, "applicationGid", "gid-app-1", "applicationName", "App", "applicationCategory", "cat",
                     "applicationDescription", "desc", "type", EventType.APPLICATION_VERSION_CHANGE, "tag", "v3");
-            case BUNDLE_VIEW, BUNDLE_ID -> fields("applicationId", BUNDLE_ID, "applicationGid", method == Method.BUNDLE_VIEW ? "gid-bundle-1" : null,
-                    "applicationName", method == Method.BUNDLE_VIEW ? "Bundle" : "App",
+            case BUNDLE_VIEW -> fields("applicationId", BUNDLE_ID, "applicationGid", "gid-bundle-1", "applicationName", "Bundle",
                     "type", EventType.BUNDLE_UPDATE, "folderId", FOLDER_TO, "folderName", "Folder To",
                     "oldFolderId", FOLDER_FROM, "oldFolderName", "Folder From");
+            case APP_MOVE_BUNDLES -> fields("applicationId", APP_ID, "applicationName", "App", "applicationCategory", "cat",
+                    "type", EventType.APPLICATION_MOVE, "folderId", null, "folderName", null, "oldFolderId", null, "oldFolderName", null);
             case LOGIN -> fields("source", "GITHUB");
             case LOGOUT -> fields();
             case GROUP_CREATE, GROUP_DELETE -> fields("groupId", GROUP_ID, "groupName", GROUP_NAME);
@@ -554,6 +563,55 @@ class BusinessEventPublisherTest {
         say("datasource permission without views -> null permissions");
     }
 
+    /**
+     * The event of an application moved between bundles names both bundles in its details, under their own keys, and carries
+     * no folder keys: a consumer must not read the move as one between folders.
+     */
+    @Test
+    void applicationMoveBetweenBundles_namesBothBundlesInTheDetails_andNoFolders() {
+        StepVerifier.create(withContext(publisher.publishApplicationMoveBetweenBundlesEvent(APP_ID, BUNDLE_ID, OTHER_BUNDLE_ID))).verifyComplete();
+
+        AbstractEvent event = singleEvent();
+        assertThat(field(event, "type")).isEqualTo(EventType.APPLICATION_MOVE);
+        assertThat(field(event, "applicationId")).isEqualTo(APP_ID);
+        assertThat(event.details()).containsEntry("fromBundleId", BUNDLE_ID).containsEntry("toBundleId", OTHER_BUNDLE_ID)
+                .doesNotContainKeys("folderId", "oldFolderId", "folderName", "oldFolderName");
+        say("bundle move details: %s -> %s", event.details().get("fromBundleId"), event.details().get("toBundleId"));
+    }
+
+    /** A move out of or into no bundle leaves the blank bundle's key out of the details instead of publishing an empty one. */
+    @ParameterizedTest(name = "from \"{0}\" to \"{1}\"")
+    @CsvSource(value = {"bundle-1,", "bundle-1,' '", ",bundle-2", "' ',bundle-2"})
+    void applicationMoveBetweenBundles_leavesOutABlankBundle(String from, String to) {
+        StepVerifier.create(withContext(publisher.publishApplicationMoveBetweenBundlesEvent(APP_ID, from, to))).verifyComplete();
+
+        Map<String, Object> details = singleEvent().details();
+        assertThat(details.containsKey("fromBundleId")).isEqualTo(from != null && !from.isBlank());
+        assertThat(details.containsKey("toBundleId")).isEqualTo(to != null && !to.isBlank());
+        say("blank bundle left out: from=%s to=%s -> %s", from, to, details.keySet().stream().filter(k -> k.endsWith("BundleId")).toList());
+    }
+
+    /** The other application events publish exactly the keys they did: the bundle keys appear on the move between bundles only. */
+    @ParameterizedTest
+    @EnumSource(value = Method.class, names = {"APP_VIEW_FORM", "APP_ID_FORM", "APP_PERMISSION"})
+    void applicationEvents_carryNoBundleKeys(Method method) {
+        run(method);
+
+        assertThat(singleEvent().details()).doesNotContainKeys("fromBundleId", "toBundleId");
+        say("%s -> no bundle keys", method);
+    }
+
+    /** A failed application lookup is logged and skipped: the move itself is already done and must not answer an error. */
+    @Test
+    void applicationMoveBetweenBundles_unknownApplication_isSwallowed() {
+        lenient().when(applicationService.findByIdWithoutDsl("app-missing")).thenReturn(Mono.error(new BizException(BizError.NO_RESOURCE_FOUND, "APPLICATION_NOT_FOUND", "app-missing")));
+
+        StepVerifier.create(withContext(publisher.publishApplicationMoveBetweenBundlesEvent("app-missing", BUNDLE_ID, OTHER_BUNDLE_ID))).verifyComplete();
+
+        verifyNoInteractions(applicationEventPublisher);
+        say("unknown application -> no event, no error");
+    }
+
     // ------------------------------------------------------------------ guards and swallowed failures
 
     /** Catches an audit event for a change that was not made: with {@code publish == false} there is no event and no service call. */
@@ -566,6 +624,71 @@ class BusinessEventPublisherTest {
         say("%s with publish=false -> nothing", method);
     }
 
+    /**
+     * The error line of a swallowed audit failure names the request values (ids, names the caller chose), so a CR or LF
+     * in one of them must not start a second log line, and the line must say which application it is about.
+     */
+    private List<String> errorLinesOf(java.util.function.Supplier<Mono<Void>> call) {
+        Logger publisherLogger = (Logger) LoggerFactory.getLogger(BusinessEventPublisher.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        publisherLogger.addAppender(logs);
+        try {
+            lenient().when(sessionUserService.getVisitorToken()).thenReturn(Mono.error(new IllegalStateException("lookup failed")));
+            StepVerifier.create(withContext(call.get())).verifyComplete();
+            List<String> lines = logs.list.stream().filter(event -> event.getLevel() == Level.ERROR).map(ILoggingEvent::getFormattedMessage).toList();
+            lines.forEach(line -> say("ERROR %s", line.replace("\r", "<CR>").replace("\n", "<LF>")));
+            assertThat(lines).hasSize(1);
+            assertThat(lines.get(0)).doesNotContain("\r").doesNotContain("\n");
+            return lines;
+        } finally {
+            publisherLogger.detachAppender(logs);
+            logs.stop();
+        }
+    }
+
+    @Test
+    void errorLog_folderEvent_keepsTheFolderIdAndNameOnOneLine() {
+        List<String> lines = errorLinesOf(() -> publisher.publishFolderCommonEvent("folder\r\n1", "Fol\nder", "From", EventType.FOLDER_UPDATE));
+
+        assertThat(lines.get(0)).contains("folder__1").contains("Fol_der");
+    }
+
+    @Test
+    void errorLog_moveBetweenBundles_keepsTheApplicationAndBundleIdsOnOneLine() {
+        lenient().when(applicationService.findByIdWithoutDsl("app\nmissing")).thenReturn(Mono.error(new BizException(BizError.NO_RESOURCE_FOUND, "APPLICATION_NOT_FOUND", "app")));
+
+        List<String> lines = errorLinesOf(() -> publisher.publishApplicationMoveBetweenBundlesEvent("app\nmissing", "bundle\r1", "bundle\n2"));
+
+        assertThat(lines.get(0)).contains("app_missing").contains("bundle_1").contains("bundle_2");
+    }
+
+    @Test
+    void errorLog_permissionEvent_keepsTheApplicationAndPermissionIdsOnOneLine() {
+        lenient().when(applicationService.findById("app\r\n1")).thenReturn(Mono.just(app));
+
+        List<String> lines = errorLinesOf(() -> publisher.publishApplicationPermissionEvent("app\r\n1", Set.of("u1"), Set.of("g1"), "perm\n1", "admin"));
+
+        assertThat(lines.get(0)).contains("app__1").contains("perm_1").contains("admin");
+    }
+
+    @Test
+    void errorLog_sharingEvent_keepsTheApplicationIdOnOneLine() {
+        lenient().when(applicationService.findById("app\n1")).thenReturn(Mono.just(app));
+
+        List<String> lines = errorLinesOf(() -> publisher.publishApplicationSharingEvent("app\n1", "public", sharingView));
+
+        assertThat(lines.get(0)).contains("app_1").contains("public");
+    }
+
+    @Test
+    void errorLog_applicationViewEvent_namesTheApplicationNotAnObjectIdentity() {
+        List<String> lines = errorLinesOf(() -> publisher.publishApplicationCommonEvent(originalView(),
+                applicationView("App", "cat-view", "desc-view", "title-view", FOLDER_TO, FOLDER_FROM), EventType.APPLICATION_UPDATE));
+
+        assertThat(lines.get(0)).contains(APP_ID).contains(EventType.APPLICATION_UPDATE.name()).doesNotContain("ApplicationView@");
+    }
+
     private enum Failure {
         TOKEN, ORG_MEMBER
     }
@@ -574,7 +697,7 @@ class BusinessEventPublisherTest {
         List<Arguments> rows = new ArrayList<>();
         for (Method method : Method.values()) {
             for (Failure failure : Failure.values()) {
-                boolean appCommonFallback = failure == Failure.ORG_MEMBER && (method == Method.APP_VIEW_FORM || method == Method.APP_ID_FORM);
+                boolean appCommonFallback = failure == Failure.ORG_MEMBER && (method == Method.APP_VIEW_FORM || method == Method.APP_ID_FORM || method == Method.APP_MOVE_BUNDLES);
                 if (!appCommonFallback) {
                     rows.add(Arguments.of(method, failure));
                 }
@@ -611,7 +734,7 @@ class BusinessEventPublisherTest {
      * null userId (the audit entry cannot say who did it or in which organization).
      */
     @ParameterizedTest
-    @EnumSource(value = Method.class, names = {"APP_VIEW_FORM", "APP_ID_FORM"})
+    @EnumSource(value = Method.class, names = {"APP_VIEW_FORM", "APP_ID_FORM", "APP_MOVE_BUNDLES"})
     void applicationCommon_visitorOrgMemberLookupFails_publishesAnEventWithNullOrgAndUser(Method method) {
         lenient().when(sessionUserService.getVisitorOrgMemberCache()).thenReturn(Mono.error(new IllegalStateException("no member")));
 
@@ -625,25 +748,44 @@ class BusinessEventPublisherTest {
     }
 
     /**
-     * Pins today's behaviour: the application common events are lost, with no error, when the application cannot be
-     * loaded for the details. (1) id form: an unknown id gives an empty result. (2) both forms: the second lookup
-     * {@code applicationService.findById(applicationInfoView.getApplicationId())} failing or empty drops the event. The
-     * id form passes the raw id of the caller on to that second lookup; {@code ApplicationController.recycle} (:62) and
-     * {@code restore} (:71) pass the path variable as is, and {@code findById} resolves only an object id or a GID
-     * ({@code CustomApplicationRepositoryImpl.findByIdWithDsl}, :28-29), so for an application addressed by its slug
-     * (which {@code findByIdWithoutDsl} and {@code GidService.convertApplicationIdToObjectId} do accept) the recycle and
-     * restore audit events are lost. The delete flow (:87) passes the view built after the soft delete, whose id resolves,
-     * so it is not affected. Not verified against a real database here: the second lookup is stubbed to fail.
+     * BF-136 (was pinned as behaviour here): {@code ApplicationController.recycle} and {@code restore} pass the path variable
+     * as is, which may be a slug. The publisher resolves it with {@code findByIdWithoutDsl} (slug-aware) and used to copy
+     * the raw key into the event, so the detail lookup {@code findById} (object id or GID only,
+     * {@code CustomApplicationRepositoryImpl.findByIdWithDsl}) failed and the event was dropped. The event now carries the
+     * resolved application's object id, and the detail lookup is made with it.
      */
     @Test
-    void applicationCommon_idForm_applicationNotFoundByTheSecondLookup_publishesNothing() {
-        lenient().when(applicationService.findByIdWithoutDsl("app-slug")).thenReturn(Mono.just(app));
-        lenient().when(applicationService.findById("app-slug"))
-                .thenReturn(Mono.error(new BizException(BizError.NO_RESOURCE_FOUND, "CANT_FIND_APPLICATION", "app-slug")));
+    void applicationCommon_idForm_slug_publishesTheEventWithTheObjectIdBF136() {
+        lenient().when(applicationService.findByIdWithoutDsl(APP_SLUG)).thenReturn(Mono.just(app));
+
+        StepVerifier.create(withContext(publisher.publishApplicationCommonEvent(originalView(), APP_SLUG, null, null, EventType.APPLICATION_RECYCLED)))
+                .verifyComplete();
+
+        ApplicationCommonEvent event = (ApplicationCommonEvent) singleEvent();
+        say("application common by slug %s -> applicationId %s, type %s", APP_SLUG, event.getApplicationId(), event.getType());
+        assertThat(event.getApplicationId()).isEqualTo(APP_ID);
+        assertThat(event.getType()).isEqualTo(EventType.APPLICATION_RECYCLED);
+        verify(applicationService, never()).findById(APP_SLUG);
+    }
+
+    /**
+     * Pins today's behaviour: the application common events are lost, with no error, when the application cannot be
+     * loaded for the details. (1) id form: an unknown key gives an empty result. (2) both forms: the detail lookup
+     * {@code applicationService.findById(applicationInfoView.getApplicationId())} failing or empty drops the event. The
+     * delete flow passes the view built after the soft delete, whose id resolves. Not verified against a real database
+     * here: the lookups are stubbed.
+     */
+    @Test
+    void applicationCommon_idForm_unresolvableApplication_publishesNothing() {
+        Application unloadable = mock(Application.class);
+        lenient().when(unloadable.getId()).thenReturn("app-unloadable");
+        lenient().when(applicationService.findByIdWithoutDsl("app-unloadable")).thenReturn(Mono.just(unloadable));
+        lenient().when(applicationService.findById("app-unloadable"))
+                .thenReturn(Mono.error(new BizException(BizError.NO_RESOURCE_FOUND, "CANT_FIND_APPLICATION", "app-unloadable")));
         lenient().when(applicationService.findByIdWithoutDsl("app-unknown")).thenReturn(Mono.empty());
         lenient().when(applicationService.findById("app-empty")).thenReturn(Mono.empty());
 
-        StepVerifier.create(withContext(publisher.publishApplicationCommonEvent(originalView(), "app-slug", null, null, EventType.APPLICATION_RECYCLED))).verifyComplete();
+        StepVerifier.create(withContext(publisher.publishApplicationCommonEvent(originalView(), "app-unloadable", null, null, EventType.APPLICATION_RECYCLED))).verifyComplete();
         StepVerifier.create(withContext(publisher.publishApplicationCommonEvent(originalView(), "app-unknown", null, null, EventType.APPLICATION_RECYCLED))).verifyComplete();
         StepVerifier.create(withContext(publisher.publishApplicationCommonEvent(originalView(),
                 ApplicationView.builder().applicationInfoView(ApplicationInfoView.builder().applicationId("app-empty").build()).build(),

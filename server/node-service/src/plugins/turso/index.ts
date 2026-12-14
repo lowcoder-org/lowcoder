@@ -1,7 +1,10 @@
 import { DataSourcePlugin, PluginContext } from "lowcoder-sdk/dataSource";
 import _ from "lodash";
 import { ServiceError } from "../../common/error";
+import { BODY_RESERVED_HEADERS, userHeadersFor } from "../../common/outbound";
 import { ConfigToType } from "lowcoder-sdk/dataSource";
+import { BASE64_ENCODING, bytesToBase64 } from "../../common/base64";
+import { toJsonSafeInteger } from "../../common/jsonSafeNumbers";
 
 const dataSourceConfig = {
   type: "dataSource",
@@ -54,6 +57,8 @@ type ActionDataType = ConfigToType<typeof queryConfig>;
 type Row = {
   type: "integer" | "text" | "float" | "blob" | "null";
   value?: string;
+  /** a blob cell carries its bytes here, not in `value` */
+  base64?: string;
 };
 type Col = {
   name: string;
@@ -69,6 +74,8 @@ type ResultSet = {
   rows_written: number;
   query_duration_ms: number;
 }
+type ResultError = { message?: string; code?: string } | string;
+
 type Result = {
   type: "ok"
   response: {
@@ -77,7 +84,7 @@ type Result = {
   }
 } | {
   type: "error";
-  error: any
+  error: ResultError;
 };
 
 type Response = {
@@ -98,12 +105,13 @@ const tursoPlugin: DataSourcePlugin<ActionDataType, DataSourceDataType> = {
     const url = _url.replace("libsql://", "https://");
     const { queryString, includeRaw } = actionData;
     
+    const own = {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${token}`
+    };
     const result = await fetch(`${url}/v2/pipeline`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${token}`
-      },
+      headers: { ...userHeadersFor(Object.keys(own), BODY_RESERVED_HEADERS), ...own },
       body: JSON.stringify({
         requests: [
           { type: "execute", stmt: { sql: queryString }},
@@ -124,6 +132,8 @@ const tursoPlugin: DataSourcePlugin<ActionDataType, DataSourceDataType> = {
 };
 
 
+const MISSING_BLOB_DATA_MESSAGE = "Turso answered a blob cell without base64 data";
+
 function parseValue(val: Col & Row): { [key: string]: any } {
   const name = val.name;
   let value: any = val.value;
@@ -133,7 +143,13 @@ function parseValue(val: Col & Row): { [key: string]: any } {
       value = Boolean(Number.parseInt(value));
       break;
     case val.type === "integer":
-      value = Number.parseInt(value);
+      value = toJsonSafeInteger(value);
+      break;
+    case val.type === "blob":
+      if (typeof val.base64 !== "string") {
+        throw new ServiceError(MISSING_BLOB_DATA_MESSAGE);
+      }
+      value = bytesToBase64(Buffer.from(val.base64, BASE64_ENCODING));
       break;
     case val.type === "float":
       value = Number.parseFloat(value);
@@ -151,11 +167,24 @@ function parseValue(val: Col & Row): { [key: string]: any } {
   };
 }
 
+const ERROR_RESULT_PREFIX = "Cannot parse result, received error: ";
+
+/** The text of an error the server answered in a pipeline result: a plain string, or an object with a message and a code. */
+function errorTextOf(error: ResultError): string {
+  if (typeof error === "string") {
+    return error;
+  }
+  if (typeof error?.message === "string") {
+    return typeof error.code === "string" ? `${error.code}: ${error.message}` : error.message;
+  }
+  return String(JSON.stringify(error));
+}
+
 function parseResult(
   result: Result
 ): { raw: ResultSet; values: Record<string, any> } | undefined {
   if (result.type === "error") {
-    throw new ServiceError(`Cannot parse result, received error: ${result.error}`);
+    throw new ServiceError(`${ERROR_RESULT_PREFIX}${errorTextOf(result.error)}`);
   }
   
   const res = result.response.result;

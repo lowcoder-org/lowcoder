@@ -2,6 +2,10 @@ package org.lowcoder.api.authentication.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -20,11 +24,18 @@ import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lowcoder.api.authentication.dto.AuthConfigRequest;
 import org.lowcoder.api.authentication.request.AuthRequestFactory;
 import org.lowcoder.api.authentication.service.factory.AuthConfigFactory;
@@ -47,12 +58,14 @@ import org.lowcoder.domain.organization.model.OrganizationDomain;
 import org.lowcoder.domain.organization.service.OrgMemberService;
 import org.lowcoder.domain.organization.service.OrganizationService;
 import org.lowcoder.domain.user.model.AuthToken;
+import org.lowcoder.domain.user.model.APIKey;
 import org.lowcoder.domain.user.model.AuthUser;
 import org.lowcoder.domain.user.model.Connection;
 import org.lowcoder.domain.user.model.ConnectionAuthToken;
 import org.lowcoder.domain.user.model.User;
 import org.lowcoder.domain.user.service.UserService;
 import org.lowcoder.sdk.auth.AbstractAuthConfig;
+import org.lowcoder.sdk.auth.constants.AuthTypeConstants;
 import org.lowcoder.sdk.config.AuthProperties;
 import org.lowcoder.sdk.config.CommonConfig;
 import org.lowcoder.sdk.constants.AuthSourceConstants;
@@ -61,7 +74,9 @@ import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
 import org.lowcoder.sdk.util.CookieHelper;
 import org.mockito.Mock;
+import org.slf4j.LoggerFactory;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.opentest4j.AssertionFailedError;
 import org.springframework.web.server.ServerWebExchange;
 
 import reactor.core.publisher.Flux;
@@ -73,15 +88,14 @@ import reactor.test.StepVerifier;
  * the connection update after re-authentication, user lookup/creation routing, the post-login organisation and
  * group join, and the login orchestration.
  *
- * <p>Defects pinned here (owner decision D-6: today's behaviour is asserted, a fix changes the test on purpose):
- * <ul>
- *   <li>plan §9 "builds a duplicate-config error and drops it": {@code enableAuthConfig} (and
- *       {@code addOrUpdateNewAuthConfig}, which always reports a duplicate) never signals
- *       DUPLICATE_AUTH_CONFIG_ADDITION;</li>
- *   <li>plan §9 / analysis H3: {@code disableAuthConfig(.., delete=true)} on an organisation without an
- *       organisation domain throws a NullPointerException;</li>
- *   <li>plan §9 "findAuthConfigs ignores its enableOnly parameter".</li>
- * </ul>
+ * <p>Fixed since (each was pinned under owner decision D-6): plan §9 "builds a duplicate-config error and drops it"
+ * (BF-087): a new config of a type the organisation already has is refused
+ * ({@link #enableAuthConfig_newConfigOfATypeAlreadyAdded_isRefusedAsADuplicateBF087});
+ * plan §9 "findAuthConfigs ignores its enableOnly parameter" (BF-088): the parameter is passed on
+ * ({@link #findAuthConfigs_admin_queriesOwnOrg_withTheCallersEnableOnlyBF088});
+ * plan §9 / analysis H3 (BF-089): {@code disableAuthConfig(.., delete=true)} on an organisation without an
+ * organisation domain threw a NullPointerException; it now updates the organisation, which has nothing to delete
+ * ({@link #disableAuthConfig_deleteTrue_organizationWithoutDomain_updatesTheOrganizationWithoutAnErrorBF089}).
  */
 @ExtendWith(MockitoExtension.class)
 class AuthenticationApiServiceImplMutationsTest {
@@ -93,11 +107,23 @@ class AuthenticationApiServiceImplMutationsTest {
     private static final String CONFIG_A = "cfg-a";
     private static final String CONFIG_B = "cfg-b";
     private static final String SOURCE_GOOGLE = "GOOGLE";
+    private static final String STUB_TYPE = "STUB";
+    private static final String OTHER_TYPE = "OTHER";
     private static final String UID = "uid-1";
     private static final String OLD_AUTH_ID = "old-auth-id";
     private static final String GROUP_ID = "group-1";
     private static final String INVITATION_ID = "invitation-1";
     private static final String EMAIL_AUTH_ID = AuthSourceConstants.EMAIL;
+    private static final String KEY_ID = "key-1";
+    private static final String KEY_NAME = "key name";
+    private static final String KEY_DESCRIPTION = "key description";
+    /** 30 characters: the first six are A, the last six are C. */
+    private static final String RAW_TOKEN = "AAAAAAbbbbbbbbbbbbbbbbbbCCCCCC";
+    private static final String MASK = "*************";
+    private static final String MASKED_RAW_TOKEN = "AAAAAA" + MASK + "CCCCCC";
+    /** 24 characters, the shortest token that is shown by its ends (NEW-135). */
+    private static final String MIN_LENGTH_TOKEN = "abcdefghijklmnopqrstuvwx";
+    private static final String MASKED_MIN_LENGTH_TOKEN = "abcdef" + MASK + "stuvwx";
 
     @Mock private OrgApiService orgApiService;
     @Mock private OrganizationService organizationService;
@@ -122,8 +148,8 @@ class AuthenticationApiServiceImplMutationsTest {
     private static class StubAuthConfig extends AbstractAuthConfig {
         private AbstractAuthConfig mergedFrom;
 
-        StubAuthConfig(String id, String source, boolean enable, boolean enableRegister) {
-            super(id, source, source, enable, enableRegister, "STUB");
+        StubAuthConfig(String id, String source, boolean enable, boolean enableRegister, String authType) {
+            super(id, source, source, enable, enableRegister, authType);
         }
 
         @Override
@@ -152,13 +178,22 @@ class AuthenticationApiServiceImplMutationsTest {
     }
 
     private static StubAuthConfig config(String id, boolean enable) {
-        return new StubAuthConfig(id, SOURCE_GOOGLE, enable, true);
+        return new StubAuthConfig(id, SOURCE_GOOGLE, enable, true, STUB_TYPE);
+    }
+
+    private static StubAuthConfig config(String id, String authType) {
+        return new StubAuthConfig(id, SOURCE_GOOGLE, true, true, authType);
     }
 
     private static AuthConfigRequest request(String id) {
         AuthConfigRequest request = new AuthConfigRequest();
         request.put("id", id);
         return request;
+    }
+
+    /** A request that creates a config: it carries no id, as the client's "Add OAuth Provider" form sends it. */
+    private static AuthConfigRequest newConfigRequest() {
+        return new AuthConfigRequest();
     }
 
     private static Organization organization(AbstractAuthConfig... configs) {
@@ -177,6 +212,35 @@ class AuthenticationApiServiceImplMutationsTest {
         when(organizationService.getById(ORG_ID)).thenReturn(Mono.just(organization));
     }
 
+    /**
+     * {@code source} is a field of the anonymous form-login body (deprecated, used only while {@code authId} is blank) and
+     * is written to the log: a line break in it must not start a second, forged log line.
+     */
+    @Test
+    void authenticateByForm_blankAuthId_logsTheDeprecatedSourceOnOneLine() {
+        Logger serviceLogger = (Logger) LoggerFactory.getLogger(AuthenticationApiServiceImpl.class);
+        ListAppender<ILoggingEvent> logs = new ListAppender<>();
+        logs.start();
+        serviceLogger.addAppender(logs);
+        try {
+            when(authenticationService.findAuthConfigBySource(ORG_ID, "EMAIL\nFORGED")).thenReturn(Mono.error(new IllegalStateException("stop")));
+            when(authRequestFactory.build(any(AuthRequestContext.class))).thenReturn(Mono.error(new IllegalStateException("not reached")));
+
+            StepVerifier.create(service.authenticateByForm("login", "password", "EMAIL\nFORGED", false, "", ORG_ID))
+                    .expectError().verify();
+
+            List<String> warnings = logs.list.stream().filter(event -> event.getLevel() == Level.WARN)
+                    .map(ILoggingEvent::getFormattedMessage).toList();
+            warnings.forEach(line -> System.out.println("[AuthenticationApiServiceImplMutationsTest] WARN "
+                    + line.replace("\r", "<CR>").replace("\n", "<LF>")));
+            assertThat(warnings).hasSize(1);
+            assertThat(warnings.get(0)).contains("EMAIL_FORGED").doesNotContain("\n").doesNotContain("\r");
+        } finally {
+            serviceLogger.detachAppender(logs);
+            logs.stop();
+        }
+    }
+
     private static void assertBizError(Throwable throwable, BizError expected) {
         assertThat(throwable).isInstanceOf(BizException.class);
         assertThat(((BizException) throwable).getError()).isEqualTo(expected);
@@ -184,7 +248,7 @@ class AuthenticationApiServiceImplMutationsTest {
 
     private static AuthUser authUser(String source, String uid, String orgId, String authConfigId, boolean enableRegister) {
         FormAuthRequestContext context = new FormAuthRequestContext("login", "pw", false, orgId);
-        context.setAuthConfig(new StubAuthConfig(authConfigId, source, true, enableRegister));
+        context.setAuthConfig(new StubAuthConfig(authConfigId, source, true, enableRegister, STUB_TYPE));
         return AuthUser.builder().uid(uid).orgId(orgId).authContext(context).build();
     }
 
@@ -278,24 +342,59 @@ class AuthenticationApiServiceImplMutationsTest {
     }
 
     /**
-     * Pins the plan §9 defect "AuthenticationApiServiceImpl builds a duplicate-config error and drops it":
-     * {@code addOrUpdateNewAuthConfig} always returns true and the {@code deferredError(..)} Mono is discarded,
-     * so enabling an id that already exists completes normally and DUPLICATE_AUTH_CONFIG_ADDITION is never
-     * signalled. A fix changes this test on purpose.
+     * BF-087 (fixed; was pinned as the plan §9 defect "builds a duplicate-config error and drops it"): a new config (a
+     * request without an id) of a type the organization already has is refused with DUPLICATE_AUTH_CONFIG_ADDITION, and
+     * the organization is not updated.
      */
     @Test
-    void enableAuthConfig_existingId_neverSignalsDuplicateError_pinsDroppedDuplicateErrorDefect() {
+    void enableAuthConfig_newConfigOfATypeAlreadyAdded_isRefusedAsADuplicateBF087() {
         visitorIs(MemberRole.ADMIN);
-        Organization organization = organization(config(CONFIG_A, true));
+        StubAuthConfig existing = config(CONFIG_A, STUB_TYPE);
+        Organization organization = organization(existing);
         organizationIs(organization);
-        when(authConfigFactory.build(any(), eq(true))).thenReturn(config(CONFIG_A, true));
+        when(authConfigFactory.build(any(), eq(true))).thenReturn(config(CONFIG_B, STUB_TYPE));
+
+        StepVerifier.create(service.enableAuthConfig(newConfigRequest()))
+                .expectErrorSatisfies(e -> {
+                    System.out.println("[AuthenticationApiServiceImplMutationsTest] new " + STUB_TYPE + " config beside an existing one -> " + e);
+                    assertBizError(e, BizError.DUPLICATE_AUTH_CONFIG_ADDITION);
+                })
+                .verify();
+        verify(organizationService, never()).update(anyString(), any());
+        assertThat(organization.getAuthConfigs()).containsExactly(existing);
+    }
+
+    /** BF-087: the generic OAuth type may be added more than once, as the client offers it; a second one is added. */
+    @Test
+    void enableAuthConfig_newGenericConfigBesideAnotherGeneric_isAddedBF087() {
+        visitorIs(MemberRole.ADMIN);
+        StubAuthConfig existing = config(CONFIG_A, AuthTypeConstants.GENERIC);
+        Organization organization = organization(existing);
+        organizationIs(organization);
+        StubAuthConfig built = config(CONFIG_B, AuthTypeConstants.GENERIC);
+        when(authConfigFactory.build(any(), eq(true))).thenReturn(built);
         when(organizationService.update(ORG_ID, organization)).thenReturn(Mono.just(true));
 
-        StepVerifier.create(service.enableAuthConfig(request(CONFIG_A)))
-                .expectNext(true)
-                .verifyComplete();
-        System.out.println("[AuthenticationApiServiceImplMutationsTest] existing id enabled again -> completes with true, "
-                + "no DUPLICATE_AUTH_CONFIG_ADDITION (today's behaviour)");
+        StepVerifier.create(service.enableAuthConfig(newConfigRequest())).expectNext(true).verifyComplete();
+
+        System.out.println("[AuthenticationApiServiceImplMutationsTest] second GENERIC config -> " + organization.getAuthConfigs().size() + " configs");
+        assertThat(organization.getAuthConfigs()).containsExactlyInAnyOrder(existing, built);
+    }
+
+    /** BF-087: a new config of a type the organization does not have yet is added beside the others. */
+    @Test
+    void enableAuthConfig_newConfigOfAnotherType_isAddedBF087() {
+        visitorIs(MemberRole.ADMIN);
+        StubAuthConfig existing = config(CONFIG_A, STUB_TYPE);
+        Organization organization = organization(existing);
+        organizationIs(organization);
+        StubAuthConfig built = config(CONFIG_B, OTHER_TYPE);
+        when(authConfigFactory.build(any(), eq(true))).thenReturn(built);
+        when(organizationService.update(ORG_ID, organization)).thenReturn(Mono.just(true));
+
+        StepVerifier.create(service.enableAuthConfig(newConfigRequest())).expectNext(true).verifyComplete();
+
+        assertThat(organization.getAuthConfigs()).containsExactlyInAnyOrder(existing, built);
     }
 
     // ----------------------------------------------------- disableAuthConfig
@@ -403,22 +502,24 @@ class AuthenticationApiServiceImplMutationsTest {
     }
 
     /**
-     * Pins the plan §9 / analysis H3 defect: {@code disableAuthConfig(.., delete=true)} dereferences
-     * {@code organization.getOrganizationDomain()} without a null check, so an organisation without a domain
-     * fails with a NullPointerException and is never updated. A fix changes this test on purpose.
+     * BF-089 (plan §9 / analysis H3, was pinned): {@code disableAuthConfig(.., delete=true)} on an organisation without a
+     * domain has no config to delete; the organisation is updated as it is, without a NullPointerException, and is given
+     * no domain.
      */
     @Test
-    void disableAuthConfig_deleteTrue_organizationWithoutDomain_failsWithNpe_pinsNullDomainDefect() {
+    void disableAuthConfig_deleteTrue_organizationWithoutDomain_updatesTheOrganizationWithoutAnErrorBF089() {
         visitorIs(MemberRole.ADMIN);
         enoughEffectiveConfigs();
-        organizationIs(organizationWithoutDomain());
+        Organization organization = organizationWithoutDomain();
+        organizationIs(organization);
+        when(organizationService.update(ORG_ID, organization)).thenReturn(Mono.just(false));
 
-        StepVerifier.create(service.disableAuthConfig(CONFIG_A, true))
-                .expectError(NullPointerException.class)
-                .verify();
+        StepVerifier.create(service.disableAuthConfig(CONFIG_A, true)).expectNext(false).verifyComplete();
 
-        verify(organizationService, never()).update(anyString(), any());
-        System.out.println("[AuthenticationApiServiceImplMutationsTest] no domain + delete=true -> NPE, no update (today's behaviour)");
+        verify(organizationService).update(ORG_ID, organization);
+        assertThat(organization.getOrganizationDomain()).isNull();
+        assertThat(organization.getAuthConfigs()).isEmpty();
+        System.out.println("[AuthenticationApiServiceImplMutationsTest] no domain + delete=true -> updated as it is, no error");
     }
 
     /** Catches sessions of a disabled provider staying valid: every org member's tokens for that auth id are removed. */
@@ -481,20 +582,22 @@ class AuthenticationApiServiceImplMutationsTest {
     }
 
     /**
-     * Pins the plan §9 defect "findAuthConfigs ignores its enableOnly parameter": the admin's own organisation is
-     * queried with enableOnly=false even when the caller passes true. A fix changes this test on purpose.
+     * BF-088 (fixed; was pinned as the plan §9 defect "findAuthConfigs ignores its enableOnly parameter": the
+     * organisation was queried with enableOnly=false whatever the caller passed): the admin's own organisation is
+     * queried with the enableOnly the caller passes, true and false alike.
      */
-    @Test
-    void findAuthConfigs_admin_queriesOwnOrg_andIgnoresEnableOnly_pinsEnableOnlyDefect() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void findAuthConfigs_admin_queriesOwnOrg_withTheCallersEnableOnlyBF088(boolean enableOnly) {
         visitorIs(MemberRole.ADMIN);
-        FindAuthConfig found = new FindAuthConfig(config(CONFIG_A, false), null);
-        when(authenticationService.findAllAuthConfigs(ORG_ID, false)).thenReturn(Flux.just(found));
+        FindAuthConfig found = new FindAuthConfig(config(CONFIG_A, true), null);
+        when(authenticationService.findAllAuthConfigs(ORG_ID, enableOnly)).thenReturn(Flux.just(found));
 
-        StepVerifier.create(service.findAuthConfigs(true)).expectNext(found).verifyComplete();
+        StepVerifier.create(service.findAuthConfigs(enableOnly)).expectNext(found).verifyComplete();
 
-        verify(authenticationService).findAllAuthConfigs(ORG_ID, false);
-        verify(authenticationService, never()).findAllAuthConfigs(anyString(), eq(true));
-        System.out.println("[AuthenticationApiServiceImplMutationsTest] findAuthConfigs(true) still queried enableOnly=false");
+        verify(authenticationService).findAllAuthConfigs(ORG_ID, enableOnly);
+        verify(authenticationService, never()).findAllAuthConfigs(anyString(), eq(!enableOnly));
+        System.out.println("[AuthenticationApiServiceImplMutationsTest] findAuthConfigs(" + enableOnly + ") queried enableOnly=" + enableOnly);
     }
 
     // -------------------------------------------------------- updateConnection
@@ -631,19 +734,23 @@ class AuthenticationApiServiceImplMutationsTest {
         System.out.println("[AuthenticationApiServiceImplMutationsTest] source+rawId hit -> connection updated and user saved");
     }
 
-    /** Catches the cross-source link being lost: a user known only by raw id gets the new connection added. */
+    /**
+     * Catches the cross-source link being lost: a user known only by raw id, with no connections of its own (a SCIM
+     * placeholder) and an exclusive raw membership of the provider's own org, gets the new connection added.
+     */
     @Test
-    void updateOrCreateUser_foundOnlyByRawId_addsANewConnection() {
+    void updateOrCreateUser_foundOnlyByRawId_placeholderExclusiveMemberOfProviderOrg_addsANewConnection() {
         User user = User.builder().id(USER_ID).build();
         AuthUser authUser = authUser(SOURCE_GOOGLE, UID, ORG_ID, CONFIG_A, true);
         when(userService.findByAuthUserSourceAndRawId(authUser)).thenReturn(Mono.empty());
         when(userService.findByAuthUserRawId(authUser)).thenReturn(Mono.just(user));
+        when(orgMemberService.getRawOrgMemberships(USER_ID)).thenReturn(Mono.just(List.of(member(MemberRole.MEMBER))));
         when(userService.addNewConnectionAndReturnUser(USER_ID, authUser)).thenReturn(Mono.just(user));
 
         StepVerifier.create(service.updateOrCreateUser(authUser, false, false)).expectNext(user).verifyComplete();
 
         verify(userService, never()).saveUser(any());
-        System.out.println("[AuthenticationApiServiceImplMutationsTest] rawId-only hit -> new connection added");
+        System.out.println("[AuthenticationApiServiceImplMutationsTest] rawId-only hit, exclusive member of provider org -> new connection added");
     }
 
     /** Catches link-existing mode searching for a user: it must attach the connection to the current visitor. */
@@ -729,6 +836,7 @@ class AuthenticationApiServiceImplMutationsTest {
             "true,null,null,false,false",
             "true,org-1,null,true,false",
             "true,null,invitation-1,true,false",
+            "true,org-1,invitation-1,true,false",
             "false,null,null,true,false"})
     void loginOrRegister_createsTheDefaultWorkspaceOnlyWhenAllConditionsHold(
             boolean isNewUser, String orgId, String invitationId, boolean workspaceCreation, boolean expectCreate) {
@@ -755,5 +863,151 @@ class AuthenticationApiServiceImplMutationsTest {
         verify(businessEventPublisher).publishUserLoginEvent(SOURCE_GOOGLE);
         System.out.println("[AuthenticationApiServiceImplMutationsTest] new=" + isNewUser + " org=" + orgId + " invitation="
                 + invitationId + " creation=" + workspaceCreation + " -> createDefault=" + expectCreate);
+    }
+
+    /** A new user of {@code authUser} whose session is saved and who gets no default workspace; the login event stubbed. */
+    private User stubNewUserLogin(AuthUser authUser) {
+        User user = User.builder().id(USER_ID).isNewUser(true).build();
+        when(userService.findByAuthUserSourceAndRawId(authUser)).thenReturn(Mono.empty());
+        when(userService.findByAuthUserRawId(authUser)).thenReturn(Mono.empty());
+        when(userService.createNewUserByAuthUser(authUser, false)).thenReturn(Mono.just(user));
+        when(sessionUserService.saveUserSession(anyString(), eq(user), eq(SOURCE_GOOGLE))).thenReturn(Mono.empty());
+        lenient().when(businessEventPublisher.publishUserLoginEvent(SOURCE_GOOGLE)).thenReturn(Mono.empty());
+        lenient().when(authProperties.getWorkspaceCreation()).thenReturn(true);
+        lenient().when(orgApiService.tryAddUserToOrgAndSwitchOrg(anyString(), anyString())).thenReturn(Mono.just(true));
+        return user;
+    }
+
+    /** Stubs the three steps after the session with Monos that record when they RUN (are subscribed), not when they are built. */
+    private List<String> recordSteps(Mono<Boolean> invitation) {
+        List<String> steps = new ArrayList<>();
+        when(invitationApiService.inviteUser(INVITATION_ID))
+                .thenReturn(Mono.defer(() -> { steps.add("invite"); return invitation; }));
+        lenient().when(orgApiService.tryAddUserToOrgAndSwitchOrg(anyString(), anyString()))
+                .thenReturn(Mono.defer(() -> { steps.add("join"); return Mono.just(true); }));
+        lenient().when(businessEventPublisher.publishUserLoginEvent(SOURCE_GOOGLE))
+                .thenReturn(Mono.defer(() -> { steps.add("login event"); return Mono.empty(); }));
+        return steps;
+    }
+
+    /**
+     * The invitation is redeemed BEFORE the login joins the workspace the page names. Joined first, the visitor was already a
+     * member when the invitation was checked, and the sign-up answered ALREADY_IN_ORGANIZATION for the invitation it had
+     * just used; the invitation's own rules (its creator is still a member, the workspace limits) were bypassed.
+     */
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = WorkspaceMode.class)
+    void loginOrRegister_redeemsTheInvitationBeforeTheLoginJoinsTheWorkspace(WorkspaceMode mode) {
+        workspaceMode(mode);
+        lenient().when(organizationService.getOrganizationInEnterpriseMode())
+                .thenReturn(Mono.just(Organization.builder().id(ORG_ID).build()));
+        AuthUser authUser = authUser(SOURCE_GOOGLE, UID, ORG_ID, CONFIG_A, true);
+        stubNewUserLogin(authUser);
+        List<String> steps = recordSteps(Mono.just(true));
+        ServerWebExchange exchange = mock(ServerWebExchange.class);
+
+        StepVerifier.create(service.loginOrRegister(authUser, exchange, INVITATION_ID, false)).verifyComplete();
+
+        System.out.println("[AuthenticationApiServiceImplMutationsTest] " + mode + ": " + steps);
+        assertThat(steps).containsExactly("invite", "join", "login event");
+    }
+
+    /** An invitation that cannot be redeemed fails the sign-in before any join; the session was saved first, as before. */
+    @Test
+    void loginOrRegister_anInvitationThatFails_joinsNothing() {
+        workspaceMode(WorkspaceMode.SAAS);
+        AuthUser authUser = authUser(SOURCE_GOOGLE, UID, ORG_ID, CONFIG_A, true);
+        User user = stubNewUserLogin(authUser);
+        BizException failure = new BizException(BizError.INVALID_INVITATION_CODE, "INVALID_INVITATION_CODE", INVITATION_ID);
+        List<String> steps = recordSteps(Mono.error(failure));
+        ServerWebExchange exchange = mock(ServerWebExchange.class);
+
+        StepVerifier.create(service.loginOrRegister(authUser, exchange, INVITATION_ID, false))
+                .expectErrorSatisfies(error -> assertThat(error).isSameAs(failure))
+                .verify();
+
+        verify(sessionUserService).saveUserSession(anyString(), eq(user), eq(SOURCE_GOOGLE));
+        System.out.println("[AuthenticationApiServiceImplMutationsTest] invitation fails -> steps run: " + steps + ", session saved");
+        assertThat(steps).containsExactly("invite");
+    }
+
+    // ----------------------------------------------------------------- findAPIKeys (NEW-135)
+
+    private User visitorWithKey(String token) {
+        User visitor = User.builder().id(USER_ID).build();
+        visitor.setApiKeysList(new ArrayList<>(List.of(new APIKey(KEY_ID, KEY_NAME, KEY_DESCRIPTION, token))));
+        when(sessionUserService.getVisitor()).thenReturn(Mono.just(visitor));
+        return visitor;
+    }
+
+    /** The listing as a list; an error signal fails as an assertion, not as a test error. */
+    private List<APIKey> listedKeys() {
+        try {
+            return service.findAPIKeys().collectList().block();
+        } catch (RuntimeException e) {
+            throw new AssertionFailedError("findAPIKeys() failed with " + e, e);
+        }
+    }
+
+    /** The listing answers masked copies and leaves the visitor's own keys as they were read. */
+    @Test
+    void findAPIKeys_answersMaskedCopies_andLeavesTheVisitorsKeysAloneNEW135() {
+        User visitor = visitorWithKey(RAW_TOKEN);
+        APIKey visitorKey = visitor.getApiKeysList().get(0);
+
+        List<APIKey> answered = listedKeys();
+        assertEquals(1, answered.size(), "one key is answered");
+
+        assertAll(
+                () -> assertEquals(MASKED_RAW_TOKEN, answered.get(0).getToken(), "the answered token is masked"),
+                () -> assertEquals(KEY_ID, answered.get(0).getId(), "the id is kept"),
+                () -> assertEquals(KEY_NAME, answered.get(0).getName(), "the name is kept"),
+                () -> assertEquals(KEY_DESCRIPTION, answered.get(0).getDescription(), "the description is kept"),
+                () -> assertNotSame(visitorKey, answered.get(0), "the answer is a copy"),
+                () -> assertEquals(RAW_TOKEN, visitorKey.getToken(), "the visitor's key keeps its token"),
+                () -> assertSame(visitorKey, visitor.getApiKeysList().get(0), "the visitor's list is untouched"));
+        System.out.println("[AuthenticationApiServiceImplMutationsTest] listed " + answered.get(0).getToken()
+                + ", visitor token still " + visitorKey.getToken());
+    }
+
+    /** Listing twice answers the same text both times and does not change the visitor's token. */
+    @Test
+    void findAPIKeys_listedTwice_answersTheSameMaskBothTimesNEW135() {
+        User visitor = visitorWithKey(RAW_TOKEN);
+
+        List<APIKey> first = listedKeys();
+        List<APIKey> second = listedKeys();
+        assertEquals(1, first.size(), "keys answered by the first listing");
+        assertEquals(1, second.size(), "keys answered by the second listing");
+
+        assertAll(
+                () -> assertEquals(MASKED_RAW_TOKEN, first.get(0).getToken(), "first listing"),
+                () -> assertEquals(MASKED_RAW_TOKEN, second.get(0).getToken(), "second listing"),
+                () -> assertEquals(RAW_TOKEN, visitor.getApiKeysList().get(0).getToken(),
+                        "the visitor's token after two listings"));
+    }
+
+    /** A null token or one shorter than the minimum masked length is answered as the mask alone. */
+    @ParameterizedTest(name = "token [{0}] -> mask alone")
+    @NullSource
+    @ValueSource(strings = {"abcde", "abcdef", "abcdefghijk", "abcdefghijkl", "abcdefghijklm",
+            "abcdefghijklmnopqrstuvw"})
+    void findAPIKeys_tokenShorterThanMinMaskedLength_answersTheMaskAloneNEW135(String token) {
+        visitorWithKey(token);
+
+        StepVerifier.create(service.findAPIKeys())
+                .assertNext(key -> assertEquals(MASK, key.getToken(), "answered token of [" + token + "]"))
+                .verifyComplete();
+        System.out.println("[AuthenticationApiServiceImplMutationsTest] token [" + token + "] -> mask alone");
+    }
+
+    /** A token of exactly the minimum masked length is shown by its first and last six characters. */
+    @Test
+    void findAPIKeys_tokenOfMinMaskedLength_showsOnlyItsEndsNEW135() {
+        visitorWithKey(MIN_LENGTH_TOKEN);
+
+        StepVerifier.create(service.findAPIKeys())
+                .assertNext(key -> assertEquals(MASKED_MIN_LENGTH_TOKEN, key.getToken()))
+                .verifyComplete();
     }
 }

@@ -16,11 +16,11 @@ import java.util.regex.Pattern;
 import org.lowcoder.sdk.contract.RecordingHttpServer;
 import org.lowcoder.sdk.contract.RecordingHttpServer.Request;
 import org.lowcoder.sdk.contract.RecordingHttpServer.Response;
-
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * A local stand-in for the parts of postman-echo.com that {@link RestApiEngineTest} uses, served by
@@ -32,6 +32,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  * <li>{@value #BASIC_AUTH_PATH} and {@value #DIGEST_AUTH_PATH}: {@code {"authenticated":true}} for the credentials
  * {@value #USERNAME}/{@value #PASSWORD}, else 401 (the digest path challenges first and checks the digest response of
  * RFC 7616 with MD5 and {@code qop=auth});</li>
+ * <li>{@value #DIGEST_REDIRECT_PATH}: the same digest challenge, and for a valid digest response a 307 to
+ * {@value #DIGEST_AUTH_PATH}, which challenges again;</li>
  * <li>{@value #RESPONSE_HEADERS_PATH}: every query parameter as a response header and as a member of the JSON body.</li>
  * </ul>
  *
@@ -43,12 +45,14 @@ final class EchoServerStub {
     static final String POST_PATH = "/post";
     static final String BASIC_AUTH_PATH = "/basic-auth";
     static final String DIGEST_AUTH_PATH = "/digest-auth";
+    static final String DIGEST_REDIRECT_PATH = "/digest-auth-redirect";
     static final String RESPONSE_HEADERS_PATH = "/response-headers";
     static final String USERNAME = "postman";
     static final String PASSWORD = "password";
 
     static final int OK = 200;
     static final int UNAUTHORIZED = 401;
+    static final int TEMPORARY_REDIRECT = 307;
     static final String AUTHENTICATED_BODY = "{\"authenticated\":true}";
 
     private static final String REALM = "Users";
@@ -56,6 +60,7 @@ final class EchoServerStub {
     private static final String QOP = "auth";
     private static final String AUTHORIZATION = "Authorization";
     private static final String WWW_AUTHENTICATE = "WWW-Authenticate";
+    private static final String LOCATION = "Location";
     private static final String HOST = "Host";
     private static final String JSON_UTF8 = "application/json; charset=utf-8";
     private static final String DEFAULT_FILE_TYPE = "application/octet-stream";
@@ -64,7 +69,7 @@ final class EchoServerStub {
     private static final String CRLF = "\r\n";
     private static final Pattern DIGEST_PARAM = Pattern.compile("(\\w+)=(?:\"([^\"]*)\"|([^,\\s]+))");
     private static final Pattern DISPOSITION_PARAM = Pattern.compile("(name|filename)=\"([^\"]*)\"");
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER = JsonMapper.builderWithJackson2Defaults().build();
 
     private EchoServerStub() {
     }
@@ -74,6 +79,7 @@ final class EchoServerStub {
                 POST_PATH, EchoServerStub::post,
                 BASIC_AUTH_PATH, EchoServerStub::basicAuth,
                 DIGEST_AUTH_PATH, EchoServerStub::digestAuth,
+                DIGEST_REDIRECT_PATH, EchoServerStub::digestAuthThenRedirect,
                 RESPONSE_HEADERS_PATH, EchoServerStub::responseHeaders));
     }
 
@@ -128,12 +134,17 @@ final class EchoServerStub {
         parameters.forEach((name, value) -> headers.put(name, List.of(value)));
         try {
             return new Response(OK, headers, MAPPER.writeValueAsBytes(parameters));
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException(e);
         }
     }
 
     /** RFC 7616 with MD5: response = MD5(HA1:nonce:nc:cnonce:qop:HA2), or MD5(HA1:nonce:HA2) without qop. */
+    private static Response digestAuthThenRedirect(Request request) {
+        Response answer = digestAuth(request);
+        return answer.status() == OK ? new Response(TEMPORARY_REDIRECT, Map.of(LOCATION, List.of(DIGEST_AUTH_PATH)), null) : answer;
+    }
+
     private static boolean validDigest(Request request, Map<String, String> digest) {
         String path = request.pathAndQuery().split("\\?")[0];
         if (!USERNAME.equals(digest.get("username")) || !REALM.equals(digest.get("realm"))
@@ -223,7 +234,7 @@ final class EchoServerStub {
     private static JsonNode parseOrNull(String text) {
         try {
             return MAPPER.readTree(text);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             return null;
         }
     }

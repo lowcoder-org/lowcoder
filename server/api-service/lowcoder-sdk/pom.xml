@@ -14,13 +14,6 @@
     <name>lowcoder-sdk</name>
 
 
-    <repositories>
-        <repository>
-            <id>local_libs</id>
-            <name>Temporary local libraries</name>
-            <url>file://${maven.multiModuleProjectDirectory}/local-repo</url>
-        </repository>
-    </repositories>
 
     <dependencies>
         <dependency>
@@ -81,7 +74,7 @@
             <scope>provided</scope>
         </dependency>
         <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
+            <groupId>tools.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
         </dependency>
         <dependency>
@@ -129,26 +122,19 @@
             <artifactId>commons-collections4</artifactId>
         </dependency>
         <dependency>
-            <groupId>com.fasterxml.jackson.module</groupId>
-            <artifactId>jackson-module-parameter-names</artifactId>
-        </dependency>
-        <dependency>
             <groupId>com.google.guava</groupId>
             <artifactId>guava</artifactId>
         </dependency>
 
+        <!-- rjson stays on 1.3.1; 1.4.x changes the decoding of backslash escapes in strings (see lowcoder-dependencies/pom.xml) -->
         <dependency>
             <groupId>tv.twelvetone.rjson</groupId>
             <artifactId>rjson</artifactId>
-            <version>1.3.1-SNAPSHOT</version>
+            <version>1.3.1</version>
         </dependency>
         <dependency>
             <groupId>org.jetbrains.kotlin</groupId>
             <artifactId>kotlin-stdlib-jdk7</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.fasterxml.jackson.datatype</groupId>
-            <artifactId>jackson-datatype-jsr310</artifactId>
         </dependency>
         <dependency>
             <groupId>com.jayway.jsonpath</groupId>
@@ -161,7 +147,6 @@
         <dependency>
             <groupId>io.netty</groupId>
             <artifactId>netty-resolver</artifactId>
-            <version>4.1.109.Final</version>
         </dependency>
         <dependency>
             <groupId>io.projectreactor.netty</groupId>
@@ -194,7 +179,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-jar-plugin</artifactId>
-                <version>3.3.0</version>
+                <version>3.5.1</version>
                 <executions>
                     <execution>
                         <goals>

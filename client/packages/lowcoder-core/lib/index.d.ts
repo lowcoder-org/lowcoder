@@ -165,6 +165,7 @@ declare class ValueAndMsg<T> {
 interface CodeNodeOptions {
     codeType?: CodeType;
     evalWithMethods?: boolean;
+    isAsync?: boolean;
 }
 /**
  * user input node
@@ -181,6 +182,7 @@ declare class CodeNode extends AbstractNode<ValueAndMsg<unknown>> {
     readonly type = "input";
     private readonly codeType?;
     private readonly evalWithMethods;
+    private readonly isAsync;
     private directDepends;
     constructor(unevaledValue: string, options?: CodeNodeOptions | undefined);
     private convertedValue;

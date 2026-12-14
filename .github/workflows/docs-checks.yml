@@ -1,0 +1,31 @@
+name: Documentation checks
+
+on:
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'deploy/docker/**'
+      - 'server/api-service/lowcoder-server/src/main/resources/application.yaml'
+      - '.github/scripts/check_docs.py'
+      - '.github/workflows/docs-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.repository == 'lowcoder-org/lowcoder'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: OpenAPI paths in the documentation
+        run: python3 -I .github/scripts/check_docs.py openapi-path
+      - name: Self-hosting Compose quickstart
+        run: python3 -I .github/scripts/check_docs.py compose-quickstart

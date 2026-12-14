@@ -14,6 +14,8 @@ import {fetchFolderElements} from "@lowcoder-ee/util/pagination/axios";
 import { fetchFolderElements as fetchFolderElementsRedux } from "../../redux/reduxActions/folderActions";
 import { getUser } from "../../redux/selectors/usersSelectors";
 import { flattenFolderTree, getFolderPath } from "../../util/folderUtils";
+import { folderElementsSortParams } from "./homeListSort";
+import { useHomeListSort } from "./useHomeListSort";
 
 export function FolderView() {
   const { folderId } = useParams<{ folderId: string }>();
@@ -48,16 +50,18 @@ export function FolderView() {
     }
   }, [allFolders.length, user.currentOrgId, dispatch]);
 
+  const [listSort, setListSort] = useHomeListSort();
   const debouncedSearch = useDebouncedValue(searchValue, 300).trim();
   const loadPage = useCallback((page: number, size: number) => fetchFolderElements({
       id: folderId,
       pageNum: page, pageSize: size, name: debouncedSearch,
       applicationType: ApplicationPaginationType[typeFilter],
       category: categoryFilter === "All" ? "" : categoryFilter,
-  }), [debouncedSearch, typeFilter, modify, categoryFilter, folderId]);
+      ...folderElementsSortParams(listSort),
+  }), [debouncedSearch, typeFilter, modify, categoryFilter, folderId, listSort]);
   const pagination = useAdminPagination<ApplicationMeta | FolderMeta>({
     scope: user.currentOrgId ? `${user.currentOrgId}:${folderId}` : "",
-    filterKey: JSON.stringify([debouncedSearch, typeFilter, categoryFilter]),
+    filterKey: JSON.stringify([debouncedSearch, typeFilter, categoryFilter, listSort]),
     loadPage,
   });
   const { currentPage, pageSize, setCurrentPage, setPageSize } = pagination;
@@ -84,6 +88,8 @@ export function FolderView() {
           setModify={setModify}
           modify={modify}
           setCategoryFilterPagination={setCategoryFilter}
+          listSort={listSort}
+          onListSortChange={setListSort}
       />
     </>
   );

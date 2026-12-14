@@ -11,15 +11,15 @@ import { BackgroundColorContext } from "comps/utils/backgroundColorContext";
 import { trans } from "i18n";
 import _ from "lodash";
 import { ConstructorToView, wrapChildAction } from "lowcoder-core";
-import { createContext, useContext, useCallback } from "react";
+import { useContext, useCallback } from "react";
 import { tryToNumber } from "util/convertUtils";
 import { SimpleContainerComp } from "../containerBase/simpleContainerComp";
 import { OB_ROW_ORI_INDEX, RecordType } from "./tableUtils";
 import { NameGenerator } from "comps/utils";
 import { JSONValue } from "util/jsonTypes";
+import { ExpandViewContext } from "./tableContext";
 
 const ContextSlotControl = withSelectedMultiContext(SlotControl);
-export const ExpandViewContext = createContext(false);
 
 const ContainerView = (props: ContainerBaseProps) => {
   return <InnerGrid {...props} emptyRows={15} autoHeight />;

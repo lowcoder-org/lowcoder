@@ -3,6 +3,7 @@ import * as localeData from "./locales";
 import { I18nObjects } from "./locales/types";
 import { languagesMetadata } from "./languagesMeta";
 import { ReactNode } from "react";
+import { getStoredUiLanguage } from "../util/uiLanguageStorage";
 
 type transType = (key: any, variables?: any) => string;
 type transToNodeType = (key: any, variables?: any) => ReactNode;
@@ -31,6 +32,11 @@ export const languageList = Object.keys(languagesMetadata).map(code => ({
   flag: languagesMetadata[code].flag
 }));
 
-initTranslator();
+/**
+ * The language the page started with, from the browser's storage, so that the first paint already uses it. Texts that
+ * are computed when a module loads keep it until the page is loaded again.
+ */
+export const startUiLanguage = getStoredUiLanguage();
+initTranslator(startUiLanguage);
 
 export { language, trans, transToNode };

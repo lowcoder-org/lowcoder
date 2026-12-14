@@ -2,6 +2,7 @@ import {
   formatJsonWithJsSnippets,
   formatSqlWithJsSnippets,
   formatStringWithJsSnippets,
+  getJsonFormatter,
 } from "./autoFormat";
 
 test("formatSqlWithJsSnippets", async () => {
@@ -63,4 +64,11 @@ test("formatStringWithJsSnippets", async () => {
   await expect(formatStringWithJsSnippets("{{(function () {})()}}")).resolves.toBe(
     "{{(function () {})()}}"
   );
+});
+
+// formatJsonWithJsSnippets returns the text unchanged when its formatter throws, so the formatter is checked directly
+test("getJsonFormatter formats JSON", async () => {
+  const format = await getJsonFormatter();
+
+  await expect(format('{"a":1,"b":[true,null]}')).resolves.toBe('{ "a": 1, "b": [true, null] }');
 });

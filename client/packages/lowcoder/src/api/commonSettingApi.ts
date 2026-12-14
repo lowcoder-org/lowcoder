@@ -21,7 +21,14 @@ export interface CommonSettingResponseData {
   npmTemplates?: string[] | null;
   applyPreloadCSSToHomePage?: boolean | null;
   defaultHomePage?: string | null;
+  restrictNonDevelopersToHomePage?: boolean | null;
 }
+
+/**
+ * The payload of `FETCH_COMMON_SETTING_SUCCESS`: the settings answer and the organization it belongs to, so that a
+ * holder of another organization's copy (`homeOrg`) can ignore it.
+ */
+export type FetchCommonSettingSuccessPayload = GenericApiResponse<CommonSettingResponseData> & { orgId: string };
 
 export type SetCommonSettingPayload<T = any> = {
   orgId: string;

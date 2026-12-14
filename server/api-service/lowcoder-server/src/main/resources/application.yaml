@@ -7,18 +7,21 @@ auth:
   workspace-creation: ${LOWCODER_CREATE_WORKSPACE_ON_SIGNUP:true}
 
 spring:
+  mongodb:
+    authentication-database: admin
+    representation:
+      uuid: java-legacy
+    uri: ${LOWCODER_MONGODB_URL:mongodb://lowcoder:secret123@localhost:27017/lowcoder?retryWrites=true&loadBalanced=false&connectTimeoutMS=10000&authSource=admin&authMechanism=SCRAM-SHA-256}
   data:
     mongodb:
-      authentication-database: admin
       auto-index-creation: false
-      uri: ${LOWCODER_MONGODB_URL:mongodb://lowcoder:secret123@localhost:27017/lowcoder?retryWrites=true&loadBalanced=false&connectTimeoutMS=10000&authSource=admin&authMechanism=SCRAM-SHA-256}
+      representation:
+        big-decimal: string
     redis:
       url: ${LOWCODER_REDIS_URL:redis://localhost:6379}
   main:
     allow-bean-definition-overriding: false
     allow-circular-references: false
-  codec:
-    max-in-memory-size: 20MB
   webflux:
     base-path: /
   mail:
@@ -78,8 +81,8 @@ common:
     password: ${LOWCODER_NODE_SERVICE_SECRET:}
     salt: ${LOWCODER_NODE_SERVICE_SECRET_SALT:}
   max-query-request-size: ${LOWCODER_MAX_REQUEST_SIZE:20m}
-  max-query-response-size: ${LOWCODER_MAX_REQUEST_SIZE:20m}
-  max-upload-size: ${LOWCODER_MAX_REQUEST_SIZE:20m}
+  max-query-response-size: ${LOWCODER_MAX_QUERY_RESPONSE_SIZE:20m}
+  max-request-bytes-in-flight: ${LOWCODER_MAX_REQUEST_BYTES_IN_FLIGHT:}
   max-query-timeout: ${LOWCODER_MAX_QUERY_TIMEOUT:120}
   workspace:
     mode: ${LOWCODER_WORKSPACE_MODE:SAAS}
@@ -111,7 +114,8 @@ springdoc:
 
 management:
   endpoints:
-    enabled-by-default: false
+    access:
+      default: none
     web:
       base-path: "/api/status"
       exposure:
@@ -120,11 +124,11 @@ management:
     health:
       show-details: never
       show-components: always
-      enabled: true
+      access: read-only
     metrics:
-      enabled: true
+      access: read-only
     prometheus:
-      enabled: true
+      access: read-only
   health:
     mail:
       enabled: false
@@ -134,3 +138,25 @@ management:
       enabled: true
     diskspace:
       enabled: false
+
+# These third-party loggers print datasource credentials at DEBUG: the Hikari data-source properties and JDBC URL, the
+# MongoDB command documents (stored datasource configs), and the Apache HTTP client headers and wire
+# (Authorization: Basic). They stay at INFO in every profile, including the `debug` profile whose `root: debug` would
+# otherwise enable them. Setting one of these names to DEBUG explicitly brings its output back.
+# The Elasticsearch REST client names the host and the request URI, which carries the stored path prefix, at DEBUG (each
+# response and failure) and at WARN (a response with a `Warning` header, such as a deprecation notice); it is held at ERROR,
+# which drops both, so that deprecation warnings of the Elasticsearch server are not logged by this client either.
+# Spring's reactive WebClient logs "HTTP <method> <uri>" at DEBUG (`ExchangeFunctions`); the URI of a REST or GraphQL query
+# carries the stored datasource parameters (an API key in the query string), so it is held at INFO as well, and so is Reactor
+# Netty's `HttpClientConnect`, which logs the request URI when it applies the request handler.
+# Limit: the client's `tracer` logger (TRACE only) is not set here.
+logging:
+  level:
+    com.zaxxer.hikari.HikariConfig: INFO
+    com.zaxxer.hikari.util.DriverDataSource: INFO
+    org.mongodb.driver.protocol.command: INFO
+    org.apache.http.headers: INFO
+    org.apache.http.wire: INFO
+    org.elasticsearch.client.RestClient: ERROR
+    org.springframework.web.reactive.function.client.ExchangeFunctions: INFO
+    reactor.netty.http.client.HttpClientConnect: INFO

@@ -53,11 +53,9 @@ import org.lowcoder.plugin.mongo.commands.MongoCommand;
 import org.lowcoder.plugin.mongo.commands.UpdateMany;
 import org.lowcoder.sdk.exception.PluginException;
 import org.lowcoder.sdk.models.DatasourceStructure;
-
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 public class MongoQueryUtils {
 
@@ -73,7 +71,7 @@ public class MongoQueryUtils {
     public static Document parseSafely(String fieldName, String input) {
         try {
             return Document.parse(input);
-        } catch (JsonParseException e) {
+        } catch (JsonParseException | org.bson.BsonInvalidOperationException e) { // BF-117: Document.parse throws the latter for a text that is no document, e.g. "[}"
             throw new PluginException(QUERY_ARGUMENT_ERROR, "INVALID_JSON_FORMAT", fieldName);
         }
     }
@@ -87,7 +85,7 @@ public class MongoQueryUtils {
 
         // Parse the commands into raw appropriately
         String commandType = (String) formData.getOrDefault(COMMAND_TYPE, "");
-        MongoCommand command = switch (commandType.toUpperCase()) {
+        MongoCommand command = switch (commandType.toUpperCase(java.util.Locale.ROOT)) { // BF-122: not the default locale
             case "INSERT" -> new Insert(formData);
             case "FIND" -> new Find(formData);
             case "UPDATE" -> new UpdateMany(formData);
@@ -148,7 +146,7 @@ public class MongoQueryUtils {
         return URLEncoder.encode(text, StandardCharsets.UTF_8);
     }
 
-    public static JsonNode parseResultBody(JSONObject outputJson) throws JsonProcessingException {
+    public static JsonNode parseResultBody(JSONObject outputJson) {
             /*
              For the `findAndModify` command, we don't get the count of modifications made. Instead,
              we either get the modified new value or the pre-modified old value (depending on the

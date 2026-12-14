@@ -53,6 +53,12 @@ interface InputItem {
   description: string;
 }
 
+/**
+ * A Query Library JavaScript query runs the script a JavaScript query of an app runs, so both run it as the
+ * body of an async function and accept top-level `await` (#1504).
+ */
+const LIBRARY_JS_QUERY_IS_ASYNC = true;
+
 type InputChildrenType = Record<string, InstanceType<ContextControlType>>;
 
 class InputsComp extends MultiBaseComp<InputChildrenType, ToDataType<InputChildrenType>> {
@@ -185,7 +191,13 @@ export const LibraryQuery = class extends LibraryQueryBase {
             return acc;
           }, {} as Record<string, any>);
 
-          const data = await evalFunc(script, inputValues, undefined, options);
+          const data = await evalFunc(
+            script,
+            inputValues,
+            undefined,
+            options,
+            LIBRARY_JS_QUERY_IS_ASYNC
+          );
           return {
             data: data,
             code: QUERY_EXECUTION_OK,

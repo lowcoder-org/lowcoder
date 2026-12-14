@@ -14,6 +14,7 @@ import { buildEnvironmentId } from "@lowcoder-ee/constants/routesURL";
 import { createEnvironment } from "./services/environments.service";
 import { getEnvironmentTagColor } from "./utils/environmentUtils";
 import { trans } from "i18n";
+import { toLoggableApiError } from "api/apiUtils";
 import styled from "styled-components";
 
 const EnvironmentsWrapper = styled.div`
@@ -148,7 +149,7 @@ const EnvironmentsList: React.FC = () => {
       await createEnvironment(environmentData);
       dispatch(fetchEnvironments()); // Refresh the list after creation
     } catch (error) {
-      console.error("Failed to create environment:", error);
+      console.error("Failed to create environment:", toLoggableApiError(error));
       throw error; // Re-throw to let the modal handle the error display
     } finally {
       setIsCreating(false);

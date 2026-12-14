@@ -1,6 +1,6 @@
 package org.lowcoder.domain.application.model;
 
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 
 public record ApplicationCombineId(String applicationId, String applicationRecordId) {
 

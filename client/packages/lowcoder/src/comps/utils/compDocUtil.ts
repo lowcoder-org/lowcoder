@@ -23,8 +23,9 @@ export function getComponentPlaygroundUrl(compType: UICompType) {
     return "";
   }
   switch (compType) {
+    // there is no playground for modules; an empty URL hides the menu entry
     case "module":
-      return trans("docUrls.module");
+      return "";
     default:
       return trans("playground.url", { compType });
   }

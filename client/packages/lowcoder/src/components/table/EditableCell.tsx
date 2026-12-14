@@ -7,6 +7,9 @@ import { JSONValue } from "util/jsonTypes";
 import ColumnTypeView from "./columnTypeView";
 import { TableCellContext } from "comps/comps/tableComp/tableContext";
 import Tooltip from "antd/es/tooltip";
+import { useParams } from "react-router-dom";
+import type { AppPathParams } from "constants/applicationConstants";
+import { ExternalEditorContext } from "util/context/ExternalEditorContext";
 
 type StatusType = PresetStatusColorType | "none";
 export const TABLE_EDITABLE_SWITCH_ON = true;
@@ -37,6 +40,35 @@ const EditableOverlay = styled.div`
   height: 100%;
 `;
 
+/**
+ * The link elements of the editable column views (the link column and markdown links). Every other control in an editable
+ * cell is covered by the editing overlay.
+ */
+const LINK_CELL_CONTENT_SELECTOR = "a";
+
+/** The app routes on which a link in an editable cell stays covered, so that the cell can be edited there. */
+const EDITOR_LIKE_VIEW_MODES: ReadonlySet<string> = new Set(["edit", "admin"]);
+
+/**
+ * Whether a link in an editable cell takes the pointer instead of the cell's editing overlay: on an app route
+ * (`/apps/:applicationId/:viewMode`) in every mode but the editor-like ones, and on a surface without such a route only
+ * when it is read-only. The route is asked first, because a module inside the editor is read-only itself. Not covered: any
+ * other route with a `viewMode` param is read like an app route.
+ */
+export function editableCellLinkWins(viewMode: string | undefined, readOnly: boolean | undefined): boolean {
+  return viewMode !== undefined ? !EDITOR_LIKE_VIEW_MODES.has(viewMode) : readOnly === true;
+}
+
+/**
+ * The rule for the surface the cell is rendered on. Needs a React Router, as the table that renders the cell already does
+ * (`useUserViewMode` in the table view and `ResizeableTable`).
+ */
+function useEditableCellLinkWins(): boolean {
+  const { viewMode } = useParams<Partial<AppPathParams>>();
+  const { readOnly } = useContext(ExternalEditorContext);
+  return editableCellLinkWins(viewMode, readOnly);
+}
+
 export interface CellProps {
   editable?: boolean;
   tableSize?: string;
@@ -59,6 +91,25 @@ export type EditViewFn<T> = (props: {
   onImmediateSave?: (value: T) => void;
   otherProps?: Record<string, any>;
 }) => ReactNode;
+
+/** The normal view above the editing overlay: only its links take the pointer, every other press reaches the overlay. */
+const LinkFirstView = styled.div`
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+
+  ${LINK_CELL_CONTENT_SELECTOR} {
+    pointer-events: auto;
+  }
+`;
+
+/** A pointer press on a link focuses nothing, so it does not open the editor; keyboard focus still does. */
+function keepLinkPressFromFocusing(event: React.MouseEvent<HTMLDivElement>) {
+  const link = (event.target as Element).closest(LINK_CELL_CONTENT_SELECTOR);
+  if (link && event.currentTarget.contains(link)) {
+    event.preventDefault();
+  }
+}
 
 const BorderDiv = styled.div`
   position: absolute;
@@ -122,6 +173,7 @@ function EditableCellComp<T extends JSONValue>(props: EditableCellProps<T>) {
   const value = changeValue ?? baseValue!;
   const [tmpValue, setTmpValue] = useState<T | null>(value);
   const singleClickEdit = editMode === 'single';
+  const linkWins = useEditableCellLinkWins();
   
   // Use refs to track component mount state and previous values
   const mountedRef = useRef(true);
@@ -233,30 +285,41 @@ function EditableCellComp<T extends JSONValue>(props: EditableCellProps<T>) {
     );
   }
   
+  const linkFirst = Boolean(editable) && linkWins;
+  const NormalView = linkFirst ? LinkFirstView : "div";
+
+  const normalViewElement = (
+    <CellWrapper tooltipTitle={props.cellTooltip}>
+      <NormalView
+        key={`normal-view-${cellIndex}`}
+        tabIndex={editable ? 0 : -1 }
+        onFocus={enterEditFn}
+        onMouseDown={linkFirst ? keepLinkPressFromFocusing : undefined}
+      >
+        {normalView}
+      </NormalView>
+    </CellWrapper>
+  );
+
+  // overlay on normal view to handle double click for editing
+  const overlayElement = editable && (
+    <CellWrapper tooltipTitle={props.cellTooltip}>
+      <EditableOverlay
+        key={`editable-view-${cellIndex}`}
+        onDoubleClick={!singleClickEdit ? enterEditFn : undefined}
+        onClick={singleClickEdit ? enterEditFn : undefined}
+      />
+    </CellWrapper>
+  );
+
   return (
     <ColumnTypeView
       textOverflow={props.textOverflow}
     >
       {status === "toSave" && !isEditing && <EditableChip key={`editable-chip-${cellIndex}`}/>}
-      <CellWrapper tooltipTitle={props.cellTooltip}>
-        <div
-          key={`normal-view-${cellIndex}`}
-          tabIndex={editable ? 0 : -1 }
-          onFocus={enterEditFn}
-        >
-          {normalView}
-        </div>
-      </CellWrapper>
-      {/* overlay on normal view to handle double click for editing */}
-      {editable && (
-        <CellWrapper tooltipTitle={props.cellTooltip}>
-          <EditableOverlay
-            key={`editable-view-${cellIndex}`}
-            onDoubleClick={!singleClickEdit ? enterEditFn : undefined}
-            onClick={singleClickEdit ? enterEditFn : undefined}
-          />
-        </CellWrapper>
-      )}
+      {/* the overlay comes first where the link wins, so that it lies under the content */}
+      {linkFirst ? overlayElement : normalViewElement}
+      {linkFirst ? normalViewElement : overlayElement}
     </ColumnTypeView>
   );
 }

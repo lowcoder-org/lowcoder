@@ -58,10 +58,53 @@ public class UserApiServiceImpl implements UserApiService {
                 });
     }
 
+    /**
+     * After the existing admin/membership check, a target that is SUPER_ADMIN of the
+     * visitor's current org, or whose account-wide {@code superAdmin} flag is set (the instance super admin is a
+     * SUPER_ADMIN member of every workspace), is refused with {@code UNSUPPORTED_OPERATION} unless the visitor is
+     * resetting their OWN password -- the same rank rule {@code OrgApiServiceImpl#checkRoleChangeAllowed}
+     * applies to a role change. Limits: an ADMIN may still reset another ADMIN's password (unchanged, by design);
+     * after the reset every session of the target ends (D-34), except the caller's own when the caller resets its
+     * own password; when a session cannot be ended the call fails with PASSWORD_CHANGED_SESSIONS_NOT_ENDED after
+     * the password has changed, so the generated password is never shown and the admin resets again.
+     */
     @Override
     public Mono<String> resetPassword(String userId) {
         return checkAdminPermissionAndUserBelongsToCurrentOrg(userId)
-                .then(userService.resetPassword(userId));
+                .then(checkResetTargetBelowSuperAdmin(userId))
+                .then(userService.resetPassword(userId))
+                .delayUntil(newPassword -> endSessionsAfterReset(userId));
+    }
+
+    private Mono<Void> checkResetTargetBelowSuperAdmin(String userId) {
+        return sessionUserService.getVisitorId()
+                .flatMap(visitorId -> {
+                    if (visitorId.equals(userId)) {
+                        return Mono.empty();
+                    }
+                    return sessionUserService.getVisitorOrgMemberCache()
+                            .flatMap(visitorOrgMember -> orgMemberService.getOrgMember(visitorOrgMember.getOrgId(), userId))
+                            .flatMap(targetOrgMember -> {
+                                if (targetOrgMember.isSuperAdmin()) {
+                                    return ofError(UNSUPPORTED_OPERATION, "BAD_REQUEST");
+                                }
+                                return userService.findById(userId)
+                                        .flatMap(user -> {
+                                            if (Boolean.TRUE.equals(user.getSuperAdmin())) {
+                                                return ofError(UNSUPPORTED_OPERATION, "BAD_REQUEST");
+                                            }
+                                            return Mono.empty();
+                                        });
+                            });
+                });
+    }
+
+    /** D-34: ends every session of the reset user; keeps the caller's own only when the caller reset its own password. */
+    private Mono<Void> endSessionsAfterReset(String userId) {
+        return sessionUserService.getVisitorId()
+                .zipWith(sessionUserService.getVisitorToken())
+                .flatMap(visitor -> sessionUserService.endSessionsOfUser(userId,
+                        visitor.getT1().equals(userId) ? visitor.getT2() : null));
     }
 
     @Override
@@ -71,7 +114,9 @@ public class UserApiServiceImpl implements UserApiService {
 
     @Override
     public Mono<Boolean> resetLostPassword(String userEmail, String token, String newPassword) {
-        return userService.resetLostPassword(userEmail, token, newPassword);
+        return userService.resetLostPassword(userEmail, token, newPassword)
+                .delayUntil(userId -> sessionUserService.endSessionsOfUser(userId, null))
+                .map(userId -> true);
     }
 
     // ========================== TOKEN OPERATIONS START ==========================

@@ -146,7 +146,12 @@ function ActionSelectView(props: ActionSelectViewProps) {
   );
 }
 
-export function unionConfigToComp(config: QueryConfig): CompConstructor {
+/** `showHeaders: false`: the plugin can send none, so the field is not offered; a saved value stays in the query. */
+export interface PluginQueryViewOptions {
+  showHeaders?: boolean;
+}
+
+export function unionConfigToComp(config: QueryConfig, { showHeaders = true }: PluginQueryViewOptions = {}): CompConstructor {
   const childrenMap: Record<string, CompConstructor> = {
   };
   config.actions.forEach((child) => {
@@ -165,7 +170,12 @@ export function unionConfigToComp(config: QueryConfig): CompConstructor {
 
   return class extends TmpComp {
     getView() {
-      return this.children.action.getView();
+      // the {{ }} values a run sends: the action's, and those of the query's headers, which node-service resolves from them
+      const params: Record<string, unknown> = { ...this.children.action.getView() };
+      this.children.headers.getQueryParams().forEach(({ key, value }) => {
+        params[key] = value;
+      });
+      return params;
     }
     override getPropertyView() {
       const currentActionName = this.children.actionName.getView();
@@ -177,12 +187,14 @@ export function unionConfigToComp(config: QueryConfig): CompConstructor {
             onActionChange={(value) => this.dispatchChangeAndPreserveAction({ actionName: value })}
           />
           {/* Headers */}
-          <QueryConfigWrapper>
-            <QueryConfigLabel>Headers</QueryConfigLabel>
-            <QueryConfigItemWrapper>
-              {this.children.headers.propertyView({ keyFlexBasics: 184, valueFlexBasics: 232 })}
-            </QueryConfigItemWrapper>
-          </QueryConfigWrapper>
+          {showHeaders && (
+            <QueryConfigWrapper>
+              <QueryConfigLabel>Headers</QueryConfigLabel>
+              <QueryConfigItemWrapper>
+                {this.children.headers.propertyView({ keyFlexBasics: 184, valueFlexBasics: 232 })}
+              </QueryConfigItemWrapper>
+            </QueryConfigWrapper>
+          )}
 
           {this.children.action.getPropertyView()}
         </>
@@ -227,14 +239,15 @@ function arrayConfigToComp(config: ActionArrayParamConfig): CompConstructor {
  * export for test only
  */
 export function configToComp(
-  config: ActionParamConfig | ActionArrayParamConfig | QueryConfig
+  config: ActionParamConfig | ActionArrayParamConfig | QueryConfig,
+  options: PluginQueryViewOptions = {}
 ): CompConstructor {
   if (isReadOnlyArray(config)) {
     return arrayConfigToComp(config);
   }
 
   if (config.type === "query") {
-    return unionConfigToComp(config);
+    return unionConfigToComp(config, options);
   }
 
   if (config.type === "select") {
@@ -319,8 +332,8 @@ export function configToComp(
   return Comp;
 }
 
-export function toPluginQuery(queryConfig: QueryConfig) {
-  const TmpQuery = configToComp(queryConfig);
+export function toPluginQuery(queryConfig: QueryConfig, options: PluginQueryViewOptions = {}) {
+  const TmpQuery = configToComp(queryConfig, options);
   return class V2Query extends TmpQuery {
     override getView() {
       const params = Object.entries(super.getView()).map(([key, value]) => ({ key, value }));

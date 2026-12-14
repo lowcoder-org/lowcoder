@@ -35,4 +35,12 @@ public enum MemberRole {
         return ADMIN == fromValue(str);
     }
 
+    /**
+     * Whether this role is the same as {@code other} or above it. The order is the declaration order:
+     * {@code MEMBER < ADMIN < SUPER_ADMIN}.
+     */
+    public boolean isAtLeast(MemberRole other) {
+        return compareTo(other) >= 0;
+    }
+
 }

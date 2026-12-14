@@ -17,6 +17,11 @@ export const ToolbarIcons = styled.div`
   display: flex;
   align-items: center;
   gap: 8px;
+
+  .column-setting {
+    width: 20px;
+    cursor: pointer;
+  }
 `;
 
 

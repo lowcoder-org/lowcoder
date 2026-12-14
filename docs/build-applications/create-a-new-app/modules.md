@@ -130,6 +130,8 @@ In the following example, the event `contentChange` is triggered when the conten
 
 When an app uses a module, you can configure how the current app reacts to the module's events. For example, in **Event handlers** of `module1`, click **+ Add**, and select the module event `contentChange`and the action **Show notification**.
 
+Every module instance also offers the event **Module Loaded**. It fires once when the module has loaded, and again if the instance is switched to another module. Use it to call the module's methods as soon as they exist. Queries that run on page load and use the module already wait for it (up to 10 seconds); event handlers, manual runs and timed queries do not. The event does not wait for the module's own page-load queries: outputs that depend on them can still hold their initial values when it fires. The same holds for an output that reads a component whose default value is taken from another component of the module.
+
 #### Event Test
 
 The following example conducts event tests in the **Event Test** section.

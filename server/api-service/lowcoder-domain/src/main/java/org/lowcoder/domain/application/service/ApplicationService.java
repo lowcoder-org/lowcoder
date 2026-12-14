@@ -3,6 +3,7 @@ package org.lowcoder.domain.application.service;
 import org.lowcoder.domain.application.model.Application;
 import org.lowcoder.domain.application.model.ApplicationRequestType;
 import org.lowcoder.domain.application.model.ApplicationStatus;
+import org.lowcoder.domain.application.model.EditingDslSaveMarker;
 import org.lowcoder.infra.annotation.NonEmptyMono;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -19,6 +20,15 @@ public interface ApplicationService {
     Mono<Application> findByIdWithoutDsl(String id);
 
     Mono<Boolean> updateById(String applicationId, Application application);
+
+    /**
+     * Writes the partial (its DSL) only if no save of the same editor session with a higher number is among the last marked
+     * saves of the application, and records this save in the same write. Answers {@code true} when written, {@code false}
+     * when such a higher save is held or no application has the id (a caller that must tell the two apart reads the
+     * application). Limits: only the last 100 marked saves of the application are kept, so a session is forgotten once 100
+     * marked saves of other sessions followed its newest; saves of different sessions are not ordered against each other.
+     */
+    Mono<Boolean> updateEditingDslInOrder(String applicationId, Application update, EditingDslSaveMarker marker);
 
     Mono<Boolean> updateEditState(String applicationId, Boolean editingFinished);
 

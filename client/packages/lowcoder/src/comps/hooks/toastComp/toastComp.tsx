@@ -1,13 +1,20 @@
 import { simpleMultiComp, withPropertyViewFn, withViewFn } from "comps/generators";
 import { withMethodExposing } from "comps/generators/withMethodExposing";
-import { withExposingConfigs } from "comps/generators/withExposing";
+import { NameConfig, withExposingConfigs } from "comps/generators/withExposing";
 import { notificationInstance } from "lowcoder-design";
 import { trans } from "i18n";
 import type { NotificationPlacement } from "antd/es/notification/interface";
 import React from "react";
 
 import { childrenMap, showParams, closeParams, ToastType } from "./toastConstants";
-import { showNotificationWithEvents, showNotificationProgrammatic, ToastConfig } from "./toastUtils";
+import {
+  closeTarget,
+  resolveNotificationId,
+  showNotificationWithEvents,
+  showNotificationProgrammatic,
+  ToastConfig,
+  toastStateHandlers,
+} from "./toastUtils";
 import { ToastPropertyView } from "./ToastPropertyView";
 import { ToastRuntimeView } from "./ToastRuntimeView";
 
@@ -21,7 +28,11 @@ ToastCompBase = withPropertyViewFn(ToastCompBase, (comp) => (
 ));
 
 
-let ToastCompWithExposing = withExposingConfigs(ToastCompBase, []);
+let ToastCompWithExposing = withExposingConfigs(ToastCompBase, [
+  new NameConfig("notificationId", trans("toastComp.notificationIdDesc")),
+  new NameConfig("lastNotificationId", trans("toastComp.lastNotificationIdDesc")),
+  new NameConfig("eventNotificationId", trans("toastComp.eventNotificationIdDesc")),
+]);
 
 // Add method exposing
 export let ToastComp = withMethodExposing(ToastCompWithExposing, [
@@ -42,14 +53,11 @@ export let ToastComp = withMethodExposing(ToastCompWithExposing, [
         showProgress: comp.children.showProgress.getView(),
         pauseOnHover: comp.children.pauseOnHover.getView(),
         instanceId: comp.children.instanceId.getView() as string,
+        key: resolveNotificationId({}, comp.children.notificationId.getView()),
+        textFormat: comp.children.textFormat.getView(),
       };
       
-      const onEvent = comp.children.onEvent.getView();
-      const setVisible = (visible: boolean) => {
-        comp.children.visible.dispatchChangeValueAction(visible);
-      };
-      
-      showNotificationWithEvents(config, onEvent, setVisible);
+      return showNotificationWithEvents(config, toastStateHandlers(comp));
     },
   },
   {
@@ -90,13 +98,12 @@ export let ToastComp = withMethodExposing(ToastCompWithExposing, [
       description: trans("toastComp.closeMethod"),
       params: closeParams,
     },
+    // no event is raised here: antd calls the notification's `onClose`, once and only if it was open
     execute: (comp, params) => {
-      const key = params?.[0] as string;
-      if (key) {
-        notificationInstance.destroy(key);
+      const target = closeTarget(params?.[0], comp.children.lastNotificationId.getView());
+      if (target) {
+        notificationInstance.destroy(target);
       }
-      comp.children.visible.dispatchChangeValueAction(false);
-      comp.children.onEvent.getView()("close");
     },
   },
   // Legacy method for backwards compatibility

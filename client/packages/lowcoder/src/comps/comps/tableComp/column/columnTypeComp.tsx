@@ -153,7 +153,18 @@ export class ColumnTypeComp extends TypedColumnTypeComp {
     };
   }
 
-  private handleTypeChange: (value: ColumnTypeKeys) => void = (value) => {
+  /**
+   * A method, not an arrow function field: a field is bound to the comp that was constructed, the template, and a
+   * dispatch of the template reaches only the template. The row instances that `withMultiContext` keeps for the
+   * cells that were interacted with are cloned from it and keep that binding, so they stayed on the old type. `this`
+   * is the instance whose property panel shows the dropdown, whose dispatch also reaches the other instances.
+   * Not covered: when the selected row has no instance (its cell was never rendered) the panel is the template itself and
+   * the change reaches the template only, so cells of other rows that were interacted with keep the old type. The table
+   * renders its selected row (the first one by default), so this needs a selection on a row that is not drawn: a table
+   * without rows, a filter that hides the row that the column's selection defaults to ("0"), or a row selected by index
+   * on another page. Summary cells (`tableSummaryComp.tsx`) render under another key than the selection.
+   */
+  private handleTypeChange(value: ColumnTypeKeys): void {
     // Keep the previous text value, some components do not have text, the default value is currentCell
     let textRawData = "{{currentCell}}";
     if (this.children.comp.children.hasOwnProperty("text")) {
@@ -173,7 +184,7 @@ export class ColumnTypeComp extends TypedColumnTypeComp {
           value={this.children.compType.getView()}
           options={actionOptions}
           label={trans("table.columnType")}
-          onChange={this.handleTypeChange}
+          onChange={(value) => this.handleTypeChange(value)}
         />
         {this.children.comp.getPropertyView()}
       </>

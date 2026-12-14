@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.lowcoder.domain.application.model.ApplicationStatus;
 import org.lowcoder.domain.application.repository.ApplicationRepository;
 import org.lowcoder.domain.datasource.model.Datasource;
@@ -16,10 +17,10 @@ import org.lowcoder.domain.permission.model.ResourceRole;
 import org.lowcoder.domain.permission.service.ResourcePermissionService;
 import org.lowcoder.domain.plugin.client.DatasourcePluginClient;
 import org.lowcoder.domain.plugin.service.DatasourceMetaInfoService;
+import org.lowcoder.sdk.plugin.common.QueryExecutionUtils;
 import org.lowcoder.sdk.constants.FieldName;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
-import org.lowcoder.sdk.models.DatasourceConnectionConfig;
 import org.lowcoder.sdk.models.DatasourceTestResult;
 import org.lowcoder.sdk.models.JsDatasourceConnectionConfig;
 import org.lowcoder.sdk.util.LocaleUtils;
@@ -32,6 +33,7 @@ import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -85,15 +87,15 @@ public class DatasourceServiceImpl implements DatasourceService {
 
     @Override
     public Mono<Datasource> getById(String id) {
-        if (StringUtils.equals(id, Datasource.QUICK_REST_API_ID)) {
+        if (Strings.CS.equals(id, Datasource.QUICK_REST_API_ID)) {
             return Mono.just(Datasource.QUICK_REST_API);
         }
 
-        if (StringUtils.equals(id, Datasource.QUICK_GRAPHQL_ID)) {
+        if (Strings.CS.equals(id, Datasource.QUICK_GRAPHQL_ID)) {
             return Mono.just(Datasource.QUICK_GRAPHQL_API);
         }
 
-        if (StringUtils.equals(id, Datasource.JS_CODE_ID)) {
+        if (Strings.CS.equals(id, Datasource.JS_CODE_ID)) {
             return Mono.just(Datasource.JS_CODE);
         }
 
@@ -108,19 +110,19 @@ public class DatasourceServiceImpl implements DatasourceService {
     public Flux<Datasource> getByIds(Collection<String> ids) {
         Flux<Datasource> builtDatasourceFlux = Flux.fromStream(ids.stream()
                 .filter(id ->
-                        StringUtils.equals(id, Datasource.QUICK_REST_API_ID) ||
-                        StringUtils.equals(id, Datasource.QUICK_GRAPHQL_ID) ||
-                        StringUtils.equals(id, Datasource.JS_CODE_ID)
+                        Strings.CS.equals(id, Datasource.QUICK_REST_API_ID) ||
+                        Strings.CS.equals(id, Datasource.QUICK_GRAPHQL_ID) ||
+                        Strings.CS.equals(id, Datasource.JS_CODE_ID)
                         // || StringUtils.equals(id, Datasource.LOWCODER_API_ID)
                 )
                 .map(id -> {
-                    if (StringUtils.equals(id, Datasource.QUICK_REST_API_ID)) {
+                    if (Strings.CS.equals(id, Datasource.QUICK_REST_API_ID)) {
                         return Datasource.QUICK_REST_API;
                     }
-                    if (StringUtils.equals(id, Datasource.QUICK_GRAPHQL_ID)) {
+                    if (Strings.CS.equals(id, Datasource.QUICK_GRAPHQL_ID)) {
                         return Datasource.QUICK_GRAPHQL_API;
                     }
-                    if (StringUtils.equals(id, Datasource.JS_CODE_ID)) {
+                    if (Strings.CS.equals(id, Datasource.JS_CODE_ID)) {
                         return Datasource.JS_CODE;
                     }
                     return null; // fallback
@@ -131,9 +133,9 @@ public class DatasourceServiceImpl implements DatasourceService {
         return Flux.concat(
                 builtDatasourceFlux,
                 repository.findByIds(ids.stream().filter(id ->
-                        !(StringUtils.equals(id, Datasource.QUICK_REST_API_ID) ||
-                        StringUtils.equals(id, Datasource.QUICK_GRAPHQL_ID) ||
-                        StringUtils.equals(id, Datasource.JS_CODE_ID)
+                        !(Strings.CS.equals(id, Datasource.QUICK_REST_API_ID) ||
+                        Strings.CS.equals(id, Datasource.QUICK_GRAPHQL_ID) ||
+                        Strings.CS.equals(id, Datasource.JS_CODE_ID)
                         // || StringUtils.equals(id, Datasource.LOWCODER_API_ID)
                         )
                 ).toList())
@@ -162,9 +164,10 @@ public class DatasourceServiceImpl implements DatasourceService {
         return Mono.deferContextual(ctx -> {
             Locale locale = getLocale(ctx);
             return Mono.just(datasourceMetaInfoService.getDatasourceConnector(datasource.getType()))
-                    .flatMap(datasourceConnector -> {
-                        DatasourceConnectionConfig detailConfig = datasource.getDetailConfig();
-                        Set<String> errorMsgKeySet = datasourceConnector.doValidateConfig(detailConfig);
+                    // a plugin's check may block (the Mongo loopback check resolves host names), so it runs off the request thread
+                    .flatMap(datasourceConnector -> Mono.fromCallable(() -> datasourceConnector.doValidateConfig(datasource.getDetailConfig()))
+                            .subscribeOn(QueryExecutionUtils.querySharedScheduler()))
+                    .flatMap(errorMsgKeySet -> {
                         Set<String> errorMsgSet = errorMsgKeySet.stream()
                                 .map(key -> LocaleUtils.getMessage(locale, key))
                                 .collect(Collectors.toSet());
@@ -196,6 +199,8 @@ public class DatasourceServiceImpl implements DatasourceService {
         if (testDatasource.getId() != null) {
             datasourceMono = getById(testDatasource.getId())
                     .switchIfEmpty(deferredError(BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED"))
+                    // getById answers a system-static id with the shared constant: the test request is merged into a copy
+                    .map(datasource -> datasource.isSystemStatic() ? datasource.copy() : datasource)
                     .delayUntil(jsDatasourceHelper::fillPluginDefinition)
                     .map(datasource -> datasource.mergeWith(testDatasource));
         }
@@ -253,6 +258,11 @@ public class DatasourceServiceImpl implements DatasourceService {
             return Flux.empty();
         }
         return repository.retainNoneExistAndNonCurrentOrgDatasourceIds(datasourceIds, orgId);
+    }
+
+    @Override
+    public Mono<Map<String, String>> getObjectIdsByIdOrGid(Collection<String> datasourceIds) {
+        return repository.findObjectIdsByIdOrGid(datasourceIds);
     }
 
     @Override

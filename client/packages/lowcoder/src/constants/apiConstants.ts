@@ -6,6 +6,9 @@ export const REQUEST_TIMEOUT_MS = 20000;
 export const DEFAULT_EXECUTE_ACTION_TIMEOUT_MS = 15000;
 export const DEFAULT_TEST_DATA_SOURCE_TIMEOUT_MS = 30000;
 
+/** Replaces secret values in anything that may be shown or logged. */
+export const REDACTED_VALUE = "[redacted]";
+
 export const SHARE_TITLE = trans("share.title");
 
 export enum API_STATUS_CODES {
@@ -19,6 +22,7 @@ export enum API_STATUS_CODES {
 
 export enum SERVER_ERROR_CODES {
   EXCEED_MAX_USER_ORG_COUNT = 5103, // user's org count exceeds the limitation
+  UNABLE_TO_FIND_VALID_ORG = 5105, // the id names no active workspace
   ALREADY_IN_ORGANIZATION = 5202, //
   INVITE_USER_NOT_LOGIN = 5205, // the invited user has not logged in
   NO_PERMISSION_TO_REQUEST_APP = 5308, //

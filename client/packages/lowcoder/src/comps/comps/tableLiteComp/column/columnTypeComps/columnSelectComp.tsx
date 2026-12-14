@@ -8,6 +8,7 @@ import { optionsControl } from "comps/controls/optionsControl";
 import { disabledPropertyView, hiddenPropertyView } from "comps/utils/propertyUtils";
 import { trans } from "i18n";
 import { ColumnTypeCompBuilder, ColumnTypeViewFn } from "../columnTypeCompBuilder";
+import { SelectCellView } from "comps/comps/tableComp/column/columnTypeComps/columnSelectComp";
 import { ColumnValueTooltip } from "../simpleColumnTypeComps";
 import { styled } from "styled-components";
 import { clickEvent, eventHandlerControl, doubleClickEvent } from "comps/controls/eventHandlerControl";
@@ -125,13 +126,7 @@ export const ColumnSelectComp = (function () {
     childrenMap,
     (props, dispatch) => {
       const value = getBaseValue(props, dispatch);
-      const option = props.options.find(x => x.value === value);
-      return (
-        <>
-          <span>{option?.prefixIcon}</span>
-          <span>{option?.label}</span>
-        </>
-      );
+      return <SelectCellView options={props.options} value={value} />;
     },
     (nodeValue) => nodeValue.text.value,
     getBaseValue,

@@ -20,7 +20,7 @@ import { ColumnListComp, tableDataRowExample } from "./column/tableColumnListCom
 import { TableColumnLinkStyleType, TableColumnStyleType } from "comps/controls/styleControlConstants";
 import Tooltip from "antd/es/tooltip";
 import InfoCircleOutlined from "@ant-design/icons/InfoCircleOutlined";
-import { EMPTY_ROW_KEY } from "./tableCompView";
+import { EMPTY_ROW_KEY } from "./tableConstants";
 import dayjs from "dayjs";
 
 export const COLUMN_CHILDREN_KEY = "children";

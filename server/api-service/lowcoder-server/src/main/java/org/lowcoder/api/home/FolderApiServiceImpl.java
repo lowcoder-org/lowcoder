@@ -6,6 +6,7 @@ import jakarta.annotation.Nullable;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.lowcoder.api.application.view.ApplicationInfoView;
 import org.lowcoder.api.application.view.ApplicationPermissionView;
 import org.lowcoder.api.permission.PermissionHelper;
@@ -22,6 +23,7 @@ import org.lowcoder.domain.interaction.UserFolderInteractionService;
 import org.lowcoder.domain.organization.model.OrgMember;
 import org.lowcoder.domain.organization.model.Organization;
 import org.lowcoder.domain.organization.service.OrganizationService;
+import org.lowcoder.domain.organization.service.OrgMemberService;
 import org.lowcoder.domain.permission.model.ResourceAction;
 import org.lowcoder.domain.permission.model.ResourcePermission;
 import org.lowcoder.domain.permission.model.ResourceRole;
@@ -29,6 +31,8 @@ import org.lowcoder.domain.permission.model.ResourceType;
 import org.lowcoder.domain.permission.service.ResourcePermissionService;
 import org.lowcoder.domain.user.model.User;
 import org.lowcoder.domain.user.service.UserService;
+import org.lowcoder.infra.util.FluxHelper;
+import org.lowcoder.sdk.constants.FieldName;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
 import org.springframework.context.annotation.Lazy;
@@ -44,11 +48,15 @@ import java.util.function.ToLongFunction;
 import static org.apache.commons.collections4.CollectionUtils.isNotEmpty;
 import static org.lowcoder.infra.util.MonoUtils.emptyIfNull;
 import static org.lowcoder.sdk.exception.BizError.*;
+import static org.lowcoder.sdk.util.ExceptionUtils.deferredError;
 import static org.lowcoder.sdk.util.ExceptionUtils.ofError;
 
 @RequiredArgsConstructor
 @Service
 public class FolderApiServiceImpl implements FolderApiService {
+
+    private static final String INVALID_PARAMETER_KEY = "INVALID_PARAMETER";
+    private static final String NOT_AUTHORIZED_KEY = "NOT_AUTHORIZED";
 
     private static final Comparator<Node<ApplicationInfoView, FolderInfoView>> DEFAULT_COMPARATOR =
             // compare by last view time reversed.
@@ -79,13 +87,19 @@ public class FolderApiServiceImpl implements FolderApiService {
     private final UserService userService;
     private final OrganizationService organizationService;
     private final UserFolderInteractionService userFolderInteractionService;
+    private final OrgMemberService orgMemberService;
 
+    /**
+     * Creates a new folder in the visitor's organization. Its id and gid are always the server's: an id in the request body
+     * is ignored, since saving an entity that carries an id replaces the folder with that id, whichever organization owns it.
+     */
     @Override
     public Mono<FolderInfoView> create(Folder folder) {
         if (StringUtils.isBlank(folder.getName())) {
             return Mono.error(new BizException(BizError.INVALID_PARAMETER, "FOLDER_NAME_EMPTY"));
         }
-        if(StringUtils.isEmpty(folder.getId())) folder.setGid(UuidCreator.getTimeOrderedEpoch().toString());
+        folder.setId(null);
+        folder.setGid(UuidCreator.getTimeOrderedEpoch().toString());
         return orgDevChecker.checkCurrentOrgDev()
                 .then(sessionUserService.getVisitorOrgMemberCache())
                 .delayUntil(orgMember -> {
@@ -123,8 +137,8 @@ public class FolderApiServiceImpl implements FolderApiService {
      */
     private Mono<Void> checkFolderNameUnique(@Nullable String parentFolderId, String name, String orgId, @Nullable String excludedFolderId) {
         return folderService.findByOrganizationId(orgId)
-                .filter(folder -> StringUtils.equals(parentFolderId, folder.getParentFolderId()))
-                .filter(folder -> !StringUtils.equals(excludedFolderId, folder.getId()))
+                .filter(folder -> Strings.CS.equals(parentFolderId, folder.getParentFolderId()))
+                .filter(folder -> !Strings.CS.equals(excludedFolderId, folder.getId()))
                 .map(Folder::getName)
                 .collectList()
                 .flatMap(list -> {
@@ -141,6 +155,10 @@ public class FolderApiServiceImpl implements FolderApiService {
      */
     @Override
     public Mono<Folder> delete(@Nonnull String folderId) {
+        // a blank id names the root of the tree (Tree.get), so the delete would take every folder of the org (BF-158)
+        if (StringUtils.isBlank(folderId)) {
+            return Mono.error(new BizException(INVALID_PARAMETER, INVALID_PARAMETER_KEY, FieldName.ID));
+        }
         return checkManagePermission(folderId)
                 .flatMap(orgMember -> buildFolderTree(orgMember.getOrgId()))
                 .flatMap(tree -> {
@@ -176,7 +194,7 @@ public class FolderApiServiceImpl implements FolderApiService {
         newFolder.setCategory(folder.getCategory());
         newFolder.setDescription(folder.getDescription());
         newFolder.setImage(folder.getImage());
-        return checkManagePermission(folder.getId())
+        return checkManagePermissionInCurrentOrg(folder.getId())
                 .flatMap(orgMember -> checkFolderExist(folder.getId())
                         .flatMap(existing -> checkFolderNameUnique(existing.getParentFolderId(), folder.getName(),
                                 orgMember.getOrgId(), existing.getId())))
@@ -241,6 +259,12 @@ public class FolderApiServiceImpl implements FolderApiService {
      */
     @Override
     public Flux<?> getElements(@Nullable String folderId, @Nullable ApplicationType applicationType, @Nullable String name, @Nullable String category) {
+        return getElements(folderId, applicationType, name, category, null);
+    }
+
+    @Override
+    public Flux<?> getElements(@Nullable String folderId, @Nullable ApplicationType applicationType, @Nullable String name, @Nullable String category,
+                               @Nullable AppListSort sort) {
         return buildApplicationInfoViewTree(applicationType, name, category, folderId)
                 .flatMap(tree -> {
                     FolderNode<ApplicationInfoView, FolderInfoView> folderNode = tree.get(folderId);
@@ -252,7 +276,6 @@ public class FolderApiServiceImpl implements FolderApiService {
                 .zipWith(Mono.zip(sessionUserService.getVisitorOrgMemberCache(), orgDevChecker.isCurrentOrgDev()))
                 .doOnNext(tuple -> {
                     FolderNode<ApplicationInfoView, FolderInfoView> node = tuple.getT1();
-                    OrgMember orgMember = tuple.getT2().getT1();
                     boolean devOrAdmin = tuple.getT2().getT2();
                     // father folder's visibility depends on child nodes
                     node.postOrderIterate(n -> {
@@ -261,8 +284,6 @@ public class FolderApiServiceImpl implements FolderApiService {
                             if (folderInfoView == null) {
                                 return;
                             }
-                            folderInfoView.setManageable(orgMember.isAdmin() || orgMember.isSuperAdmin() ||  orgMember.getUserId().equals(folderInfoView.getCreateBy()));
-
                             List<FolderInfoView> folderInfoViews = folderNode.getFolderChildren().stream().filter(FolderInfoView::isVisible).toList();
                             folderInfoView.setSubFolders(folderInfoViews);
                             folderInfoView.setSubApplications(folderNode.getElementChildren());
@@ -270,13 +291,18 @@ public class FolderApiServiceImpl implements FolderApiService {
                         }
                     });
                 })
-                .flatMapIterable(tuple -> tuple.getT1().getChildren())
-                .map(node -> {
-                    if (node instanceof ElementNode<ApplicationInfoView, FolderInfoView> elementNode) {
-                        return elementNode.getSelf();
-                    }
-                    return ((FolderNode<ApplicationInfoView, FolderInfoView>) node).getSelf();
+                .flatMapIterable(tuple -> {
+                    List<Object> views = tuple.getT1().getChildren().stream().map(FolderApiServiceImpl::viewOf).toList();
+                    // only the listed elements are reordered, not the contents of the folders among them
+                    return sort == null ? views : sort.sorted(views);
                 });
+    }
+
+    private static Object viewOf(Node<ApplicationInfoView, FolderInfoView> node) {
+        if (node instanceof ElementNode<ApplicationInfoView, FolderInfoView> elementNode) {
+            return elementNode.getSelf();
+        }
+        return ((FolderNode<ApplicationInfoView, FolderInfoView>) node).getSelf();
     }
 
     private Mono<Tree<Object, Folder>> buildFolderTree(String orgId) {
@@ -291,7 +317,8 @@ public class FolderApiServiceImpl implements FolderApiService {
                 .cache();
 
         Flux<ApplicationInfoView> applicationInfoViewFlux =
-                userHomeApiService.getAllAuthorisedApplications4CurrentOrgMember(applicationType, ApplicationStatus.NORMAL, false, name, category)
+                userHomeApiService.getAllAuthorisedApplications4CurrentOrgMember(applicationType, ApplicationStatus.NORMAL, false, name, category,
+                                AppListNameMatch.NAME_OR_PLAIN_TITLE)
                         .cache();
 
         Mono<Map<String, String>> application2FolderMapMono = applicationInfoViewFlux
@@ -300,12 +327,11 @@ public class FolderApiServiceImpl implements FolderApiService {
                 .flatMapMany(applicationIds -> folderElementRelationService.getByElementIds(applicationIds))
                 .collectMap(FolderElement::elementId, FolderElement::folderId);
 
-        Flux<Folder> folderFlux = orgMemberMono.flatMapMany(orgMember -> folderService.findByOrganizationId(orgMember.getOrgId()))
-                .filter(folder -> name == null || StringUtils.containsIgnoreCase(folder.getName(), name)
-                        || StringUtils.containsIgnoreCase(folder.getType(), name)
-                        || StringUtils.containsIgnoreCase(folder.getDescription(), name)
-                        || StringUtils.containsIgnoreCase(folder.getId(), folderId))
-                .cache();
+        Flux<Folder> folderFlux = FluxHelper.cacheCompletely(orgMemberMono.flatMapMany(orgMember -> folderService.findByOrganizationId(orgMember.getOrgId()))
+                .filter(folder -> name == null || Strings.CI.contains(folder.getName(), name)
+                        || Strings.CI.contains(folder.getType(), name)
+                        || Strings.CI.contains(folder.getDescription(), name)
+                        || Strings.CI.contains(folder.getId(), folderId)));
 
         Mono<Map<String, Instant>> folderId2LastViewTimeMapMono = orgMemberMono
                 .flatMapMany(orgMember -> userFolderInteractionService.findByUserId(orgMember.getUserId()))
@@ -334,6 +360,7 @@ public class FolderApiServiceImpl implements FolderApiService {
                                     .name(folder.getName())
                                     .createAt(folder.getCreatedAt().toEpochMilli())
                                     .createBy(creator == null ? null : creator.getName())
+                                    .isManageable(canManage(orgMember, folder))
                                     .createTime(folder.getCreatedAt())
                                     .lastViewTime(folderId2LastViewTimeMap.get(folder.getId()))
                                     .build();
@@ -361,7 +388,7 @@ public class FolderApiServiceImpl implements FolderApiService {
     private Mono<OrgMember> checkManagePermission(String folderId) {
         return sessionUserService.getVisitorOrgMemberCache()
                 .flatMap(orgMember -> {
-                    if (orgMember.isAdmin() || orgMember.isSuperAdmin()) {
+                    if (isOrgAdmin(orgMember)) {
                         return Mono.just(orgMember);
                     }
                     return isCreator(folderId)
@@ -370,9 +397,57 @@ public class FolderApiServiceImpl implements FolderApiService {
                 });
     }
 
+    /**
+     * The {@code manageable} flag of a listed folder: an organization admin, a super admin or the folder's creator, compared
+     * by user id (BF-036: the listing compared the visitor's id with {@code FolderInfoView.createBy}, the creator's display
+     * name, so a non-admin creator never got the flag). The same rule as {@link #checkManagePermission}, which decides each
+     * operation; the flag only drives what the client offers.
+     */
+    private static boolean canManage(OrgMember orgMember, Folder folder) {
+        return isOrgAdmin(orgMember) || orgMember.getUserId().equals(folder.getCreatedBy());
+    }
+
+    /** An organization admin or a super admin manages every folder of the organization. */
+    private static boolean isOrgAdmin(OrgMember orgMember) {
+        return orgMember.isAdmin() || orgMember.isSuperAdmin();
+    }
+
     private Mono<Boolean> isCreator(String folderId) {
         return folderService.findById(folderId)
                 .flatMap(folder -> sessionUserService.getVisitorId().map(s -> s.equals(folder.getCreatedBy())));
+    }
+
+    /**
+     * {@code checkManagePermission} passes any ADMIN/SUPER_ADMIN of the visitor's CURRENT
+     * org for ANY folder id, whichever org owns it -- this additive check compares the folder's own
+     * {@code organizationId} against the visitor's current org first, so a folder of another workspace is refused
+     * with {@code FOLDER_OPERATE_NO_PERMISSION} regardless of the visitor's role, before any admin/creator rule is
+     * even considered. Used ONLY by {@link #update}, {@link #grantPermission}, {@link #updatePermission} and
+     * {@link #removePermission} -- deliberately NOT by {@link #delete}, whose tree lookup (built from the current
+     * org's own folders) already scopes it to the current org, and which has its own pinned behaviour for an admin
+     * (never looks the folder up) and for a non-admin on an unknown id (completes empty, not an error) that a
+     * shared rewrite would break. A blank id falls back to the old, unchanged {@link #checkManagePermission} exactly
+     * (BF-159: {@code updatePermission}/{@code removePermission} with a null folder id must still be refused by
+     * {@code checkPermissionResource}'s own foreign-permission check, not by an eager {@code FOLDER_NOT_EXIST} from
+     * this method's new lookup).
+     */
+    private Mono<OrgMember> checkManagePermissionInCurrentOrg(String folderId) {
+        if (StringUtils.isBlank(folderId)) {
+            return checkManagePermission(folderId);
+        }
+        return sessionUserService.getVisitorOrgMemberCache()
+                .zipWith(checkFolderExist(folderId))
+                .flatMap(tuple -> {
+                    OrgMember orgMember = tuple.getT1();
+                    Folder folder = tuple.getT2();
+                    if (!orgMember.getOrgId().equals(folder.getOrganizationId())) {
+                        return ofError(FOLDER_OPERATE_NO_PERMISSION, "FOLDER_OPERATE_NO_PERMISSION");
+                    }
+                    if (isOrgAdmin(orgMember) || orgMember.getUserId().equals(folder.getCreatedBy())) {
+                        return Mono.just(orgMember);
+                    }
+                    return ofError(FOLDER_OPERATE_NO_PERMISSION, "FOLDER_OPERATE_NO_PERMISSION");
+                });
     }
 
     @Override
@@ -380,7 +455,7 @@ public class FolderApiServiceImpl implements FolderApiService {
         if (CollectionUtils.isEmpty(userIds) && CollectionUtils.isEmpty(groupIds)) {
             return Mono.empty();
         }
-        return Mono.from(checkManagePermission(folderId))
+        return Mono.from(checkManagePermissionInCurrentOrg(folderId))
                 .then(checkFolderExist(folderId))
                 .then(Mono.defer(() -> resourcePermissionService.insertBatchPermission(ResourceType.FOLDER, folderId, userIds, groupIds, role)))
                 .then();
@@ -388,7 +463,7 @@ public class FolderApiServiceImpl implements FolderApiService {
 
     @Override
     public Mono<Void> updatePermission(String folderId, String permissionId, ResourceRole role) {
-        return Mono.from(checkManagePermission(folderId))
+        return Mono.from(checkManagePermissionInCurrentOrg(folderId))
                 .then(checkPermissionResource(permissionId, folderId))
                 .then(resourcePermissionService.updateRoleById(permissionId, role))
                 .then();
@@ -396,7 +471,7 @@ public class FolderApiServiceImpl implements FolderApiService {
 
     @Override
     public Mono<Void> removePermission(String folderId, String permissionId) {
-        return Mono.from(checkManagePermission(folderId))
+        return Mono.from(checkManagePermissionInCurrentOrg(folderId))
                 .then(checkPermissionResource(permissionId, folderId))
                 .then(resourcePermissionService.removeById(permissionId))
                 .then();
@@ -406,7 +481,7 @@ public class FolderApiServiceImpl implements FolderApiService {
         return resourcePermissionService.getById(permissionId)
                 .switchIfEmpty(Mono.defer(() -> Mono.error(new BizException(ILLEGAL_FOLDER_PERMISSION_ID, "PERMISSION_NOT_EXIST"))))
                 .flatMap(resourcePermission -> {
-                    if (!folderId.equals(resourcePermission.getResourceId())) {
+                    if (!Strings.CS.equals(folderId, resourcePermission.getResourceId())) {
                         return Mono.error(new BizException(ILLEGAL_FOLDER_PERMISSION_ID, "NO_PERMISSION_TO_OPERATE_FOLDER"));
                     }
                     return Mono.empty();
@@ -414,9 +489,31 @@ public class FolderApiServiceImpl implements FolderApiService {
                 .then();
     }
 
+    /**
+     * The permission list of a folder (its user and group rows, its creator id and its workspace's name), for a member of
+     * the folder's workspace in any role, whichever workspace is current (D-8: any signed-in user read any folder's list).
+     * A visitor who is not a member of that workspace, or no visitor, gets NOT_AUTHORIZED, and no permission row, user,
+     * group or workspace is read before the check passes. App and bundle create call this for the folder they create in,
+     * after checking that the visitor is a member of the folder's workspace, so they pass. Limits: the folder is looked up
+     * first and its lookup error passes through unchanged (an object id no folder has is NO_RESOURCE_FOUND from
+     * {@link FolderServiceImpl#findById}; the controller answers a gid no folder has with FOLDER_NOT_EXIST before this
+     * method runs, BF-158), so an outsider can still tell an existing folder from an unknown one; the rows are read by the
+     * id passed in, as before; the membership query runs for every caller, its timing is not equalized.
+     */
     @Override
     public Mono<ApplicationPermissionView> getPermissions(String folderId) {
+        return folderService.findById(folderId)
+                .flatMap(folder -> requireMemberOfFolderOrg(folder)
+                        .then(Mono.defer(() -> buildPermissionView(folderId, folder))));
+    }
 
+    private Mono<OrgMember> requireMemberOfFolderOrg(Folder folder) {
+        return sessionUserService.getVisitorId()
+                .flatMap(visitorId -> orgMemberService.getOrgMember(folder.getOrganizationId(), visitorId))
+                .switchIfEmpty(deferredError(NOT_AUTHORIZED, NOT_AUTHORIZED_KEY));
+    }
+
+    private Mono<ApplicationPermissionView> buildPermissionView(String folderId, Folder folder) {
         Mono<List<ResourcePermission>> folderPermissions =
                 resourcePermissionService.getByResourceTypeAndResourceId(ResourceType.FOLDER, folderId).cache();
 
@@ -426,21 +523,18 @@ public class FolderApiServiceImpl implements FolderApiService {
         Mono<List<PermissionItemView>> userPermissionPairsMono = folderPermissions
                 .flatMap(permissionHelper::getUserPermissions);
 
-        return folderService.findById(folderId)
-                .flatMap(folder -> {
-                    Mono<Organization> orgMono = organizationService.getById(folder.getOrganizationId());
-                    return Mono.zip(groupPermissionPairsMono, userPermissionPairsMono, orgMono)
-                            .map(tuple -> {
-                                List<PermissionItemView> groupPermissionPairs = tuple.getT1();
-                                List<PermissionItemView> userPermissionPairs = tuple.getT2();
-                                Organization organization = tuple.getT3();
-                                return ApplicationPermissionView.builder()
-                                        .groupPermissions(groupPermissionPairs)
-                                        .userPermissions(userPermissionPairs)
-                                        .creatorId(folder.getCreatedBy())
-                                        .orgName(organization.getName())
-                                        .build();
-                            });
+        Mono<Organization> orgMono = organizationService.getById(folder.getOrganizationId());
+        return Mono.zip(groupPermissionPairsMono, userPermissionPairsMono, orgMono)
+                .map(tuple -> {
+                    List<PermissionItemView> groupPermissionPairs = tuple.getT1();
+                    List<PermissionItemView> userPermissionPairs = tuple.getT2();
+                    Organization organization = tuple.getT3();
+                    return ApplicationPermissionView.builder()
+                            .groupPermissions(groupPermissionPairs)
+                            .userPermissions(userPermissionPairs)
+                            .creatorId(folder.getCreatedBy())
+                            .orgName(organization.getName())
+                            .build();
                 });
     }
 

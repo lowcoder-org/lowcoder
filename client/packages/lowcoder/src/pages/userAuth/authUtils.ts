@@ -69,7 +69,9 @@ export function useAuthSubmit(
  *
  * @param resp response
  * @param infoCompleteCheck whether redirect to profile editing page when validated
- * @param redirectUrl
+ * @param redirectUrl the page to open after signing in. It is followed only when it is an absolute address of this
+ * origin; anything else, `null` included, leads to the start page. Limit: the address that the LDAP sign-in puts into
+ * its query string (`ThirdPartyLoginButton`) is not checked here.
  */
 export function authRespValidate(
   resp: AxiosResponse<ApiResponse>,
@@ -77,7 +79,7 @@ export function authRespValidate(
   redirectUrl: string | null,
   onAuthSuccess?: () => void
 ) {
-  let replaceUrl = redirectUrl || BASE_URL;
+  const replaceUrl = getSafeAuthRedirectURL(redirectUrl);
   const baseUrl = `${window.location.protocol}//${window.location.host}`;
 
   if (doValidResponse(resp)) {

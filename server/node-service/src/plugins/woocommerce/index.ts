@@ -5,22 +5,20 @@ import { ConfigToType, DataSourcePlugin } from "lowcoder-sdk/dataSource";
 import { runOpenApi } from "../openApi";
 import { defaultParseOpenApiOptions, parseOpenApi, ParseOpenApiOptions } from "../openApi/parse";
 import spec from "./woocommerce-spec.json";
-import { specsToOptions, version2spec } from "../../common/util";
+import { specsToOptions, stripTrailingSlashes, version2spec } from "../../common/util";
 const specs = {
   "v1.0": spec,
 }
 
 export function prepareServerUrl(url: string) {
-  if (/\/wc\/v[12]$/.test(url)) {
+  const trimmed = stripTrailingSlashes(url);
+  if (/\/wc\/v[12]$/.test(trimmed)) {
     throw badRequest("only woocommerce api v3 is supported");
   }
-  if (/\/wc\/v3$/.test(url)) {
-    return url;
+  if (/\/wc\/v3$/.test(trimmed)) {
+    return trimmed;
   }
-  if (!url.endsWith("/")) {
-    url += "/";
-  }
-  return url + "wp-json/wc/v3";
+  return `${trimmed}/wp-json/wc/v3`;
 }
 
 const dataSourceConfig = {

@@ -18,10 +18,9 @@ import org.lowcoder.sdk.constants.Authentication;
 import org.lowcoder.sdk.util.CookieHelper;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.web.ServerProperties;
 import org.springframework.boot.autoconfigure.web.WebProperties;
-import org.springframework.boot.web.reactive.error.DefaultErrorAttributes;
-import org.springframework.boot.web.reactive.error.ErrorAttributes;
+import org.springframework.boot.webflux.error.DefaultErrorAttributes;
+import org.springframework.boot.webflux.error.ErrorAttributes;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -56,14 +55,15 @@ import java.util.Set;
  *       {@link CookieHelper}, which a test may replace through {@link Builder#mock} or {@link Builder#singleton};
  *       the visitor is {@link Authentication#ANONYMOUS_USER_ID} unless {@link Builder#visitor} sets one;</li>
  *   <li>the production {@link CustomErrorWebExceptionHandler} with {@link DefaultErrorAttributes},
- *       {@link WebProperties.Resources} and {@link ServerProperties} (E9);</li>
+ *       {@link WebProperties.Resources} and {@link WebProperties} (E9);</li>
  *   <li>the production {@link PluginConfiguration} route, with mocks named {@value #PLUGIN_MANAGER_BEAN_NAME} (its
  *       {@code @DependsOn}) and {@value #PLUGIN_ENDPOINT_HANDLER_BEAN_NAME} that registers no plugin endpoint (E10).</li>
  * </ul>
  *
  * <p>Optional: the production {@link QueryExecuteHttpBodySizeFilter}, over {@link ConfigCenterForTest} and a
  * {@link CommonConfig} with the given limits. Production registers it only with {@value #CLOUD_PROPERTY}{@code =true},
- * and so does the harness: it sets that property when the filter is requested.
+ * and so does the harness: it sets that property when the filter is requested. Optional: environment properties
+ * ({@link Builder#property}), for settings the production beans read through {@code @Value}.
  *
  * <p>Controllers are registered by class, so Spring builds them and injects the registered mocks through their
  * constructors or {@code @Autowired} fields, as in production. Mocks are registered as ready singletons: registering a
@@ -123,6 +123,7 @@ public final class ContractTestClient implements AutoCloseable {
         private String visitorId = Authentication.ANONYMOUS_USER_ID;
         private Mono<OrgMember> currentOrgMember = Mono.empty();
         private CommonConfig querySizeLimits;
+        private final Map<String, Object> properties = new LinkedHashMap<>();
 
         private Builder() {
             singletons.put(beanName(CookieHelper.class), new CookieHelper(new CommonConfig()));
@@ -191,7 +192,13 @@ public final class ContractTestClient implements AutoCloseable {
             return this;
         }
 
-        /** Adds the production {@link QueryExecuteHttpBodySizeFilter} with these limits (Spring {@code DataSize} text). */
+        /** An environment property of the context, set before it is refreshed; {@code @Value} and conditions read it. */
+        public Builder property(String name, String value) {
+            properties.put(name, value);
+            return this;
+        }
+
+        /** Adds the production {@link QueryExecuteHttpBodySizeFilter} with these limits (size setting text). */
         public Builder queryBodySizeFilter(String maxRequestSize, String maxResponseSize) {
             querySizeLimits = new CommonConfig();
             querySizeLimits.setMaxQueryRequestSize(maxRequestSize);
@@ -207,15 +214,19 @@ public final class ContractTestClient implements AutoCloseable {
             if (querySizeLimits != null) {
                 singleton(beanName(ConfigCenter.class), new ConfigCenterForTest());
                 singleton(beanName(CommonConfig.class), querySizeLimits);
+                properties.put(CLOUD_PROPERTY, Boolean.TRUE.toString());
+            }
+            if (!properties.isEmpty()) {
+                context.getEnvironment().getPropertySources().addFirst(new MapPropertySource(HARNESS_PROPERTY_SOURCE, Map.copyOf(properties)));
+            }
+            if (querySizeLimits != null) {
                 // registration evaluates the filter's condition, so the property must be set first
-                context.getEnvironment().getPropertySources()
-                        .addFirst(new MapPropertySource(HARNESS_PROPERTY_SOURCE, Map.of(CLOUD_PROPERTY, Boolean.TRUE.toString())));
                 context.register(QueryExecuteHttpBodySizeFilter.class);
             }
             singletons.forEach(context.getBeanFactory()::registerSingleton);
             context.registerBean(ErrorAttributes.class, DefaultErrorAttributes::new);
             context.registerBean(WebProperties.Resources.class, WebProperties.Resources::new);
-            context.registerBean(ServerProperties.class, ServerProperties::new);
+            context.registerBean(WebProperties.class, WebProperties::new);
             for (int i = 0; i < webFilters.size(); i++) {
                 WebFilter filter = webFilters.get(i);
                 context.registerBean("testWebFilter" + i, WebFilter.class, () -> filter);

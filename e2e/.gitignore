@@ -1,0 +1,9 @@
+node_modules/
+playwright-report/
+test-results/
+blob-report/
+playwright/.auth/
+.run.lock
+
+# Local probe evidence: specs, logs, screenshots; not part of the suite
+evidence/

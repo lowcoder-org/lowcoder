@@ -200,3 +200,59 @@ Usage: include "lowcoder.resources" (dict "service" .Values.apiService "root" .)
 {{- define "lowcoder.resources" -}}
 {{- toYaml (.service.resources | default .root.Values.resources) -}}
 {{- end }}
+
+{{/*
+Bytes of a size setting, written as api-service and node-service read it: bytes, or a number with
+k, m, g, t or p (binary units), optionally followed by b; case and spaces are ignored. A number
+without a unit must be whole.
+Usage: include "lowcoder.sizeBytes" (dict "name" "global.config.x" "value" .Values.global.config.x)
+*/}}
+{{- define "lowcoder.sizeBytes" -}}
+{{- $text := include "lowcoder.sizeText" .value | lower | nospace -}}
+{{- $message := printf "%s is not a size: %q. Write bytes, or a number with k, m or g, for example 20mb" .name $text -}}
+{{- if not (regexMatch "^([0-9]+|[0-9]+(\\.[0-9]+)?([kmgtp]b?|b))$" $text) -}}
+{{- fail $message -}}
+{{- end -}}
+{{- $bytes := regexFind "^[0-9.]+" $text | float64 -}}
+{{- $power := get (dict "k" 1 "m" 2 "g" 3 "t" 4 "p" 5) (regexFind "[kmgtp]" $text) | default 0 -}}
+{{- range until (int $power) -}}
+{{- $bytes = mulf $bytes 1024 -}}
+{{- end -}}
+{{- if lt (int64 $bytes) 1 -}}
+{{- fail $message -}}
+{{- end -}}
+{{- $bytes | int64 -}}
+{{- end }}
+
+{{/*
+A size setting as text. A number from a values file is a float, which would print as 6.291456e+07.
+*/}}
+{{- define "lowcoder.sizeText" -}}
+{{- if kindIs "float64" . -}}
+{{- int64 . -}}
+{{- else -}}
+{{- toString . -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+LOWCODER_MAX_REQUEST_SIZE of node-service: global.config.nodeServiceMaxRequestSize if set. Else
+derived from global.config.maxRequestSize, because api-service forwards a query to node-service as
+the request's parameters (a parameter can appear twice) plus the query and data source settings:
+twice that size plus 1 MB, and never below node-service's own default of 50 MB.
+Not covered, set the value for these: a query that spells one parameter in more than one spaced
+way ({{ "{{ a }}" }} and {{ "{{  a }}" }}) forwards more copies, and the query and data source settings
+may together exceed the 1 MB margin.
+*/}}
+{{- define "lowcoder.nodeService.maxRequestSize" -}}
+{{- if .Values.global.config.nodeServiceMaxRequestSize -}}
+{{- $own := .Values.global.config.nodeServiceMaxRequestSize -}}
+{{- $_ := include "lowcoder.sizeBytes" (dict "name" "global.config.nodeServiceMaxRequestSize" "value" $own) -}}
+{{- include "lowcoder.sizeText" $own -}}
+{{- else -}}
+{{- $api := include "lowcoder.sizeBytes" (dict "name" "global.config.maxRequestSize" "value" (.Values.global.config.maxRequestSize | default "20m")) | int64 -}}
+{{- $nodeDefault := mul 50 1024 1024 -}}
+{{- $margin := mul 1024 1024 -}}
+{{- max $nodeDefault (add (mul 2 $api) $margin) -}}
+{{- end -}}
+{{- end }}

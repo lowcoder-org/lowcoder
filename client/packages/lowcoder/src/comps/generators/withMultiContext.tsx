@@ -2,7 +2,6 @@ import _ from "lodash";
 import {
   Comp,
   CompAction,
-  CompActionTypes,
   CompParams,
   ConstructorToComp,
   ConstructorToNodeType,
@@ -198,13 +197,16 @@ export function withMultiContext<TCtor extends MultiCompConstructor>(VariantComp
         }
       } else {
         comp = super.reduce(action);
-        // When an inner comp under the template updates (e.g. RemoteCompReady) but the action path
+        // When a remote comp under the template finishes loading (RemoteCompReady) but the action path
         // is still rooted at COMP_KEY, mirror that change into every __map__ instance — same as
         // withParamsForMap, so list/grid rows (ContextContainer) materialize the loaded comp.
+        // Only this action is mirrored: setCompAction replaces the whole inner comp of an instance, so
+        // mirroring any other action rooted at COMP_KEY (an edit in the expanded view of a table, say)
+        // wipes the state the instance keeps for itself, such as the slot's open modal (#2219).
         if (
           isChildAction(action) &&
           action.path[0] === COMP_KEY &&
-          action.type !== CompActionTypes.UPDATE_NODES_V2
+          isCustomAction<RemoteCompReadyAction>(action, "RemoteCompReady")
         ) {
           const newMap = _.mapValues(comp.getMap(), (perKeyComp) => {
             return perKeyComp.reduce(

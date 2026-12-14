@@ -12,6 +12,37 @@ import UserApi from "@lowcoder-ee/api/userApi";
 import { messageInstance } from "components/GlobalInstances";
 import { isEditMode } from "../utils/globalSettings";
 
+const RESET_PASSWORD_ARGUMENTS_MISSING = "Reset password requires both old and new passwords";
+/** The message of a request that got no answer and brought no text of its own. */
+export const RESET_PASSWORD_REQUEST_FAILED = "The password could not be reset: the request failed";
+
+/**
+ * `utils.resetPassword`: resolves `true` when the password was changed. On a missing argument, a refusal or a request that
+ * got no answer it shows the message and rejects with it, so the caller can tell.
+ */
+async function resetPassword(oldPassword: unknown, newPassword: unknown): Promise<true> {
+  try {
+    if (!oldPassword || !newPassword) {
+      throw new Error(RESET_PASSWORD_ARGUMENTS_MISSING);
+    }
+    const response: any = await UserApi.updatePassword({
+      oldPassword: oldPassword as string,
+      newPassword: newPassword as string,
+    });
+    // for a request without an answer the API layer resolves with the error itself, which has no `data`
+    if (!response?.data) {
+      throw new Error(response?.message || RESET_PASSWORD_REQUEST_FAILED);
+    }
+    if (!response.data.success) {
+      throw new Error(response.data.message);
+    }
+    return true;
+  } catch (e: any) {
+    messageInstance.error(e.message);
+    throw e;
+  }
+}
+
 const UtilsCompBase = simpleMultiComp({});
 export let UtilsComp = withExposingConfigs(UtilsCompBase, []);
 
@@ -143,24 +174,6 @@ UtilsComp = withMethodExposing(UtilsComp, [
         { name: "newPassword", type: "string" },
       ],
     },
-    execute: async (comp, params) => {
-      const oldPassword = params?.[0];
-      const newPassword = params?.[1];
-      try {
-        if (Boolean(oldPassword) && Boolean(newPassword)) {
-          const response = await UserApi.updatePassword({
-            oldPassword: oldPassword as string,
-            newPassword: newPassword as string,
-          });
-          if (!response.data.success) {
-            throw (new Error(response.data.message));
-          }
-        } else {
-          throw(new Error('Reset password requires both old and new passwords'))
-        }
-      } catch(e: any) {
-        messageInstance.error(e.message)
-      }
-    },
+    execute: (comp, params) => resetPassword(params?.[0], params?.[1]),
   }
 ]);

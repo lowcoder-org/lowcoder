@@ -5,8 +5,10 @@ import {
   CompActionTypes,
   customAction,
   isMyCustomAction,
+  FetchInfo,
   fromRecord,
   Node,
+  RecordNode,
   WrapNode,
   CompParams,
   DispatchType,
@@ -23,7 +25,8 @@ import { API_STATUS_CODES } from "constants/apiConstants";
 import { AppTypeEnum } from "constants/applicationConstants";
 import { GreyTextColor } from "constants/style";
 import { ScrollBar, Section, sectionNames } from "lowcoder-design";
-import { ReactNode, useEffect, useMemo } from "react";
+import log from "loglevel";
+import { ReactNode, useContext, useEffect, useMemo } from "react";
 import styled from "styled-components";
 import {
   ExternalEditorContext,
@@ -33,12 +36,36 @@ import { setFieldsNoTypeCheck } from "util/objectUtils";
 import { wrapWithPromiseHandling } from "util/promiseUtils";
 import ModuleInputComp from "./moduleInputComp";
 import { MethodConfigInfo, withMethodExposing } from "comps/generators/withMethodExposing";
-import { eventHandlerControl } from "comps/controls/eventHandlerControl";
+import { EventConfigType, eventHandlerControl } from "comps/controls/eventHandlerControl";
 import { hiddenPropertyView, showDataLoadingIndicatorsPropertyView } from "comps/utils/propertyUtils";
 import { ModuleLoading } from "components/ModuleLoading";
 import { trans } from "i18n";
 import { ParamsConfig, ParamType } from "comps/controls/actionSelector/executeCompTypes";
 import { BoolControl } from "comps/controls/boolControl";
+
+const MODULE_PRELOAD_FAILED_MESSAGE = "the module could not be loaded, module app:";
+/**
+ * The saved name of the handlers of the built-in "Module loaded" event. It starts with `_`, which the editor does not
+ * allow in a name (`comps/utils/rename.tsx`, `checkName`), so no module event created there can share it. A saved or
+ * imported module definition is not checked: an event of this name in one fires the same handlers.
+ */
+export const MODULE_LOADED_EVENT_NAME = "_moduleLoaded";
+export const MODULE_LOADED_HANDLER_FAILED_MESSAGE = "a handler of the module loaded event failed, module app:";
+
+/** The built-in event every module instance offers besides the events of its module. */
+export const moduleLoadedEvent: EventConfigType = {
+  label: trans("module.loadedEvent"),
+  value: MODULE_LOADED_EVENT_NAME,
+  description: trans("module.loadedEventDesc"),
+};
+
+/** Whether the "Module loaded" event of the definition of `appId` is due: it is ready, current and has not fired. */
+export function shouldFireLoadedEvent(
+  state: { isReady: boolean; loadedAppId: string; loadedEventFired: boolean },
+  appId: string
+): boolean {
+  return state.isReady && appId === state.loadedAppId && !state.loadedEventFired;
+}
 
 const Wrapper = styled.div`
   height: 100%;
@@ -64,6 +91,8 @@ type InitAction = {
 type DSLType = any;
 type UpdateDslAction = {
   type: "updateDsl";
+  /** The module app the definition belongs to. */
+  appId: string;
   dsl: DSLType;
   moduleDsl: Record<string, DSLType>;
 };
@@ -71,6 +100,20 @@ type UpdateDslAction = {
 export type ModuleReadyAction = {
   type: "moduleReady";
   comp: RootComp;
+  /** The module app the definition was loaded for. */
+  appId: string;
+};
+
+type SettleModuleOutputsAction = {
+  type: "settleModuleOutputs";
+  /** The module app whose definition became ready. */
+  appId: string;
+};
+
+type ModuleLoadedAction = {
+  type: "moduleLoaded";
+  /** The module app whose definition became ready. */
+  appId: string;
 };
 
 type DelegatedAction = {
@@ -100,6 +143,8 @@ class ModuleTmpComp extends ModuleCompBase {
   readonly moduleDsl: DSLType | undefined;
   readonly isReady: boolean = false;
   readonly loadedAppId: string = "";
+  /** The "Module loaded" event of the current definition has fired; reset by `init`. */
+  readonly loadedEventFired: boolean = false;
   readonly error: string = "";
 
   private value: DataType | undefined;
@@ -114,13 +159,12 @@ class ModuleTmpComp extends ModuleCompBase {
       return null;
     }
     const inputPropertyView = this.children.inputs.getPropertyView();
-    const eventConfigs = this.getEventItems();
-    const eventsPropertyView = this.children.events.propertyView({ eventConfigs });
+    const eventsPropertyView = this.children.events.propertyView({ eventConfigs: this.getEventItems() });
     return (
       <>
         {inputPropertyView && <Section name={sectionNames.basic}>{inputPropertyView}</Section>}
         <Section name={sectionNames.interaction}>
-          {eventConfigs.length > 0 && eventsPropertyView}
+          {eventsPropertyView}
           {showDataLoadingIndicatorsPropertyView(this.children)}
         </Section>
         <Section name={sectionNames.layout}>
@@ -169,6 +213,14 @@ class ModuleTmpComp extends ModuleCompBase {
 
   isModuleLayoutComp() {
     return this.moduleRootComp !== null && !!this.moduleRootComp.children.ui.getModuleLayoutComp();
+  }
+
+  /**
+   * The module has an app, is not loaded yet and has not failed to load. Queries that use it wait meanwhile
+   * ({@link ModuleLoadingNode}). A module with no app, and one whose definition could not be loaded, do not hold them.
+   */
+  isLoadingModule() {
+    return this.children.appId.getView() !== "" && !this.isReady && this.children.error.getView() === "";
   }
 
   reduceModuleAction(action: CompAction<JSONValue>): this {
@@ -255,11 +307,12 @@ class ModuleTmpComp extends ModuleCompBase {
     return !!moduleDsl[appId];
   }
 
-  updateDSL(dsl: DSLType, moduleDsl?: DSLType) {
+  updateDSL(appId: string, dsl: DSLType, moduleDsl?: DSLType) {
     this.dispatch(
       customAction<UpdateDslAction>(
         {
           type: "updateDsl",
+          appId,
           dsl,
           moduleDsl,
         },
@@ -279,7 +332,7 @@ class ModuleTmpComp extends ModuleCompBase {
       const reduceContext = getReduceContext();
       const dsl = reduceContext.moduleDSL[appId];
       if (dsl) {
-        this.updateDSL(dsl);
+        this.updateDSL(appId, dsl);
       } else {
         ApplicationApi.getApplicationDetail({
           applicationId: appId,
@@ -296,24 +349,45 @@ class ModuleTmpComp extends ModuleCompBase {
             return;
           }
 
-          this.updateDSL(applicationDSL, moduleDSL);
+          this.updateDSL(appId, applicationDSL, moduleDSL);
         });
       }
-      return setFieldsNoTypeCheck(this, { loadedAppId: appId });
+      // another module app replaces a loaded one: the old module is not the one the queries wait for, so the instance is
+      // loading again until the definition of the new app is ready (a late response or preload of the previous app is ignored)
+      return setFieldsNoTypeCheck(this, { loadedAppId: appId, isReady: false, loadedEventFired: false });
     }
 
     // update dsl to init module root
     if (isMyCustomAction<UpdateDslAction>(action, "updateDsl")) {
       if (getReduceContext().disableUpdateState) return this;
-      const { dsl, moduleDsl } = action.value;
+      const { appId: definitionAppId, dsl, moduleDsl } = action.value;
+      // the definition of an app the instance no longer points to (a late response) is dropped
+      if (definitionAppId !== this.loadedAppId) {
+        return this;
+      }
       const moduleRootComp = new RootComp({
         dispatch: this.getModuleDispatchFn(this.dispatch),
         value: dsl,
       });
       moduleRootComp.setModuleRoot(true);
-      moduleRootComp.preload(`module-${this.loadedAppId}`).then((comp) => {
-        this.dispatch(customAction<ModuleReadyAction>({ type: "moduleReady", comp }, false));
-      });
+      moduleRootComp
+        .preload(`module-${definitionAppId}`)
+        .then((comp) => {
+          this.dispatch(customAction<ModuleReadyAction>({ type: "moduleReady", comp, appId: definitionAppId }, false));
+          // The handlers of "Module loaded" must see the module's methods and outputs. The host evaluates the ready
+          // module when the dispatch of `moduleReady` returns, but in that first evaluation the module's components
+          // only then take their default values, and outputs that read them follow in a second one. Hence two more
+          // actions: one that asks for that evaluation, then the event.
+          // Not covered: a chain of defaults (a default that reads another component's value, which is itself a
+          // default) advances one step per evaluation, so an output at its end can still be empty when the event fires.
+          this.dispatch(
+            customAction<SettleModuleOutputsAction>({ type: "settleModuleOutputs", appId: definitionAppId }, false)
+          );
+          this.dispatch(customAction<ModuleLoadedAction>({ type: "moduleLoaded", appId: definitionAppId }, false));
+        })
+        .catch((error) => {
+          log.error(MODULE_PRELOAD_FAILED_MESSAGE, definitionAppId, error);
+        });
 
       return setFieldsNoTypeCheck(this, { moduleDsl });
     }
@@ -321,6 +395,9 @@ class ModuleTmpComp extends ModuleCompBase {
     // module ready
     if (isMyCustomAction<ModuleReadyAction>(action, "moduleReady")) {
       if (getReduceContext().disableUpdateState) return this;
+      if (action.value.appId !== this.loadedAppId) {
+        return this;
+      }
       const moduleRootComp = action.value.comp;
       if (!moduleRootComp) {
         return this;
@@ -344,6 +421,26 @@ class ModuleTmpComp extends ModuleCompBase {
         };
       }
       return setFieldsNoTypeCheck(this, updateFields);
+    }
+
+    // settle outputs: a new instance, without cached nodes, makes the host evaluate once more
+    if (isMyCustomAction<SettleModuleOutputsAction>(action, "settleModuleOutputs")) {
+      if (getReduceContext().disableUpdateState) return this;
+      return action.value.appId === this.loadedAppId ? setFieldsNoTypeCheck(this, {}) : this;
+    }
+
+    // module loaded: run the handlers of the built-in event
+    if (isMyCustomAction<ModuleLoadedAction>(action, "moduleLoaded")) {
+      if (getReduceContext().disableUpdateState) return this;
+      const { appId: loadedDefinitionAppId } = action.value;
+      if (!shouldFireLoadedEvent(this, loadedDefinitionAppId)) {
+        return this;
+      }
+      const triggerEvent = this.children.events.getView() as unknown as (name: string) => Promise<unknown>;
+      triggerEvent(MODULE_LOADED_EVENT_NAME).catch((error) => {
+        log.error(MODULE_LOADED_HANDLER_FAILED_MESSAGE, loadedDefinitionAppId, error);
+      });
+      return setFieldsNoTypeCheck(this, { loadedEventFired: true });
     }
 
     // delegated module action
@@ -377,16 +474,15 @@ class ModuleTmpComp extends ModuleCompBase {
     return super.reduce(action);
   }
 
-  getEventItems() {
+  /** The module's own events (none before it has loaded), then the built-in one: a new handler takes the first. */
+  getEventItems(): EventConfigType[] {
     const moduleLayoutComp = this.moduleRootComp?.children.ui.getModuleLayoutComp();
-    if (moduleLayoutComp) {
-      return moduleLayoutComp.getEvents().map((i) => ({
-        label: i.children.name.getView(),
-        value: i.children.name.getView(),
-        description: i.children.description.getView(),
-      }));
-    }
-    return [];
+    const moduleEvents = (moduleLayoutComp?.getEvents() ?? []).map((i) => ({
+      label: i.children.name.getView(),
+      value: i.children.name.getView(),
+      description: i.children.description.getView(),
+    }));
+    return [...moduleEvents, moduleLoadedEvent];
   }
 
   getTriggerModuleEventAction(action: CompAction<any>) {
@@ -513,14 +609,22 @@ const ModuleCompWithView = withViewFn(ModuleTmpComp, (comp) => {
   const error = comp.children.error.getView();
   const scrollbars = comp.children.scrollbars.getView();
 
+  // Read the ENCLOSING context before this component's own Provider (below) replaces
+  // it, so a nested chat controller can reach the outermost, actually READ-checked host app id rather than this
+  // module's own (moduleComp.tsx's Provider overrides `applicationId` with `appId`, which may not itself be
+  // directly READ-checked for a viewer who only has READ on the host -- see ExternalEditorContext.ts).
+  const enclosingContext = useContext(ExternalEditorContext);
+  const hostApplicationId = enclosingContext.hostApplicationId ?? enclosingContext.applicationId;
+
   const moduleExternalState: ExternalEditorContextState = useMemo(
     () => ({
       readOnly: true,
       hideHeader: true,
       applicationId: appId,
+      hostApplicationId,
       appType: AppTypeEnum.Module,
     }),
-    [appId]
+    [appId, hostApplicationId]
   );
 
   useEffect(() => {
@@ -557,10 +661,26 @@ const ModuleCompWithExposingMethods = withMethodExposing(ModuleCompWithView, (co
 
 const emptyExposing = fromRecord({});
 
+/**
+ * What a module exposes while it is loading. It makes the queries that call the module or read its values wait: their
+ * `isDepReady` is false until the module has loaded. It does not delay manual runs, event handlers or bindings of
+ * components, and it reports no loading state (`isFetching` stays false).
+ */
+class ModuleLoadingNode extends RecordNode<Record<string, never>> {
+  override fetchInfo(): FetchInfo {
+    return { isFetching: false, ready: false };
+  }
+}
+
+const moduleLoadingNode = new ModuleLoadingNode({});
+
 export const ModuleComp = withExposingRaw(
   ModuleCompWithExposingMethods,
   (comp) => comp.getOutputDesc(),
   (comp) => {
+    if (comp.isLoadingModule()) {
+      return moduleLoadingNode;
+    }
     if (!comp.isModuleLayoutComp()) {
       return emptyExposing;
     }

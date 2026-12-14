@@ -10,6 +10,7 @@ import {
 import { parseOperation as parseOas3Operation } from "./parse/oas3";
 import { parseOperation as parseSwagger2Operation } from "./parse/swagger2";
 import _ from "lodash";
+import { SpecDownloadOutbound, specHttpResolver } from "./specDownload";
 // @ts-ignore
 import SwaggerClient from "swagger-client";
 import {
@@ -138,15 +139,18 @@ export async function authParamsConfig(spec: OpenAPI.Document): Promise<DataSour
   return configs;
 }
 
-export async function retrieveSpec(url: string) {
+/** `outbound`: headers for the files that are on the API's host (`specDownload.ts`); without an API URL none are sent. */
+export async function retrieveSpec(url: string, outbound?: { apiUrl?: string; headers: Record<string, string> }) {
   if (!url.startsWith("http") && !url.startsWith("https")) {
     throw badRequest(`Invalid spec url: ${url}`);
   }
-  const openApiDoc = await SwaggerParser.bundle(url, {
-    resolve: {
-      file: false,
-    },
-  });
+  const { apiUrl, headers = {} } = outbound ?? {};
+  const resolve: { file: false; apiHost?: ReturnType<typeof specHttpResolver> } = { file: false };
+  if (apiUrl && Object.keys(headers).length > 0) {
+    resolve.apiHost = specHttpResolver({ apiUrl, headers } as SpecDownloadOutbound);
+  }
+  // spread: the resolver under an own key is not in the library's option type
+  const openApiDoc = await SwaggerParser.bundle(url, { ...{ resolve } });
   const version = specVersion(openApiDoc);
   const [main] = version;
   if (main !== 2 && main !== 3) {

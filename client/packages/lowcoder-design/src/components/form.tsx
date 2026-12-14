@@ -178,7 +178,7 @@ export const FormNumberInputItem = (props: FormItemProps & InputNumberProps) => 
 };
 
 export const FormInputItem = (props: FormItemProps & InputProps) => {
-  const { labelWidth, initialValue, ...restProps } = props;
+  const { labelWidth, initialValue, extra, ...restProps } = props;
   return (
     <FormItemContain className={"taco-form-item-wrapper"}>
       {props.label && <FormItemLabel {...props} />}
@@ -186,6 +186,7 @@ export const FormInputItem = (props: FormItemProps & InputProps) => {
         name={props.name}
         rules={props.rules}
         initialValue={props.initialValue}
+        extra={extra}
         validateFirst={true}
         hasFeedback={true}
       >

@@ -27,6 +27,7 @@ import org.lowcoder.sdk.config.CommonConfig;
 import org.lowcoder.sdk.config.JsonViews;
 import org.lowcoder.sdk.constants.Authentication;
 import org.lowcoder.sdk.contract.CanonicalJson;
+import org.lowcoder.sdk.contract.ClientCodecs;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
 import org.lowcoder.sdk.models.QueryExecutionResult;
@@ -37,6 +38,7 @@ import org.springframework.beans.factory.UnsatisfiedDependencyException;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.codec.ServerCodecConfigurer;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -76,6 +78,10 @@ import static org.lowcoder.sdk.constants.GlobalContext.VISITOR_TOKEN;
  */
 class ContractTestClientTest {
 
+    private static final String REQUEST_SIZE_PROPERTY = "common.max-query-request-size";
+    private static final String RAISED_REQUEST_SIZE = "30m";
+    private static final int RAISED_REQUEST_BYTES = 30 * 1024 * 1024;
+
     private static final String HARNESS_URL = "/api/contract-harness";
     private static final String PAYLOAD_PATH = HARNESS_URL + "/payload";
     private static final String ECHO_PATH = HARNESS_URL + "/echo";
@@ -98,6 +104,7 @@ class ContractTestClientTest {
     private static final String FORWARDED_FOR_HEADER = "X-Forwarded-For";
     private static final String PLUGIN_INFO_CLASS = "org.lowcoder.api.framework.plugin.LowcoderPluginManager$PluginInfo";
     /** E9: what the production error handler writes for an unexpected exception. */
+    private static final String NOT_FOUND_BODY = "{\"code\":404,\"message\":\"Not Found\",\"success\":false}";
     private static final String SERVICE_BUSY_BODY = "{\"code\":5000,\"message\":\"Oops! Service is busy, please try again later.\",\"success\":false}";
 
     // ---- a test controller whose payloads show which mapper and which view the harness applies ----
@@ -249,7 +256,7 @@ class ContractTestClientTest {
             default -> chain.filter(exchange);
         };
         try (ContractTestClient client = ContractTestClient.builder().webFilter(failing).build()) {
-            CanonicalJson.assertEquivalent(SERVICE_BUSY_BODY, get(client.web(), UNKNOWN_PATH, HttpStatus.INTERNAL_SERVER_ERROR));
+            CanonicalJson.assertEquivalent(NOT_FOUND_BODY, get(client.web(), UNKNOWN_PATH, HttpStatus.NOT_FOUND));
             CanonicalJson.assertEquivalent(SERVICE_BUSY_BODY, get(client.web(), FAILING_FILTER_PATH, HttpStatus.INTERNAL_SERVER_ERROR));
             CanonicalJson.assertEquivalent("{\"code\":403,\"message\":\"Forbidden\",\"success\":false}",
                     get(client.web(), REJECTING_FILTER_PATH, HttpStatus.FORBIDDEN));
@@ -365,6 +372,15 @@ class ContractTestClientTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(COOKIE_HELPER_BEAN_NAME);
         try (ContractTestClient client = builder.build()) {
             assertThat(client.bean(CookieHelper.class)).isSameAs(mock);
+        }
+    }
+
+    @Test
+    void propertiesReachTheProductionBeans() {
+        try (ContractTestClient client = ContractTestClient.builder().property(REQUEST_SIZE_PROPERTY, RAISED_REQUEST_SIZE).build()) {
+            int limit = ClientCodecs.decoder(client.bean(ServerCodecConfigurer.class).getReaders()).getMaxInMemorySize();
+            System.out.println("[ContractTestClientTest] " + REQUEST_SIZE_PROPERTY + "=" + RAISED_REQUEST_SIZE + " -> maxInMemorySize " + limit);
+            assertThat(limit).isEqualTo(RAISED_REQUEST_BYTES);
         }
     }
 

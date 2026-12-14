@@ -12,14 +12,17 @@
 
 	<properties>
 		<revision>3.0.0</revision>
-		<java.version>17</java.version>
+		<java.version>25</java.version>
 		<maven.compiler.source>${java.version}</maven.compiler.source>
 		<maven.compiler.target>${java.version}</maven.compiler.target>
+		<!-- javac 23+ no longer runs annotation processors found on the class path unless asked to: Lombok, the Spring Boot
+		     configuration processor and the Querydsl processor are all discovered that way -->
+		<maven.compiler.proc>full</maven.compiler.proc>
 		<javadoc.disabled>true</javadoc.disabled>
 		<deploy.disabled>true</deploy.disabled>
 		<source.disabled>true</source.disabled>
 		<skipDockerBuild>true</skipDockerBuild>
-		<jacoco.version>0.8.14</jacoco.version>
+		<jacoco.version>0.8.16</jacoco.version>
 		<!-- declared so that the coverage gate's <skip>${jacoco.skip}</skip> (lowcoder-coverage-report) reads false by
 		     default; -Djacoco.skip=true still skips both JaCoCo and the gate -->
 		<jacoco.skip>false</jacoco.skip>
@@ -84,14 +87,35 @@
 	<build>
 		<plugins>
 			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-enforcer-plugin</artifactId>
+				<version>3.7.0</version>
+				<executions>
+					<execution>
+						<id>require-jdk-25</id>
+						<phase>validate</phase>
+						<goals>
+							<goal>enforce</goal>
+						</goals>
+						<configuration>
+							<rules>
+								<requireJavaVersion>
+									<version>[25,)</version>
+								</requireJavaVersion>
+							</rules>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+			<plugin>
 				<groupId>org.codehaus.mojo</groupId>
 				<artifactId>license-maven-plugin</artifactId>
-				<version>2.4.0</version>
+				<version>2.9.0</version>
 			</plugin>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-dependency-plugin</artifactId>
-				<version>3.6.1</version>
+				<version>3.11.0</version>
 			</plugin>
 			<!-- Code coverage of every module (docs/API_PAYLOAD_TEST_TASKS.md, T11.1): one agent for the unit tests
 			     (target/jacoco.exec, surefire) and one for the integration tests (target/jacoco-it.exec, failsafe), and a
@@ -138,10 +162,9 @@
 				<plugin>
 					<groupId>org.apache.maven.plugins</groupId>
 					<artifactId>maven-compiler-plugin</artifactId>
-					<version>3.13.0</version>
+					<version>3.16.0</version>
 					<configuration>
-						<source>${java.version}</source>
-						<target>${java.version}</target>
+						<release>${java.version}</release>
 						<compilerArgs>
 							<arg>-parameters</arg>
 						</compilerArgs>
@@ -150,7 +173,7 @@
 
 				<plugin>
 					<artifactId>maven-assembly-plugin</artifactId>
-					<version>3.6.0</version>
+					<version>3.8.0</version>
 					<configuration>
 						<descriptors>
 							<descriptor>src/assembly/bin.xml</descriptor>

@@ -35,6 +35,7 @@ With the help of the file upload component, you can now gather the data that you
 
 {% hint style="info" %}
 Binary files are represented in the Browser as base64 encoding. However, after the transport to the S3 Bucket, they will be available as binary files.
+With the Base64 data type, data that is not valid base64 is refused. A data URL (`data:image/png;base64,...`) is accepted and its prefix removed.
 {% endhint %}
 
 From the possible actions of the S3 Datasource Plugin you can choose "Upload file" and fill in the settings.&#x20;
@@ -55,6 +56,8 @@ Choose "List Buckets" to get a JSON List of your S3 Buckets.
   }
 ]
 ```
+
+Every file action (list, read, upload and delete files) needs a bucket name; without one the query fails with "Bucket is required".
 
 With the name of the Bucket you can now request a list of all Files.
 
@@ -79,6 +82,16 @@ With the name of the Bucket you can now request a list of all Files.
   }
 ]
 ```
+
+The `url` of a file is the endpoint, the bucket and the file name, percent-encoded like the request the plugin sends: a name with a space, a non-ASCII or a reserved character (`?`, `#`, `%`) gives a valid URL.
+
+With a delimiter (for example `/`), the folders follow the files as entries of their own:
+
+```json
+{ "name": "photos/", "isFolder": true }
+```
+
+A folder entry has no size, date or URL. Skip entries with `isFolder` when you handle the files.
 
 ### Read / use Files
 

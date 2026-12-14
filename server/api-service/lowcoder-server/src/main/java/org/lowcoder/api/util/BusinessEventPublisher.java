@@ -42,6 +42,7 @@ import org.lowcoder.infra.event.groupmember.GroupMemberAddEvent;
 import org.lowcoder.infra.event.groupmember.GroupMemberLeaveEvent;
 import org.lowcoder.infra.event.groupmember.GroupMemberRemoveEvent;
 import org.lowcoder.infra.event.groupmember.GroupMemberRoleUpdateEvent;
+import org.lowcoder.infra.util.LogUtils;
 import org.lowcoder.infra.event.user.UserLoginEvent;
 import org.lowcoder.infra.event.user.UserLogoutEvent;
 import org.lowcoder.infra.util.TupleUtils;
@@ -64,6 +65,10 @@ import static org.lowcoder.domain.permission.model.ResourceHolder.USER;
 @RequiredArgsConstructor
 @Component
 public class BusinessEventPublisher {
+
+    /** Detail keys of the event of an application moved between bundles: the object ids of the bundles it left and entered. */
+    public static final String FROM_BUNDLE_ID_DETAIL = "fromBundleId";
+    public static final String TO_BUNDLE_ID_DETAIL = "toBundleId";
 
     private final ApplicationEventPublisher applicationEventPublisher;
     private final SessionUserService sessionUserService;
@@ -101,16 +106,22 @@ public class BusinessEventPublisher {
                 })
                 .then()
                 .onErrorResume(throwable -> {
-                    log.error("publishFolderCommonEvent error.{}, {}, {}", folderId, folderName, eventType, throwable);
+                    log.error("publishFolderCommonEvent error.{}, {}, {}", LogUtils.neutralize(folderId), LogUtils.neutralize(folderName), eventType, throwable);
                     return Mono.empty();
                 });
     }
 
+    /**
+     * Publishes the application event of {@code eventType} for the application named by {@code applicationId}: an object
+     * id, a gid or a slug ({@code findByIdWithoutDsl}). The event carries the application's object id (BF-136: it carried
+     * the key as given, and the detail lookup by that key, which takes an object id or a gid only, failed for a slug, so
+     * the recycle and restore events of an application addressed by its slug were dropped).
+     */
     public Mono<Void> publishApplicationCommonEvent(ApplicationView originalApplicationView, String applicationId, @Nullable String folderIdFrom, @Nullable String folderId, EventType eventType) {
         return applicationService.findByIdWithoutDsl(applicationId)
                 .map(application -> {
                     ApplicationInfoView applicationInfoView = ApplicationInfoView.builder()
-                            .applicationId(applicationId)
+                            .applicationId(application.getId())
                             .name(application.getName())
                             .folderId(folderId)
                             .folderIdFrom(folderIdFrom)
@@ -123,7 +134,41 @@ public class BusinessEventPublisher {
                 .flatMap(applicationView -> publishApplicationCommonEvent(originalApplicationView, applicationView, eventType));
     }
 
+    /**
+     * Publishes the {@code APPLICATION_MOVE} event of an application moved from one bundle to another: the event of the
+     * application (its object id, gid and name, no folder keys) with the two bundles' object ids in its details under
+     * {@code fromBundleId} and {@code toBundleId}. A blank bundle id (a move out of or into no bundle) is left out. An
+     * event never fails the request, so a failed lookup is logged and the event is skipped.
+     */
+    public Mono<Void> publishApplicationMoveBetweenBundlesEvent(String applicationId, @Nullable String fromBundleId, @Nullable String toBundleId) {
+        Map<String, String> bundleDetails = new LinkedHashMap<>();
+        if (StringUtils.isNotBlank(fromBundleId)) {
+            bundleDetails.put(FROM_BUNDLE_ID_DETAIL, fromBundleId);
+        }
+        if (StringUtils.isNotBlank(toBundleId)) {
+            bundleDetails.put(TO_BUNDLE_ID_DETAIL, toBundleId);
+        }
+        return applicationService.findByIdWithoutDsl(applicationId)
+                .map(application -> ApplicationView.builder()
+                        .applicationInfoView(ApplicationInfoView.builder()
+                                .applicationId(application.getId())
+                                .applicationGid(application.getGid())
+                                .name(application.getName())
+                                .build())
+                        .build())
+                .flatMap(applicationView -> publishApplicationCommonEvent(null, applicationView, EventType.APPLICATION_MOVE, bundleDetails))
+                .onErrorResume(throwable -> {
+                    log.error("publishApplicationMoveBetweenBundlesEvent error. {}, {}, {}", LogUtils.neutralize(applicationId), LogUtils.neutralize(fromBundleId), LogUtils.neutralize(toBundleId), throwable);
+                    return Mono.empty();
+                });
+    }
+
     public Mono<Void> publishApplicationCommonEvent(ApplicationView originalApplicationView, ApplicationView applicationView, EventType eventType) {
+        return publishApplicationCommonEvent(originalApplicationView, applicationView, eventType, Map.of());
+    }
+
+    private Mono<Void> publishApplicationCommonEvent(ApplicationView originalApplicationView, ApplicationView applicationView, EventType eventType,
+            Map<String, String> extraDetails) {
         return sessionUserService.isAnonymousUser()
                 .flatMap(anonymous -> sessionUserService.getVisitorOrgMemberCache()
                         .onErrorReturn(new OrgMember(null, null, null, null, 0))
@@ -169,7 +214,7 @@ public class BusinessEventPublisher {
                             String title = tuple.getT3()[2];
                             ApplicationInfoView applicationInfoView = applicationView.getApplicationInfoView();
 
-                            ApplicationCommonEvent event = ApplicationCommonEvent.builder()
+                            ApplicationCommonEvent.ApplicationCommonEventBuilder<?, ?> eventBuilder = ApplicationCommonEvent.builder()
                                     .orgId(orgMember.getOrgId())
                                     .userId(orgMember.getUserId())
                                     .applicationId(applicationInfoView.getApplicationId())
@@ -190,19 +235,28 @@ public class BusinessEventPublisher {
                                     .oldFolderId(optionalFrom.map(Folder::getId).orElse(null))
                                     .oldFolderName(optionalFrom.map(Folder::getName).orElse(null))
                                     .isAnonymous(anonymous)
-                                    .sessionHash(Hashing.sha512().hashString(token, StandardCharsets.UTF_8).toString())
-                                    .build();
+                                    .sessionHash(Hashing.sha512().hashString(token, StandardCharsets.UTF_8).toString());
+                            extraDetails.forEach(eventBuilder::detail);
+                            ApplicationCommonEvent event = eventBuilder.build();
 
                             event.populateDetails(contextView);
                             applicationEventPublisher.publishEvent(event);
                             return Mono.empty();
                         })).then()  // **Ensures Mono<Void> return type**
                         .onErrorResume(throwable -> {
-                            log.error("publishApplicationCommonEvent error. {}, {}", applicationView, eventType, throwable);
+                            log.error("publishApplicationCommonEvent error. {}, {}", applicationIdOf(applicationView), eventType, throwable);
                             return Mono.empty();
                         }));
     }
 
+
+    /** The id of the application of {@code applicationView} for a log line; the view itself has no readable text form. */
+    private static String applicationIdOf(@Nullable ApplicationView applicationView) {
+        if (applicationView == null || applicationView.getApplicationInfoView() == null) {
+            return "null";
+        }
+        return LogUtils.neutralize(applicationView.getApplicationInfoView().getApplicationId());
+    }
 
     public Mono<Void> publishApplicationPermissionEvent(String applicationId, Set<String> userIds, Set<String> groupIds, String permissionId, String role) {
         return sessionUserService.isAnonymousUser()
@@ -242,7 +296,7 @@ public class BusinessEventPublisher {
                             }).then();  // **Fix: Ensures Mono<Void> is returned**
                         }))
                 .onErrorResume(throwable -> {
-                    log.error("publishApplicationPermissionEvent error. {}, {}, {}", applicationId, permissionId, role, throwable);
+                    log.error("publishApplicationPermissionEvent error. {}, {}, {}", LogUtils.neutralize(applicationId), LogUtils.neutralize(permissionId), LogUtils.neutralize(role), throwable);
                     return Mono.empty();
                 });
     }
@@ -289,7 +343,7 @@ public class BusinessEventPublisher {
                             });
                 })
                 .onErrorResume(throwable -> {
-                    log.error("publishApplicationSharingEvent error. {}, {}", applicationId, shareType, throwable);
+                    log.error("publishApplicationSharingEvent error. {}, {}", LogUtils.neutralize(applicationId), LogUtils.neutralize(shareType), throwable);
                     return Mono.empty();
                 });
     }
@@ -445,17 +499,6 @@ public class BusinessEventPublisher {
                                 return Mono.empty();
                             });
                 });
-    }
-
-    public Mono<Void> publishBundleCommonEvent(String bundleId, @Nullable String folderIdFrom, @Nullable String folderIdTo, EventType eventType) {
-        return applicationService.findByIdWithoutDsl(bundleId)
-                .map(application -> BundleInfoView.builder()
-                        .bundleId(bundleId)
-                        .name(application.getName())
-                        .folderId(folderIdTo)
-                        .folderIdFrom(folderIdFrom)
-                        .build())
-                .flatMap(bundleInfoView -> publishBundleCommonEvent(bundleInfoView, eventType));
     }
 
     public Mono<Void> publishUserLoginEvent(String source) {

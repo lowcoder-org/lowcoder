@@ -18,7 +18,7 @@ package org.lowcoder.plugin.redis;
 
 import jakarta.annotation.Nonnull;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.commons.lang.StringUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.ArrayUtils;
 import org.lowcoder.plugin.redis.commands.RedisCommand;
 import org.lowcoder.plugin.redis.model.RedisDatasourceConfig;
@@ -41,6 +41,7 @@ import redis.clients.jedis.JedisPool;
 import redis.clients.jedis.JedisPoolConfig;
 import redis.clients.jedis.Protocol;
 import redis.clients.jedis.Protocol.Command;
+import redis.clients.jedis.exceptions.InvalidURIException;
 import redis.clients.jedis.exceptions.JedisException;
 import redis.clients.jedis.util.SafeEncoder;
 
@@ -67,6 +68,10 @@ public class RedisPlugin extends Plugin {
     public static final int DEFAULT_QUERY_TIMEOUT_SECONDS = 8;
     private static final String CMD_KEY = "cmd";
     private static final String ARGS_KEY = "args";
+    private static final String COMMAND_EMPTY_KEY = "COMMAND_EMPTY";
+    private static final String INVALID_REDIS_REQUEST_KEY = "INVALID_REDIS_REQUEST";
+    /** The reason given for a URI that Jedis refuses as incomplete; Jedis's own message quotes the whole URI, user info included. */
+    private static final String INCOMPLETE_URI_REASON = "the URI needs a host and a port";
 
     public RedisPlugin(PluginWrapper wrapper) {
         super(wrapper);
@@ -88,7 +93,15 @@ public class RedisPlugin extends Plugin {
                     })
                     .subscribeOn(scheduler)
                     .onErrorMap(t -> {
-                        if (t instanceof ArrayIndexOutOfBoundsException && connectionConfig.isUsingUri()) {
+                        // the message of Jedis's InvalidURIException quotes the whole URI (user name and password): neither it nor
+                        // the exception, as a cause, is kept
+                        if (t instanceof InvalidURIException) {
+                            return new PluginException(REDIS_URL_ERROR, "REDIS_URL_ERROR", INCOMPLETE_URI_REASON);
+                        }
+                        // Jedis refuses a user name without a password with an IllegalArgumentException (before Jedis 8, with an
+                        // ArrayIndexOutOfBoundsException); the exact class excludes its subclass NumberFormatException (a bad port).
+                        if (connectionConfig.isUsingUri()
+                                && (t instanceof ArrayIndexOutOfBoundsException || t.getClass() == IllegalArgumentException.class)) {
                             return new PluginException(REDIS_URL_ERROR, "REDIS_URL_ERROR", t.getMessage());
                         }
                         return t;
@@ -106,8 +119,8 @@ public class RedisPlugin extends Plugin {
             poolConfig.setTestOnBorrow(true);
             poolConfig.setTestOnReturn(true);
             poolConfig.setTestWhileIdle(true);
-            poolConfig.setMinEvictableIdleTimeMillis(Duration.ofSeconds(JEDIS_POOL_MIN_EVICTABLE_IDLE_MILLIS).toMillis());
-            poolConfig.setTimeBetweenEvictionRunsMillis(Duration.ofSeconds(JEDIS_POOL_TIME_BETWEEN_EVICTION_RUNS_MILLIS).toMillis());
+            poolConfig.setMinEvictableIdleDuration(Duration.ofSeconds(JEDIS_POOL_MIN_EVICTABLE_IDLE_MILLIS));
+            poolConfig.setTimeBetweenEvictionRuns(Duration.ofSeconds(JEDIS_POOL_TIME_BETWEEN_EVICTION_RUNS_MILLIS));
             poolConfig.setBlockWhenExhausted(false);
             return poolConfig;
         }
@@ -186,7 +199,7 @@ public class RedisPlugin extends Plugin {
                 String rawCommandString = getValueSafelyFromFormData(queryConfig, RAW_COMMAND, String.class);
                 String renderedCommandString = renderMustacheStringWithoutRemoveSurroundedPar(rawCommandString, requestParams);
                 Map<String, Object> cmdAndArgs = getCommandAndArgs(renderedCommandString.trim());
-                protocolCommand = Protocol.Command.valueOf((String) cmdAndArgs.get(CMD_KEY));
+                protocolCommand = rawProtocolCommand((String) cmdAndArgs.get(CMD_KEY));
                 args = (String[]) cmdAndArgs.get(ARGS_KEY);
             } else {
                 RedisCommand redisCommand = convertRedisFormInputToRedisCommand(queryConfig);
@@ -196,7 +209,7 @@ public class RedisPlugin extends Plugin {
             }
 
             if (isNull(protocolCommand)) {
-                throw new PluginException(QUERY_ARGUMENT_ERROR, "COMMAND_EMPTY");
+                throw new PluginException(QUERY_ARGUMENT_ERROR, COMMAND_EMPTY_KEY);
             }
 
             return RedisQueryExecutionContext.builder()
@@ -247,10 +260,11 @@ public class RedisPlugin extends Plugin {
             List<String> args = new ArrayList<>();
             while (matcher.find()) {
                 if (!cmdAndArgs.containsKey(CMD_KEY)) {
-                    cmdAndArgs.put(CMD_KEY, matcher.group().toUpperCase());
+                    cmdAndArgs.put(CMD_KEY, matcher.group().toUpperCase(Locale.ROOT)); // BF-122: not the default locale
                 } else {
                     String arg = matcher.group();
-                    if (arg.startsWith("\"") && arg.endsWith("\"")) {
+                    // a lone quote both starts and ends with a quote, but encloses nothing
+                    if (arg.length() > 1 && arg.startsWith("\"") && arg.endsWith("\"")) {
                         arg = arg.substring(1, arg.length() - 1);
                     }
                     args.add(arg);
@@ -262,6 +276,25 @@ public class RedisPlugin extends Plugin {
             }
 
             return cmdAndArgs;
+        }
+
+        /**
+         * The protocol command a raw query names (BF-121: a blank command failed with the NullPointerException and an unknown
+         * one with the IllegalArgumentException of {@code Protocol.Command.valueOf}). {@code null}, which
+         * {@link #getCommandAndArgs} leaves for a blank query, is QUERY_ARGUMENT_ERROR / COMMAND_EMPTY; a word that is no
+         * Jedis protocol command is QUERY_ARGUMENT_ERROR / INVALID_REDIS_REQUEST naming it, as the form's dispatch does.
+         * Limits: the word is checked against Jedis' {@link Protocol.Command} only; whether the server knows or allows the
+         * command is decided when it runs.
+         */
+        static Protocol.Command rawProtocolCommand(String command) {
+            if (command == null) {
+                throw new PluginException(QUERY_ARGUMENT_ERROR, COMMAND_EMPTY_KEY);
+            }
+            try {
+                return Protocol.Command.valueOf(command);
+            } catch (IllegalArgumentException e) {
+                throw new PluginException(QUERY_ARGUMENT_ERROR, INVALID_REDIS_REQUEST_KEY, command);
+            }
         }
 
         // This will be updated as we encounter different outputs.

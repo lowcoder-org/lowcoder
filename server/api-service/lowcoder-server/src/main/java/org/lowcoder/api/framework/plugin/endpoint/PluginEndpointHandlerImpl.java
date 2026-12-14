@@ -20,6 +20,7 @@ import java.util.List;
 import org.aopalliance.intercept.MethodInvocation;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.lowcoder.api.framework.plugin.data.PluginServerRequest;
@@ -42,7 +43,7 @@ import org.springframework.core.ResolvableType;
 import org.springframework.http.ResponseCookie;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationResult;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
 import org.springframework.security.core.context.SecurityContext;
@@ -137,7 +138,7 @@ public class PluginEndpointHandlerImpl implements PluginEndpointHandler
 		{
 			if (handler.isAnnotationPresent(EndpointExtension.class))
 			{
-				log.debug("Not registering plugin endpoint method: {} -> {}! Handler method must be defined as: public EndpointResponse methodName(EndpointRequest request)", endpoint.getClass().getSimpleName(), handler.getName(), handler.getName());
+				log.debug("Not registering plugin endpoint method: {} -> {}! Handler method must be defined as: public EndpointResponse methodName(EndpointRequest request)", endpoint.getClass().getSimpleName(), handler.getName());
 			}
 			return;
 		}
@@ -156,14 +157,14 @@ public class PluginEndpointHandlerImpl implements PluginEndpointHandler
 		log.info("Running plugin endpoint method {}\nRequest: {}", handler.getName(), request);
 
 		Mono<Authentication> monoAuthentication = ReactiveSecurityContextHolder.getContext().map(SecurityContext::getAuthentication).cache();
-		Mono<AuthorizationDecision> decisionMono = monoAuthentication.flatMap(authentication -> {
+		Mono<AuthorizationResult> decisionMono = monoAuthentication.flatMap(authentication -> {
 			MethodInvocation methodInvocation = null;
 			try {
 				methodInvocation = getMethodInvocation(endpointMeta, authentication);
 			} catch (NoSuchMethodException e) {
 				return Mono.error(new RuntimeException(e));
 			}
-			return pluginAuthorizationManager.check(monoAuthentication, methodInvocation);
+			return pluginAuthorizationManager.authorize(monoAuthentication, methodInvocation);
 		});
 
 		return decisionMono.flatMap(authorizationDecision -> {
@@ -314,7 +315,7 @@ public class PluginEndpointHandlerImpl implements PluginEndpointHandler
 
 	private String pluginEndpointUri(String basePath, String uri)
 	{
-		return StringUtils.join(basePath, StringUtils.prependIfMissing(uri, "/"));
+		return StringUtils.join(basePath, Strings.CS.prependIfMissing(uri, "/"));
 	}
 	
 

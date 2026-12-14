@@ -6,11 +6,17 @@ import {
   SandBoxOption,
 } from "./evalScript";
 
+const REMOTE_URL = "https://example.com/";
+
 test("evalFunc", () => {
+  // the page's own fetch is replaced, so that no request leaves the test
+  const pageFetch = jest.spyOn(window, "fetch").mockResolvedValue({} as Response);
   expect(() => evalFunc("return fetch();", {})).not.toThrow();
   expect(() =>
-    evalFunc("return fetch('https://example.com/');", {}, undefined, { disableLimit: true })
+    evalFunc(`return fetch('${REMOTE_URL}');`, {}, undefined, { disableLimit: true })
   ).not.toThrow();
+  expect(pageFetch).toHaveBeenCalledWith(REMOTE_URL);
+  pageFetch.mockRestore();
   expect(() =>
     evalFunc("setTimeout(() => {});", {}, undefined, { disableLimit: true })
   ).not.toThrow();

@@ -40,6 +40,17 @@ global:
     nodeServiceSalt: "lowcoder.org"
     maxQueryTimeout: 120
     maxRequestSize: "20mb"
+    # Most bytes of large query bodies (1 MiB and more) api-service takes at once; a query that does not fit is answered
+    # 503 with Retry-After: 5. Not set: an eighth of the api-service heap, at least maxRequestSize. 0: no limit. A size
+    # below maxRequestSize stops api-service from starting. One budget per api-service pod.
+    #maxRequestBytesInFlight:
+    # Largest request node-service accepts (empty = twice maxRequestSize plus 1 MB, at least 50 MB).
+    # node-service holds a request in memory, so raise nodeService.resources with it.
+    # node-service never decodes more than 536,870,888 bytes of one request body into text: a larger body is
+    # read to its end, discarded and answered 413 (an encrypted query is about twice its JSON, so a query above
+    # about 256 MiB is refused whatever this value)
+    #nodeServiceMaxRequestSize:
+    maxQueryResponseSize: "20mb"
     snapshotRetentionTime: 30
     marketplacePrivateMode: true
   cookie:
@@ -157,6 +168,11 @@ apiService:
 
   # Container resources (falls back to the top-level `resources` when empty)
   resources: {}
+
+  # Heap ceiling of the api-service JVM in percent of the container's memory (1-100; the memory limit above, or the
+  # node's memory without one). Empty: the image's 50. A query upload needs several times its size in heap, so
+  # raise the memory limit with `global.config.maxRequestSize` rather than the percentage alone.
+  #heapPercentage: 50
 
 # Lowcoder backend node service
 #

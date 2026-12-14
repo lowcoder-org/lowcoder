@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.apache.commons.lang3.tuple.Pair;
 import org.lowcoder.api.authentication.dto.APIKeyRequest;
 import org.lowcoder.api.authentication.dto.AuthConfigRequest;
@@ -36,10 +37,12 @@ import org.lowcoder.domain.user.service.UserService;
 import org.lowcoder.sdk.auth.AbstractAuthConfig;
 import org.lowcoder.sdk.config.AuthProperties;
 import org.lowcoder.sdk.config.CommonConfig;
+import org.lowcoder.sdk.constants.AuthSourceConstants;
 import org.lowcoder.sdk.constants.WorkspaceMode;
 import org.lowcoder.sdk.exception.BizError;
 import org.lowcoder.sdk.exception.BizException;
 import org.lowcoder.sdk.models.HasIdAndAuditing;
+import org.lowcoder.infra.util.LogUtils;
 import org.lowcoder.sdk.util.CookieHelper;
 import org.lowcoder.sdk.util.EmailUtils;
 import org.springframework.security.core.context.ReactiveSecurityContextHolder;
@@ -53,6 +56,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
+import static org.lowcoder.sdk.auth.constants.AuthTypeConstants.GENERIC;
 import static org.lowcoder.sdk.exception.BizError.*;
 import static org.lowcoder.sdk.util.ExceptionUtils.deferredError;
 import static org.lowcoder.sdk.util.ExceptionUtils.ofError;
@@ -61,6 +65,11 @@ import static org.lowcoder.sdk.util.ExceptionUtils.ofError;
 @RequiredArgsConstructor
 @Slf4j
 public class AuthenticationApiServiceImpl implements AuthenticationApiService {
+
+    private static final String DUPLICATE_AUTH_CONFIG_ADDITION_KEY = "DUPLICATE_AUTH_CONFIG_ADDITION";
+    private static final int VISIBLE_TOKEN_CHARS = 6;
+    private static final int MIN_MASKED_LENGTH = 24;
+    private static final String TOKEN_MASK = "*************";
 
     private final OrgApiService orgApiService;
     private final OrganizationService organizationService;
@@ -94,7 +103,7 @@ public class AuthenticationApiServiceImpl implements AuthenticationApiService {
                     if (StringUtils.isNotBlank(authId)) {
                         return authenticationService.findAuthConfigByAuthId(context.getOrgId(), authId);
                     }
-                    log.warn("source is deprecated and will be removed in the future, please use authId instead. {}", source);
+                    log.warn("source is deprecated and will be removed in the future, please use authId instead. {}", LogUtils.neutralize(source));
                     return authenticationService.findAuthConfigBySource(context.getOrgId(), source);
                 })
                 .flatMap(findAuthConfig -> {
@@ -110,7 +119,7 @@ public class AuthenticationApiServiceImpl implements AuthenticationApiService {
                             String password = formContext.getPassword();
                             String superAdminEmail = commonConfig.getSuperAdmin().getUserName();
                             String superAdminPassword = commonConfig.getSuperAdmin().getPassword();
-                            if (StringUtils.equalsIgnoreCase(email, superAdminEmail) && StringUtils.equals(password, superAdminPassword)) {
+                            if (Strings.CI.equals(email, superAdminEmail) && Strings.CS.equals(password, superAdminPassword)) {
                                 // Allow superadmin login even if EMAIL provider is disabled
                                 return Mono.just(findAuthConfig);
                             }
@@ -160,19 +169,32 @@ public class AuthenticationApiServiceImpl implements AuthenticationApiService {
                     }
                     return Mono.empty();
                 })
-                // after login
-                .delayUntil(user -> onUserLogin(authUser.getOrgId(), user, authUser.getSource(), authUser.getGroupId()))
-                // process invite
+                // process invite: before the login joins the workspace the page names, so the invitation's own rules (its creator is
+                // still a member, the workspace limits) decide the join and a visitor who joins through it is not answered
+                // ALREADY_IN_ORGANIZATION
                 .delayUntil(__ -> {
                     if (StringUtils.isBlank(invitationId)) {
                         return Mono.empty();
                     }
                     return invitationApiService.inviteUser(invitationId);
                 })
+                // after login
+                .delayUntil(user -> onUserLogin(authUser.getOrgId(), user, authUser.getSource(), authUser.getGroupId()))
                 // publish event
                 .then(businessEventPublisher.publishUserLoginEvent(authUser.getSource()));
     }
 
+    /**
+     * Resolves the account for an authentication attempt, in order: (1) an existing connection of the same source
+     * and subject -- update it; (2) an account found by e-mail address not yet connected this way -- link it ONLY
+     * when {@link #linkByAddressOrRefuse} allows it, else refuse with no session opened; (3) register, or
+     * {@code USER_NOT_EXIST}.
+     * <p>
+     * Limits: a person who already has an e-mail account and signs in with a provider
+     * for the first time is refused here and must link the provider from their profile instead of being linked by
+     * address automatically; the same for a SCIM-provisioned placeholder that already had a prior account. Identities
+     * remain keyed by provider type plus subject for branch 1/{@code updateConnection}, unchanged by this phase.
+     */
     public Mono<User> updateOrCreateUser(AuthUser authUser, boolean linkExistingUser, boolean isSuperAdmin) {
 
         if(linkExistingUser) {
@@ -194,10 +216,9 @@ public class AuthenticationApiServiceImpl implements AuthenticationApiService {
                     }
 
                     //If the user connection is not found with login id, but the user is
-                    // found for the same id in some different connection, then just add a new connection to the user
+                    // found for the same id in some different connection, then only link it when it is safe to
                     if(findByAuthUserSecond.userExist()) {
-                        User user = findByAuthUserSecond.user();
-                        return userService.addNewConnectionAndReturnUser(user.getId(), authUser);
+                        return linkByAddressOrRefuse(authUser, findByAuthUserSecond.user(), isSuperAdmin);
                     }
 
                     if (authUser.getAuthContext().getAuthConfig().isEnableRegister()) {
@@ -205,6 +226,47 @@ public class AuthenticationApiServiceImpl implements AuthenticationApiService {
                     }
                     return Mono.error(new BizException(USER_NOT_EXIST, "USER_NOT_EXIST"));
                 });
+    }
+
+    /**
+     * An account found only by e-mail address (not by the same source/subject
+     * connection) is linked ONLY when that is safe, never merely because the address matches:
+     * <ul>
+     * <li>{@code isSuperAdmin}: the deployment-configured super-admin setup, unchanged;</li>
+     * <li>otherwise, only for a non-EMAIL source, an account with NO connections at all (a SCIM placeholder), AND an
+     * EXCLUSIVE raw membership of the provider's own workspace ({@code authUser.getOrgId()}) -- not merely "is a
+     * member of it among possibly others". A plain membership check is not enough: {@code
+     * UserController#createSCIMUserAndAddToOrg} lets an admin of ANY org pull an existing placeholder found by
+     * e-mail into their own org as a second raw membership regardless of its connection state, which would satisfy a
+     * looser check; requiring exactly one raw row defeats that, since the polluted placeholder then has two.</li>
+     * </ul>
+     * Every other match is refused, with no connection added and no account mutated: {@code USER_LOGIN_ID_EXIST} for
+     * an EMAIL-source (form) attempt, the answer of an existing login id; {@code ALREADY_BIND} for any other source.
+     * The raw memberships are read ONCE via {@link OrgMemberService#getRawOrgMemberships}, not {@code
+     * countAllActiveOrgs} (which is ENTERPRISE-mode-aware and collapses multiple real memberships down to one, so it
+     * would not catch a cross-org SCIM-pollution attack there) and not as two separate queries (which would reopen a
+     * race window against a concurrent {@code createSCIMUserAndAddToOrg} call between them).
+     */
+    private Mono<User> linkByAddressOrRefuse(AuthUser authUser, User found, boolean isSuperAdmin) {
+        if (isSuperAdmin) {
+            return userService.addNewConnectionAndReturnUser(found.getId(), authUser);
+        }
+        boolean isEmailSource = AuthSourceConstants.EMAIL.equals(authUser.getSource());
+        if (isEmailSource) {
+            return Mono.error(new BizException(USER_LOGIN_ID_EXIST, "USER_LOGIN_ID_EXIST"));
+        }
+        if (CollectionUtils.isEmpty(found.getConnections())) {
+            return orgMemberService.getRawOrgMemberships(found.getId())
+                    .flatMap(orgMembers -> {
+                        boolean isExclusiveMemberOfProviderOrg = orgMembers.size() == 1
+                                && orgMembers.get(0).getOrgId().equals(authUser.getOrgId());
+                        if (isExclusiveMemberOfProviderOrg) {
+                            return userService.addNewConnectionAndReturnUser(found.getId(), authUser);
+                        }
+                        return Mono.<User>error(new BizException(ALREADY_BIND, "ALREADY_BIND"));
+                    });
+        }
+        return Mono.error(new BizException(ALREADY_BIND, "ALREADY_BIND"));
     }
 
     protected Mono<FindByAuthUser> findByAuthUserSourceAndRawId(AuthUser authUser) {
@@ -309,17 +371,36 @@ public class AuthenticationApiServiceImpl implements AuthenticationApiService {
         return checkIfAdmin()
                 .then(sessionUserService.getVisitorOrgMemberCache())
                 .flatMap(orgMember -> organizationService.getById(orgMember.getOrgId()))
-                .doOnNext(organization -> {
+                .flatMap(organization -> {
                     if(authConfigRequest.getId().equals("EMAIL")) {
                         organization.setIsEmailDisabled(false);
-                    } else {
-                        boolean duplicateAuthType = addOrUpdateNewAuthConfig(organization, authConfigFactory.build(authConfigRequest, true));
-                        if (duplicateAuthType) {
-                            deferredError(DUPLICATE_AUTH_CONFIG_ADDITION, "DUPLICATE_AUTH_CONFIG_ADDITION");
-                        }
+                        return Mono.just(organization);
                     }
+                    AbstractAuthConfig newAuthConfig = authConfigFactory.build(authConfigRequest, true);
+                    if (authConfigRequest.isNewConfig() && hasAnotherConfigOfItsType(organization, newAuthConfig)) {
+                        return ofError(DUPLICATE_AUTH_CONFIG_ADDITION, DUPLICATE_AUTH_CONFIG_ADDITION_KEY);
+                    }
+                    addOrUpdateNewAuthConfig(organization, newAuthConfig);
+                    return Mono.just(organization);
                 })
                 .flatMap(organization -> organizationService.update(organization.getId(), organization));
+    }
+
+    /**
+     * Whether the organization already has an auth config of the type of {@code newAuthConfig}, which a new config may not
+     * add (BF-087: the error was built and dropped, so a second config of a type was added silently). The client offers
+     * each type once, except the generic OAuth type, of which an organization may have several, so that type is never a
+     * duplicate here.
+     * <p>
+     * Limits: only a new config (a request without an id) is checked, so an organization that already has two configs of
+     * one type can still update either; the type is compared, not the provider's issuer or client id.
+     */
+    private boolean hasAnotherConfigOfItsType(Organization organization, AbstractAuthConfig newAuthConfig) {
+        if (GENERIC.equals(newAuthConfig.getAuthType())) {
+            return false;
+        }
+        return organization.getAuthConfigs().stream()
+                .anyMatch(config -> Strings.CS.equals(config.getAuthType(), newAuthConfig.getAuthType()));
     }
 
     @Override
@@ -342,7 +423,7 @@ public class AuthenticationApiServiceImpl implements AuthenticationApiService {
     public Flux<FindAuthConfig> findAuthConfigs(boolean enableOnly) {
         return checkIfAdmin().
                 then(sessionUserService.getVisitorOrgMemberCache())
-                .flatMapMany(orgMember -> authenticationService.findAllAuthConfigs(orgMember.getOrgId(),false));
+                .flatMapMany(orgMember -> authenticationService.findAllAuthConfigs(orgMember.getOrgId(), enableOnly));
     }
 
     @Override
@@ -379,18 +460,31 @@ public class AuthenticationApiServiceImpl implements AuthenticationApiService {
                 .map(User::getApiKeysList)
                 .orElse(Collections.emptyList());
         apiKeys.removeIf(apiKey -> Objects.equals(apiKey.getId(), apiKeyId));
-        user.setApiKeysList(apiKeys);
+        user.replaceApiKeys(apiKeys);
     }
 
+    /**
+     * The visitor's API keys with their tokens masked, as copies (NEW-135): the visitor's own keys keep their
+     * tokens, so a later write of the same user object in one request cannot store a masked token. A token of
+     * {@code MIN_MASKED_LENGTH} or more characters shows its first and last six; a null or shorter token is answered
+     * as the mask alone, where it used to fail the listing (null, or under six characters) or show all of a token of
+     * six to twelve characters and twelve characters of a longer one. Limits: the write path still encrypts the
+     * caller's key objects in place ({@code User#beforeMongodbWrite}).
+     */
     @Override
     public Flux<APIKey> findAPIKeys() {
         return sessionUserService.getVisitor()
                 .flatMapIterable(user ->
                         new ArrayList<>(user.getApiKeysList())
                 )
-                .doOnNext(apiKey -> {
-                    apiKey.setToken(apiKey.getToken().substring(0, 6) + "*************" + apiKey.getToken().substring(apiKey.getToken().length() - 6));
-                });
+                .map(apiKey -> new APIKey(apiKey.getId(), apiKey.getName(), apiKey.getDescription(), masked(apiKey.getToken())));
+    }
+
+    private static String masked(String token) {
+        if (token == null || token.length() < MIN_MASKED_LENGTH) {
+            return TOKEN_MASK;
+        }
+        return token.substring(0, VISIBLE_TOKEN_CHARS) + TOKEN_MASK + token.substring(token.length() - VISIBLE_TOKEN_CHARS);
     }
 
     private Mono<Void> removeTokensByAuthId(String authId) {
@@ -440,14 +534,9 @@ public class AuthenticationApiServiceImpl implements AuthenticationApiService {
             Predicate<AbstractAuthConfig> authConfigPredicate = abstractAuthConfig -> Objects.equals(abstractAuthConfig.getId(), authId);
 
             if (delete) {
-                List<AbstractAuthConfig> abstractAuthConfigs = Optional.of(organization)
-                        .map(Organization::getAuthConfigs)
-                        .orElse(Collections.emptyList());
-
-                abstractAuthConfigs.removeIf(authConfigPredicate);
-
-                organization.getOrganizationDomain().setConfigs(abstractAuthConfigs);
-
+                // BF-089: getAuthConfigs is the domain's own list, or an empty one for an organization without a domain
+                // (which has nothing to delete); the domain used to be dereferenced, which threw for the latter
+                organization.getAuthConfigs().removeIf(authConfigPredicate);
             } else {
                 Optional.of(organization)
                         .map(Organization::getAuthConfigs)
@@ -463,7 +552,7 @@ public class AuthenticationApiServiceImpl implements AuthenticationApiService {
     /**
      * If the source of the newAuthConfig exists in the auth configs of the organization, update it. Otherwise, add it.
      */
-    private boolean addOrUpdateNewAuthConfig(Organization organization, AbstractAuthConfig newAuthConfig) {
+    private void addOrUpdateNewAuthConfig(Organization organization, AbstractAuthConfig newAuthConfig) {
         OrganizationDomain organizationDomain = organization.getOrganizationDomain();
         if (organizationDomain == null) {
             organizationDomain = new OrganizationDomain();
@@ -481,9 +570,6 @@ public class AuthenticationApiServiceImpl implements AuthenticationApiService {
         }
         authConfigMap.put(newAuthConfig.getId(), newAuthConfig);
         organizationDomain.setConfigs(new ArrayList<>(authConfigMap.values()));
-
-        return true;
-
     }
 
     // static inner class

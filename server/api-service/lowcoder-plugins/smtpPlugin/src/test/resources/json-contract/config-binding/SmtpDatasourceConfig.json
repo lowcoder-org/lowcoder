@@ -7,18 +7,20 @@
         "host" : "smtp.example.com",
         "port" : 587,
         "username" : "mailer@example.com",
-        "password" : "pw"
+        "password" : "pw",
+        "tlsMode" : "SSL_TLS"
       },
       "classes" : {
         "" : "org.lowcoder.plugins.SmtpDatasourceConfig",
         "/host" : "java.lang.String",
         "/port" : "java.lang.Integer",
         "/username" : "java.lang.String",
-        "/password" : "java.lang.String"
+        "/password" : "java.lang.String",
+        "/tlsMode" : "java.lang.String"
       },
-      "noView" : {"host":"smtp.example.com","port":587,"username":"mailer@example.com","password":"pw"},
-      "Public" : {"host":"smtp.example.com","port":587,"username":"mailer@example.com"},
-      "Internal" : {"host":"smtp.example.com","port":587,"username":"mailer@example.com","password":"pw"}
+      "noView" : {"host":"smtp.example.com","port":587,"username":"mailer@example.com","password":"pw","tlsMode":"SSL_TLS"},
+      "Public" : {"host":"smtp.example.com","port":587,"username":"mailer@example.com","tlsMode":"SSL_TLS"},
+      "Internal" : {"host":"smtp.example.com","port":587,"username":"mailer@example.com","password":"pw","tlsMode":"SSL_TLS"}
     },
     "scalarsAsStrings" : {
       "class" : "org.lowcoder.plugins.SmtpDatasourceConfig",
@@ -27,18 +29,20 @@
         "host" : "smtp.example.com",
         "port" : 465,
         "username" : null,
-        "password" : null
+        "password" : null,
+        "tlsMode" : null
       },
       "classes" : {
         "" : "org.lowcoder.plugins.SmtpDatasourceConfig",
         "/host" : "java.lang.String",
         "/port" : "java.lang.Integer",
         "/username" : "null",
-        "/password" : "null"
+        "/password" : "null",
+        "/tlsMode" : "null"
       },
-      "noView" : {"host":"smtp.example.com","port":465,"username":null,"password":null},
-      "Public" : {"host":"smtp.example.com","port":465,"username":null},
-      "Internal" : {"host":"smtp.example.com","port":465,"username":null,"password":null}
+      "noView" : {"host":"smtp.example.com","port":465,"username":null,"password":null,"tlsMode":null},
+      "Public" : {"host":"smtp.example.com","port":465,"username":null,"tlsMode":null},
+      "Internal" : {"host":"smtp.example.com","port":465,"username":null,"password":null,"tlsMode":null}
     },
     "decimalPort" : {
       "class" : "org.lowcoder.plugins.SmtpDatasourceConfig",
@@ -47,18 +51,20 @@
         "host" : "smtp.example.com",
         "port" : 25,
         "username" : null,
-        "password" : null
+        "password" : null,
+        "tlsMode" : null
       },
       "classes" : {
         "" : "org.lowcoder.plugins.SmtpDatasourceConfig",
         "/host" : "java.lang.String",
         "/port" : "java.lang.Integer",
         "/username" : "null",
-        "/password" : "null"
+        "/password" : "null",
+        "/tlsMode" : "null"
       },
-      "noView" : {"host":"smtp.example.com","port":25,"username":null,"password":null},
-      "Public" : {"host":"smtp.example.com","port":25,"username":null},
-      "Internal" : {"host":"smtp.example.com","port":25,"username":null,"password":null}
+      "noView" : {"host":"smtp.example.com","port":25,"username":null,"password":null,"tlsMode":null},
+      "Public" : {"host":"smtp.example.com","port":25,"username":null,"tlsMode":null},
+      "Internal" : {"host":"smtp.example.com","port":25,"username":null,"password":null,"tlsMode":null}
     },
     "longPort" : {
       "error" : "org.lowcoder.sdk.exception.PluginException: DATASOURCE_ARGUMENT_ERROR INVALID_SMTP_CONFIG"
@@ -70,18 +76,20 @@
         "host" : null,
         "port" : 0,
         "username" : null,
-        "password" : null
+        "password" : null,
+        "tlsMode" : null
       },
       "classes" : {
         "" : "org.lowcoder.plugins.SmtpDatasourceConfig",
         "/host" : "null",
         "/port" : "java.lang.Integer",
         "/username" : "null",
-        "/password" : "null"
+        "/password" : "null",
+        "/tlsMode" : "null"
       },
-      "noView" : {"host":null,"port":0,"username":null,"password":null},
-      "Public" : {"host":null,"port":0,"username":null},
-      "Internal" : {"host":null,"port":0,"username":null,"password":null}
+      "noView" : {"host":null,"port":0,"username":null,"password":null,"tlsMode":null},
+      "Public" : {"host":null,"port":0,"username":null,"tlsMode":null},
+      "Internal" : {"host":null,"port":0,"username":null,"password":null,"tlsMode":null}
     },
     "unknownProperty" : "ignored: binds as form full"
   }

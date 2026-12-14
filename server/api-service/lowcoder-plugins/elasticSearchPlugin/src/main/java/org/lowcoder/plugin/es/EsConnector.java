@@ -11,12 +11,15 @@ import org.apache.http.auth.UsernamePasswordCredentials;
 import org.apache.http.client.CredentialsProvider;
 import org.apache.http.impl.client.BasicCredentialsProvider;
 import org.apache.http.message.BasicHeader;
+import org.apache.http.StatusLine;
 import org.elasticsearch.client.Request;
 import org.elasticsearch.client.Response;
+import org.elasticsearch.client.ResponseException;
 import org.elasticsearch.client.RestClient;
 import org.elasticsearch.client.RestClientBuilder;
 import org.lowcoder.plugin.es.model.EsConnection;
 import org.lowcoder.plugin.es.model.EsDatasourceConfig;
+import org.lowcoder.sdk.util.HostGuards;
 import org.lowcoder.sdk.config.CommonConfig;
 import org.lowcoder.sdk.config.dynamic.Conf;
 import org.lowcoder.sdk.config.dynamic.ConfigCenter;
@@ -51,6 +54,12 @@ import static org.lowcoder.sdk.util.ExceptionUtils.ofPluginException;
 public class EsConnector implements DatasourceConnector<EsConnection, EsDatasourceConfig> {
 
     private static final Joiner JOINER = Joiner.on("/");
+
+    // The connection string, the config and the exception messages can hold credentials, user-info or the path prefix:
+    // the logs below carry only the HTTP status and the exception class.
+    private static final String PORT_PARSE_ERROR_LOG = "port parse error. invalid connection string port";
+    private static final String TEST_FAIL_LOG = "test es fail. status={}";
+    private static final String TEST_ERROR_LOG = "test es error. error={}";
 
     private final Conf<Duration> datasourceValidateTimeout;
     private final CommonConfig commonConfig;
@@ -94,7 +103,8 @@ public class EsConnector implements DatasourceConnector<EsConnection, EsDatasour
      */
     private RestClient buildRestClient(EsDatasourceConfig esDatasourceConfig) {
         ConnectionStringParseResult parseResult = parseConnectionString(esDatasourceConfig.getConnectionString());
-        if (commonConfig.getDisallowedHosts().contains(parseResult.getHost())) {
+        // compared by address too, so another spelling of a disallowed host (localhost, 127.1) is refused as well
+        if (HostGuards.isDisallowed(parseResult.getHost(), commonConfig.getDisallowedHosts())) {
             throw new BizException(BizError.INVALID_DATASOURCE_CONFIG_TYPE, "INVALID_CONNECTION_STRING");
         }
         HttpHost httpHost = new HttpHost(parseResult.getHost(), parseResult.getPort(), parseResult.getSchema());
@@ -159,11 +169,16 @@ public class EsConnector implements DatasourceConnector<EsConnection, EsDatasour
                         return DatasourceTestResult.testSuccess();
                     }
 
-                    log.error("test es fail.{},{}", JsonUtils.toJson(connectionConfig), response);
+                    log.error(TEST_FAIL_LOG, response.getStatusLine().getStatusCode());
                     return DatasourceTestResult.testFail(response.getStatusLine().getReasonPhrase());
                 })
                 .onErrorResume(throwable -> {
-                    log.error("test es error.{}", JsonUtils.toJson(connectionConfig), throwable);
+                    log.error(TEST_ERROR_LOG, throwable.getClass().getName());
+                    if (throwable instanceof ResponseException responseException) {
+                        // its own message names the request host and URI, which carries the stored address prefix; the form shows this text
+                        StatusLine status = responseException.getResponse().getStatusLine();
+                        return Mono.just(DatasourceTestResult.testFail(status.getStatusCode() + " " + status.getReasonPhrase()));
+                    }
                     return Mono.just(DatasourceTestResult.testFail(throwable));
                 })
                 .subscribeOn(QueryExecutionUtils.querySharedScheduler());
@@ -197,7 +212,7 @@ public class EsConnector implements DatasourceConnector<EsConnection, EsDatasour
                 //port
                 parseResult.setPort(Integer.parseInt(hostPorts[1].trim()));
             } catch (NumberFormatException e) {
-                log.error("port parse error.{}", connectionString, e);
+                log.error(PORT_PARSE_ERROR_LOG);
                 throw ExceptionUtils.ofException(BizError.INVALID_DATASOURCE_CONFIG_TYPE, "INVALID_CONNECTION_STRING");
             }
         }

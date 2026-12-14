@@ -3,6 +3,8 @@ package org.lowcoder.api.contract.endpoint;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lowcoder.api.contract.support.ContractTestClient;
 import org.lowcoder.api.contract.support.EndpointContract;
 import org.lowcoder.api.contract.support.PayloadSamples;
@@ -23,6 +25,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.test.web.reactive.server.EntityExchangeResult;
 import reactor.core.publisher.Mono;
 
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -59,6 +63,9 @@ class InvitationEndpointsContractTest {
     /** The message of {@code inviteUser}'s error-with-data answer. */
     static final String NO_MESSAGE = "";
     static final String TRUE = "true";
+    /** The field {@code sendInvitationEmails} names when the body has no addresses or a blank one. */
+    static final String EMAILS_PARAMETER = "emails";
+    static final String RECIPIENT = "invitee@invitationendpointscontracttest.example.com";
 
     private ContractTestClient.Builder builder;
     private InvitationApiService invitationApiService;
@@ -134,6 +141,52 @@ class InvitationEndpointsContractTest {
             Mockito.verify(mail).sendInvitationEmails(emails.capture(), eq(PUBLIC_URL + INVITE_PATH + invitation.getInviteCode()), eq(INVITATION_MESSAGE));
             assertThat(emails.getValue()).as("the bound emails, in order").containsExactly(sample.emails());
         }
+    }
+
+    /**
+     * D-54: the invitation link has exactly one slash before {@code invite/<code>} whether the configured public URL
+     * ends in none, one or several slashes. The double-slash case is the one {@code StringUtils.removeEnd} would fail
+     * (it removes one slash only).
+     */
+    @ParameterizedTest(name = "public URL \"{0}\"")
+    @ValueSource(strings = {PUBLIC_URL, PUBLIC_URL + "/", PUBLIC_URL + "//"})
+    void sendInvitationEmailsLinkHasOneSlash(String publicUrl) {
+        InviteEmailRequest sample = (InviteEmailRequest) PayloadSamples.of(InviteEmailRequest.class).value();
+        InvitationVO invitation = UserManagementSamples.invitationVO();
+        Mockito.when(builder.mock(CommonConfig.class).getLowcoderPublicUrl()).thenReturn(publicUrl);
+        Mockito.when(invitationApiService.create(sample.orgId())).thenReturn(Mono.just(invitation));
+        EmailCommunicationService mail = builder.mock(EmailCommunicationService.class);
+        Mockito.when(mail.sendInvitationEmails(any(), anyString(), anyString())).thenReturn(true);
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "sendInvitationEmails", Map.of(), EndpointContract.d1(InviteEmailRequest.class));
+            EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(TRUE));
+            Mockito.verify(mail).sendInvitationEmails(any(), eq(PUBLIC_URL + INVITE_PATH + invitation.getInviteCode()), eq(INVITATION_MESSAGE));
+        }
+    }
+
+    /**
+     * BF-139: a body with no addresses (an empty array, none at all, null) or with a blank one is INVALID_PARAMETER
+     * "emails", and neither an invitation is created nor a mail sent (an empty array stored an invitation and answered
+     * true).
+     */
+    @Test
+    void sendInvitationEmailsWithoutEmails() {
+        EmailCommunicationService mail = builder.mock(EmailCommunicationService.class);
+        Map<String, String> bodies = new LinkedHashMap<>();
+        bodies.put("empty array", "{\"emails\":[],\"orgId\":\"" + ORG_ID + "\"}");
+        bodies.put("no emails", "{\"orgId\":\"" + ORG_ID + "\"}");
+        bodies.put("null emails", "{\"emails\":null,\"orgId\":\"" + ORG_ID + "\"}");
+        bodies.put("a blank address", "{\"emails\":[\"" + RECIPIENT + "\",\" \"],\"orgId\":\"" + ORG_ID + "\"}");
+        try (ContractTestClient client = client()) {
+            bodies.forEach((name, body) -> {
+                EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "sendInvitationEmails", Map.of(), body);
+                System.out.println("[InvitationEndpointsContractTest] " + name + " -> " + result.getStatus() + " "
+                        + new String(result.getResponseBodyContent(), StandardCharsets.UTF_8));
+                EndpointContract.assertInvalidParameter(result, EMAILS_PARAMETER);
+            });
+        }
+        Mockito.verify(invitationApiService, Mockito.never()).create(any());
+        Mockito.verify(mail, Mockito.never()).sendInvitationEmails(any(), any(), any());
     }
 
     private ContractTestClient client() {

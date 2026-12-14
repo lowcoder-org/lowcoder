@@ -24,7 +24,6 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
@@ -55,7 +54,7 @@ class BundleEndpointsIntegrationTest {
             
             // Mock all BusinessEventPublisher methods to return Mono.empty()
             when(mockPublisher.publishBundleCommonEvent(any(), any())).thenReturn(Mono.empty());
-            when(mockPublisher.publishBundleCommonEvent(any(String.class), any(), any(), any())).thenReturn(Mono.empty());
+            when(mockPublisher.publishApplicationMoveBetweenBundlesEvent(any(), any(), any())).thenReturn(Mono.empty());
             when(mockPublisher.publishApplicationCommonEvent(any(), any(), any())).thenReturn(Mono.empty());
             when(mockPublisher.publishApplicationCommonEvent(any(), any(), any(), any(), any())).thenReturn(Mono.empty());
             when(mockPublisher.publishApplicationPermissionEvent(any(), any(), any(), any(), any())).thenReturn(Mono.empty());
@@ -91,9 +90,6 @@ class BundleEndpointsIntegrationTest {
 
     @Autowired
     private InitData initData;
-
-    @Autowired
-    private WebTestClient webTestClient;
 
     private String testBundleId;
     private String testBundleId2;

@@ -55,6 +55,14 @@ readonly EXTERNAL_MONGO_HOST="mongo.example.com:27017"
 # mongodb.service.nameOverride of values.yaml
 readonly MONGO_SERVICE="lowcoder-mongodb"
 
+# node-service LOWCODER_MAX_REQUEST_SIZE in bytes: at least its own 50 MB, else twice maxRequestSize plus 1 MB
+readonly NODE_SIZE_FLOOR="52428800"      # 50 MiB
+readonly NODE_SIZE_FOR_30MB="63963136"   # 2 x 30 MiB + 1 MiB
+readonly NODE_SIZE_FOR_100M="210763776"  # 2 x 100 MiB + 1 MiB
+readonly SIXTY_MIB_IN_BYTES="62914560"
+readonly SIXTY_FOUR_MIB_IN_BYTES="67108864"
+readonly NODE_SIZE_FOR_60M="126877696"   # 2 x 60 MiB + 1 MiB
+
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 source "${SCRIPT_DIR}/lib.sh"
 trap cleanup_work_dir EXIT
@@ -144,6 +152,9 @@ test_new_services_default() {
     check_eq "frontend nginx reaches agora-token-service" "http://${RELEASE}-agora-token-service:80" \
         "$(env_value "$out" "${RELEASE}-frontend" LOWCODER_AGORA_TOKEN_SERVICE_URL)"
     check_eq "SMTP port default" "587" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_ADMIN_SMTP_PORT)"
+    check_eq "request size default" "20mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "node-service request size default" "$NODE_SIZE_FLOOR" "$(env_value "$out" "${RELEASE}-node-service" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "query response size default" "20mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_QUERY_RESPONSE_SIZE)"
     check_eq "redis image from bitnamilegacy" "docker.io/bitnamilegacy/redis:7.2.4-debian-12-r9" \
         "$(field "$out" StatefulSet "${RELEASE}-redis-master" '.spec.template.spec.containers[0].image')"
     check_eq "mongodb image from bitnamilegacy" "docker.io/bitnamilegacy/mongodb:7.0.8-debian-12-r2" \
@@ -337,6 +348,57 @@ test_false_and_zero() {
     check_eq "LOWCODER_PROXY_RATE_LIMIT=0 is kept" "0" "$(env_value "$out" "${RELEASE}-proxy-service" LOWCODER_PROXY_RATE_LIMIT)"
 }
 
+test_size_settings() {
+    log "request and query response sizes"
+    local out="${WORK_DIR}/sizes.yaml"
+    check_render "render with sizes set" "$out" \
+        --set global.config.maxRequestSize=30mb --set global.config.maxQueryResponseSize=40mb
+    check_eq "api-service request size" "30mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "api-service query response size" "40mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_QUERY_RESPONSE_SIZE)"
+    check_eq "node-service request size follows" "$NODE_SIZE_FOR_30MB" "$(env_value "$out" "${RELEASE}-node-service" LOWCODER_MAX_REQUEST_SIZE)"
+
+    local size expected
+    for size in "100m=${NODE_SIZE_FOR_100M}" "100 MB=${NODE_SIZE_FOR_100M}" "${SIXTY_MIB_IN_BYTES}=${NODE_SIZE_FOR_60M}" "1m=${NODE_SIZE_FLOOR}"; do
+        expected="${size##*=}"
+        size="${size%=*}"
+        check_render "render with request size ${size}" "$out" --set-string "global.config.maxRequestSize=${size}"
+        check_eq "node-service request size for ${size}" "$expected" "$(env_value "$out" "${RELEASE}-node-service" LOWCODER_MAX_REQUEST_SIZE)"
+    done
+
+    # a number written in a values file reaches the template as a float
+    local values="${WORK_DIR}/numeric-size.yaml"
+    printf 'global:\n  config:\n    maxRequestSize: %s\n    maxQueryResponseSize: %s\n' "$SIXTY_MIB_IN_BYTES" "$SIXTY_MIB_IN_BYTES" > "$values"
+    check_render "render with a numeric request size" "$out" --values "$values"
+    check_eq "node-service request size for a number" "$NODE_SIZE_FOR_60M" "$(env_value "$out" "${RELEASE}-node-service" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "api-service request size for a number" "$SIXTY_MIB_IN_BYTES" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "frontend request size for a number" "$SIXTY_MIB_IN_BYTES" "$(env_value "$out" "${RELEASE}-frontend" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "query response size for a number" "$SIXTY_MIB_IN_BYTES" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_QUERY_RESPONSE_SIZE)"
+
+    check_render "render with node-service size set" "$out" \
+        --set global.config.maxRequestSize=100mb --set global.config.nodeServiceMaxRequestSize=150mb
+    check_eq "node-service request size as set" "150mb" "$(env_value "$out" "${RELEASE}-node-service" LOWCODER_MAX_REQUEST_SIZE)"
+    check_eq "api-service request size unchanged" "100mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_SIZE)"
+
+    # a 0 (no limit) must reach the pods, so the key is rendered when it is set, not when it is truthy
+    check_eq "no request bytes in flight setting by default" "" \
+        "$(env_value "${WORK_DIR}/default.yaml" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_BYTES_IN_FLIGHT)"
+    check_render "render with request bytes in flight 0" "$out" --set global.config.maxRequestBytesInFlight=0
+    check_eq "a 0 reaches api-service" "0" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_BYTES_IN_FLIGHT)"
+    check_render "render with request bytes in flight 64mb" "$out" --set global.config.maxRequestBytesInFlight=64mb
+    check_eq "a size reaches api-service" "64mb" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_BYTES_IN_FLIGHT)"
+    values="${WORK_DIR}/numeric-in-flight.yaml"
+    printf 'global:\n  config:\n    maxRequestBytesInFlight: %s\n' "$SIXTY_FOUR_MIB_IN_BYTES" > "$values"
+    check_render "render with a numeric request bytes in flight" "$out" --values "$values"
+    check_eq "a number reaches api-service as a whole number" "$SIXTY_FOUR_MIB_IN_BYTES" \
+        "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_MAX_REQUEST_BYTES_IN_FLIGHT)"
+
+    check_render_fails "unreadable request size" "global.config.maxRequestSize is not a size" --set global.config.maxRequestSize=lots
+    check_render_fails "zero node-service request size" "global.config.nodeServiceMaxRequestSize is not a size" \
+        --set global.config.nodeServiceMaxRequestSize=0mb
+    check_render_fails "fraction of a byte as node-service request size" "global.config.nodeServiceMaxRequestSize is not a size" \
+        --set-string global.config.nodeServiceMaxRequestSize=1.5
+}
+
 test_urls_and_resources() {
     log "external proxy URL and resources"
     local out="${WORK_DIR}/proxy-url.yaml"
@@ -352,6 +414,28 @@ test_urls_and_resources() {
         "$(field "$out" Deployment "${RELEASE}-proxy-service" '.spec.template.spec.containers[0].resources.limits.memory')"
 }
 
+test_heap_percentage() {
+    log "api-service heap percentage"
+    local out="${WORK_DIR}/heap.yaml"
+    check_eq "no heap percentage by default" "" \
+        "$(env_value "${WORK_DIR}/default.yaml" "${RELEASE}-api-service" LOWCODER_API_SERVICE_HEAP_PERCENTAGE)"
+    check_render "render with a heap percentage" "$out" --set apiService.heapPercentage=70
+    check_eq "heap percentage reaches api-service" "70" \
+        "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_API_SERVICE_HEAP_PERCENTAGE)"
+
+    check_render "render with heap percentage 0" "$out" --set apiService.heapPercentage=0
+    check_eq "a 0 reaches api-service, whose start script refuses it" "0" \
+        "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_API_SERVICE_HEAP_PERCENTAGE)"
+    check_render "render with an empty heap percentage" "$out" --set-string apiService.heapPercentage=
+    check_eq "an empty heap percentage is not rendered" "" "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_API_SERVICE_HEAP_PERCENTAGE)"
+
+    local values="${WORK_DIR}/numeric-heap.yaml"
+    printf 'apiService:\n  heapPercentage: 70\n' > "$values"
+    check_render "render with a heap percentage from a values file" "$out" --values "$values"
+    check_eq "heap percentage from a values file is a whole number" "70" \
+        "$(env_value "$out" "${RELEASE}-api-service" LOWCODER_API_SERVICE_HEAP_PERCENTAGE)"
+}
+
 require_commands helm kubeconform yq
 
 prepare_chart
@@ -363,6 +447,8 @@ test_ingress
 test_redis
 test_mongodb
 test_false_and_zero
+test_size_settings
+test_heap_percentage
 test_urls_and_resources
 
 print_result

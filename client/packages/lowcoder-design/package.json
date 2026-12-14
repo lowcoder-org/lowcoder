@@ -8,7 +8,6 @@
   },
   "dependencies": {
     "colord": "^2.9.3",
-    "react-fontawesome": "^0.2.0",
     "react-markdown": "^9.0.1",
     "react-virtualized": "^9.22.3",
     "rehype-raw": "^7.0.0",

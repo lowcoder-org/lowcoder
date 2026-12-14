@@ -86,7 +86,7 @@ public class SqlResultContractTest {
         Map<String, Supplier<List<StatementResult>>> cases = new LinkedHashMap<>();
         cases.put("select", () -> List.of(new Rows(items())));
         cases.put("selectEmpty", () -> List.of(new Rows(FakeJdbc.resultSet(ITEM_COLUMNS, List.of()))));
-        cases.put("insertWithKeys", () -> List.of(new UpdateCount(2, keys(7L, BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE)))));
+        cases.put("insertWithKeys", () -> List.of(new UpdateCount(2, keys(7L, Long.MAX_VALUE, BigInteger.valueOf(Long.MAX_VALUE).add(BigInteger.ONE)))));
         cases.put("updateWithoutKeys", () -> List.of(new UpdateCount(1, keys())));
         cases.put("updateNoKeySet", () -> List.of(new UpdateCount(0, null)));
         cases.put("selectThenUpdate", () -> List.of(new Rows(items()), new UpdateCount(1, null)));

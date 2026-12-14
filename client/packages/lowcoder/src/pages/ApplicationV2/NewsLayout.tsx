@@ -1,3 +1,5 @@
+import { useSelector } from "react-redux";
+import { getBrandingSetting } from "redux/selectors/enterpriseSelectors";
 import { AdminPage, AdminCover } from "components/layout/adminTheme";
 import styled from "styled-components";
 import { trans } from "../../i18n";
@@ -79,6 +81,7 @@ function useNewsFeed(load: () => Promise<any[]>, enabled = true) {
 }
 
 export function NewsLayout() {
+  const brandName = useSelector(getBrandingSetting)?.config_set?.standardTitle || trans("productName");
   const releases = useNewsFeed(getReleases);
   const videos = useNewsFeed(getYoutubeVideos);
   const blog = useNewsFeed(getHubspotContent, BLOG_NEWS_ENABLED);
@@ -92,7 +95,7 @@ export function NewsLayout() {
       <ContentWrapper>
         <NewsView>
           <StyleNewsCover>
-            <h1>{trans("home.news")}</h1><p>{trans("admin.newsDescription")}</p>
+            <h1>{trans("home.news")}</h1><p>{trans("admin.newsDescription", { brandName })}</p>
           </StyleNewsCover>
           <Card style={{ marginBottom: "20px" }}>
 
@@ -125,7 +128,6 @@ export function NewsLayout() {
                 return (
                   <Col xs={24} sm={12} md={12} lg={8} key={`blog-${idx}`}>
                     <Card
-                      hoverable
                       cover={
                         <a href={url} target="_blank" rel="noreferrer">
                           <CardImage src={coverImage} alt={htmlTitle} loading="lazy"/>
@@ -174,15 +176,22 @@ export function NewsLayout() {
             <Row gutter={[16, 16]}>
               {youTubeData.map((item, idx) => {
                 const s = item.snippet;
+                const videoUrl = `https://www.youtube.com/watch?v=${item.id.videoId}`;
                 return (
                   <Col xs={24} sm={12} md={8} lg={6} key={`yt-${idx}`}>
                     <Card
                       hoverable
-                      cover={
-                        <a href={`https://www.youtube.com/watch?v=${item.id.videoId}`} target="_blank" rel="noreferrer">
-                          <CardImage src={s.thumbnails.high.url} alt={s.title} />
-                        </a>
-                      }
+                      role="link"
+                      tabIndex={0}
+                      aria-label={s.title}
+                      onClick={() => window.open(videoUrl, "_blank", "noopener,noreferrer")}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          event.currentTarget.click();
+                        }
+                      }}
+                      cover={<CardImage src={s.thumbnails.high.url} alt={s.title} />}
                     >
                       <Card.Meta
                         title={s.title}
@@ -210,7 +219,6 @@ export function NewsLayout() {
                 return (
                   <Col xs={24} sm={12} md={12} lg={8} key={`gh-${idx}`}>
                     <Card
-                      hoverable
                       title={`${c.tag_name} (${c.name})`}
                       extra={<a href={c.html_url} target="_blank" rel="noreferrer">View</a>}
                     >

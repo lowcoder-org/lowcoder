@@ -15,6 +15,10 @@ export interface CodeNodeOptions {
 
   // whether to support comp methods?
   evalWithMethods?: boolean;
+
+  // a "Function" body runs as the body of an async function, so top-level `await` is allowed
+  // and the value is a promise (#1504)
+  isAsync?: boolean;
 }
 
 const IS_FETCHING_FIELD = "isFetching";
@@ -35,12 +39,14 @@ export class CodeNode extends AbstractNode<ValueAndMsg<unknown>> {
 
   private readonly codeType?: CodeType;
   private readonly evalWithMethods: boolean;
+  private readonly isAsync: boolean;
   private directDepends = new Map<Node<unknown>, Set<string>>();
 
   constructor(readonly unevaledValue: string, readonly options?: CodeNodeOptions) {
     super();
     this.codeType = options?.codeType;
     this.evalWithMethods = options?.evalWithMethods ?? true;
+    this.isAsync = options?.isAsync ?? false;
   }
 
   // FIXME: optimize later
@@ -109,7 +115,12 @@ export class CodeNode extends AbstractNode<ValueAndMsg<unknown>> {
       const dependingNodeMap = this.filterDirectDepends(exposingNodes);
       this.directDepends = dependingNodeMap;
       const dependingNodes = mergeNodesWithSameName(dependingNodeMap);
-      const fn = string2Fn(this.unevaledValue, this.codeType, this.evalWithMethods ? methods : {});
+      const fn = string2Fn(
+        this.unevaledValue,
+        this.codeType,
+        this.evalWithMethods ? methods : {},
+        this.isAsync
+      );
       const evalNode = withFunction(fromRecord(dependingNodes), fn);
       let valueAndMsg = evalNode.evaluate(exposingNodes);
       // log.log("unevaledValue: ", this.unevaledValue, "\ndependingNodes: ", dependingNodes, "\nvalueAndMsg: ", valueAndMsg);

@@ -306,7 +306,6 @@ describe("module comp", () => {
     afterInitModule(({ module, text1, text2 }) => {
       // outputs
       expect(Object.keys(module().getOutputNodes())).toStrictEqual(["out"]);
-      expect(module().exposingValues.out).toBe("hello");
 
       // inputs
       expect(Object.keys(module().children.inputs.getInputNodes())).toStrictEqual([]);
@@ -326,6 +325,19 @@ describe("module comp", () => {
 
       done();
     });
+  });
+
+  // The default value of an input reaches the exposed values one evaluation after the module's components took it. Loading
+  // a module ends with that evaluation (`settleModuleOutputs` in moduleComp.tsx), so the output holds the default at once.
+  test("a module output shows the input's default value right after load", async () => {
+    const { module } = await new Promise<InitModuleReturn>((resolve) => afterInitModule(resolve));
+    const { out } = module().exposingValues;
+    const outputs = Object.keys(module().getOutputNodes());
+    console.log(
+      `[moduleComp] input: output "out" = {{input1.value}}, input1 default "hello"; result right after load: outputs=${outputs}, out=${out}`
+    );
+    expect(outputs).toStrictEqual(["out"]);
+    expect(out).toBe("hello");
   });
 
   test("change value in module", (done) => {
@@ -353,7 +365,6 @@ describe("module comp", () => {
 
   test("exec query in module", (done) => {
     afterInitModule(({ moduleRoot, module, inputValue }) => {
-      expect(module().exposingValues.out).toBe("hello");
       // run js query
       moduleRoot().dispatch(routeByNameAction("jsQuery", executeQueryAction({})));
 

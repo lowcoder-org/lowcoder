@@ -1,7 +1,7 @@
 import { all, call, put, takeLatest } from "redux-saga/effects";
 import { ReduxAction, ReduxActionTypes } from "constants/reduxActionConstants";
 import { AxiosResponse } from "axios";
-import { validateResponse } from "api/apiUtils";
+import { getSafeErrorMessage, toLoggableApiError, validateResponse } from "api/apiUtils";
 import log from "loglevel";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 
@@ -24,16 +24,12 @@ export function* fetchCommonSettingsSaga(action: ReduxAction<FetchCommonSettingP
       action.payload.onSuccess?.(response.data.data || []);
       yield put({
         type: ReduxActionTypes.FETCH_COMMON_SETTING_SUCCESS,
-        payload: response.data,
+        payload: { ...response.data, orgId: action.payload.orgId },
       });
     }
   } catch (error) {
-    messageInstance.error(
-      error instanceof Error
-        ? (error.message) as string
-        : error as string
-    );
-    log.debug("fetch event type error: ", error);
+    messageInstance.error(getSafeErrorMessage(error));
+    log.debug("fetch event type error: ", toLoggableApiError(error));
   }
 }
 
@@ -65,12 +61,8 @@ export function* setCommonSettingsSaga(action: ReduxAction<SetCommonSettingPaylo
       });
     }
   } catch (error) {
-    messageInstance.error(
-      error instanceof Error
-        ? (error.message) as string
-        : error as string
-    );
-    log.debug("fetch event type error: ", error);
+    messageInstance.error(getSafeErrorMessage(error));
+    log.debug("fetch event type error: ", toLoggableApiError(error));
   }
 }
 

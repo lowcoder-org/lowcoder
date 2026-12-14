@@ -3,6 +3,7 @@ package org.lowcoder.plugin.es;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13,6 +14,7 @@ import java.util.function.Function;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.classic.spi.ThrowableProxyUtil;
 import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,7 +30,7 @@ import org.slf4j.LoggerFactory;
  */
 public class EsDatasourceConfigTest {
 
-    private static final String PASSWORD = "plain-secret";
+    private static final String PASSWORD = "ES-MARK-plain-secret";
 
     private final Logger configLogger = (Logger) LoggerFactory.getLogger(EsDatasourceConfig.class);
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
@@ -90,16 +92,15 @@ public class EsDatasourceConfigTest {
     }
 
     /**
-     * DEFECT D8 pinned (analysis-plugins section 0.6; plan section 9 "D1-D20" row; D-6, fix deferred): when the
-     * encryption or decryption function throws, {@code EsDatasourceConfig} logs {@code "fail to encrypt password: {}"}
-     * with the password itself as the argument (EsDatasourceConfig.java:54 and :65; the decrypt branch even says
-     * "encrypt"), at ERROR level, together with the exception. The password stays in the object and the object is
-     * returned unchanged. The obvious fix is to log without the password, which turns the log assertions red.
+     * Defect D8 fixed (BF-026 a): when the encryption or decryption function throws, {@code EsDatasourceConfig} logs
+     * {@code "fail to encrypt password: <exception class>"} or {@code "fail to decrypt password: <exception class>"} at
+     * ERROR, with neither the password nor the exception (whose message may quote the value) in the event: no throwable is
+     * attached. The password stays in the object and the object is returned unchanged.
      */
     @Test
-    public void whenTheFunctionThrowsTheObjectIsUnchangedAndThePasswordIsWrittenToTheLogD8() {
+    public void whenTheFunctionThrowsTheObjectIsUnchangedAndThePasswordIsNotLoggedBF026() {
         Function<String, String> failing = text -> {
-            throw new IllegalStateException("key unavailable");
+            throw new IllegalStateException("cannot process " + text);
         };
         EsDatasourceConfig forEncrypt = config(PASSWORD);
         EsDatasourceConfig forDecrypt = config(PASSWORD);
@@ -116,9 +117,12 @@ public class EsDatasourceConfigTest {
         assertEquals(2, events.size());
         events.forEach(event -> {
             assertEquals(Level.ERROR, event.getLevel());
-            assertTrue(event.getFormattedMessage().contains(PASSWORD), "the plaintext password is in the log: " + event.getFormattedMessage());
-            assertTrue(event.getThrowableProxy().getMessage().contains("key unavailable"));
+            assertFalse(event.getFormattedMessage().contains(PASSWORD), "no password in the log: " + event.getFormattedMessage());
+            assertNull(event.getThrowableProxy(), "the exception, whose message quotes the password, is not logged");
+            String rendered = event.getFormattedMessage() + ThrowableProxyUtil.asString(event.getThrowableProxy());
+            assertFalse(rendered.contains(PASSWORD), "no password in the rendered event: " + rendered);
         });
-        assertFalse(events.get(1).getFormattedMessage().contains("decrypt"), "the decrypt branch reports an encrypt failure");
+        assertEquals("fail to encrypt password: java.lang.IllegalStateException", events.get(0).getFormattedMessage());
+        assertEquals("fail to decrypt password: java.lang.IllegalStateException", events.get(1).getFormattedMessage());
     }
 }

@@ -82,7 +82,7 @@ async function translateAndUpdate(lang, apiKey) {
 const langCode = process.argv[2] || 'de'; // Default to 'de' if no argument provided
 const apiKey = process.argv[3]; // Use the provided API key
 
-console.log(`Translating to ${langCode} with API key: ${apiKey}`);
+console.log(`Translating to ${langCode}${apiKey ? ' with an API key' : ' without an API key'}`);
 
 // Uncomment the line below to activate translation when you run the script
 translateAndUpdate(langCode, apiKey).catch(console.error);

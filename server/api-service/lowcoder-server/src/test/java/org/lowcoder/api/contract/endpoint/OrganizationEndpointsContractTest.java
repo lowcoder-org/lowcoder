@@ -1,7 +1,6 @@
 package org.lowcoder.api.contract.endpoint;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.node.ObjectNode;
+import tools.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,6 +18,7 @@ import org.lowcoder.api.usermanagement.OrganizationController;
 import org.lowcoder.api.usermanagement.OrganizationEndpoints;
 import org.lowcoder.api.usermanagement.OrganizationEndpoints.UpdateOrgCommonSettingsRequest;
 import org.lowcoder.api.usermanagement.view.OrgMemberListView;
+import org.lowcoder.api.usermanagement.view.OrgLoginChoiceView;
 import org.lowcoder.api.usermanagement.view.OrgView;
 import org.lowcoder.api.usermanagement.view.UpdateOrgRequest;
 import org.lowcoder.api.usermanagement.view.UpdateRoleRequest;
@@ -38,6 +38,7 @@ import org.lowcoder.sdk.config.CommonConfig;
 import org.lowcoder.sdk.constants.WorkspaceMode;
 import org.lowcoder.sdk.contract.CanonicalJson;
 import org.lowcoder.sdk.exception.BizError;
+import org.lowcoder.sdk.exception.BizException;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.springframework.core.io.buffer.DataBufferUtils;
@@ -74,8 +75,8 @@ import static org.mockito.ArgumentMatchers.eq;
  * {@link OrgView}s, {@code getOrgCommonSettings} answers the {@code HashMap} subclass {@link OrganizationCommonSettings},
  * and {@code setCurrentOrganization} a {@code Boolean} or the redirect envelope around a {@link RedirectView} (its bind
  * branch is the {@code NEED_BIND_THIRD_PARTY_CONNECTION} error).
- * {@code getOrganization} and {@code updateSlug} answer a whole {@link Organization} without a view, its auth configs'
- * {@code clientSecret} included (O22). One test per registry response branch, named as the branch.
+ * {@code getOrganization} and {@code updateSlug} answer a whole {@link Organization} without a view,
+ * without its auth configs (D-14; O22 before). One test per registry response branch, named as the branch.
  *
  * <p>Stubbing groups (registry column {@code group}): {@code assembling} for {@code getOrganizationByUser}, whose
  * sorted page the controller builds from organizations; {@code pass-through} for the others, where the payload is one
@@ -108,6 +109,7 @@ class OrganizationEndpointsContractTest {
     private OrgApiService orgApiService;
     private OrganizationService organizationService;
     private CommonConfig.Workspace workspace;
+    private BusinessEventPublisher businessEventPublisher;
 
     @BeforeEach
     void mocks() {
@@ -117,8 +119,9 @@ class OrganizationEndpointsContractTest {
         workspace = new CommonConfig.Workspace();
         Mockito.when(builder.mock(CommonConfig.class).getWorkspace()).thenReturn(workspace);
         GidService gidService = builder.mock(GidService.class);
-        Mockito.when(gidService.convertOrganizationIdToObjectId(anyString())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
-        builder.singleton("businessEventPublisher", Mockito.mock(BusinessEventPublisher.class, ApplicationEndpointsContractTest.EMPTY_MONO));
+        Mockito.when(gidService.convertOrganizationIdToObjectIdOrRefuse(anyString())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        businessEventPublisher = Mockito.mock(BusinessEventPublisher.class, ApplicationEndpointsContractTest.EMPTY_MONO);
+        builder.singleton("businessEventPublisher", businessEventPublisher);
     }
 
     @AfterAll
@@ -127,18 +130,18 @@ class OrganizationEndpointsContractTest {
     }
 
     /**
-     * SaaS mode: the user's active organizations, sorted by name ({@code OrganizationController.java:74-79}): the service
+     * SaaS mode: the user's active organizations, sorted by name ({@code OrganizationController.getOrganizationByUser}): the service
      * hands them in reverse order; the defaults sent explicitly, page 1 and size 0 (all).
      */
     @Test
-    void getOrganizationByUser() throws JsonProcessingException {
+    void getOrganizationByUser() {
         Organization later = UserManagementSamples.orgViewOrganization();
         later.setName(LATER_NAME_PREFIX + later.getName());
         stubUserOrganizations(later, UserManagementSamples.orgViewOrganization());
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getOrganizationByUser",
                     Map.of("pageNum", DEFAULT_PAGE_NUM, "pageSize", DEFAULT_PAGE_SIZE), null, EMAIL);
-            String view = EndpointContract.s1(OrgView.class);
+            String view = EndpointContract.s1(OrgLoginChoiceView.class);
             ObjectNode laterView = (ObjectNode) PayloadAssertions.FIXTURE_EDITOR.readTree(view);
             laterView.put(ORG_NAME_PROPERTY, later.getName());
             EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.page(EndpointContract.array(view,
@@ -146,18 +149,18 @@ class OrganizationEndpointsContractTest {
         }
     }
 
-    /** An organization without a name compares as equal ({@code OrganizationController.java:75-77}): the order stays. */
+    /** An organization without a name compares as equal ({@code OrganizationController.getOrganizationByUser}'s comparator): the order stays. */
     @Test
-    void getOrganizationByUserWithUnnamedOrganization() throws JsonProcessingException {
+    void getOrganizationByUserWithUnnamedOrganization() {
         Organization unnamed = UserManagementSamples.orgViewOrganization();
         unnamed.setName(null);
         stubUserOrganizations(UserManagementSamples.orgViewOrganization(), unnamed);
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getOrganizationByUser", Map.of(), null, EMAIL);
-            ObjectNode unnamedView = (ObjectNode) PayloadAssertions.FIXTURE_EDITOR.readTree(EndpointContract.s1(OrgView.class));
+            ObjectNode unnamedView = (ObjectNode) PayloadAssertions.FIXTURE_EDITOR.readTree(EndpointContract.s1(OrgLoginChoiceView.class));
             unnamedView.putNull(ORG_NAME_PROPERTY);
             EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.page(EndpointContract.array(
-                    EndpointContract.s1(OrgView.class), PayloadAssertions.FIXTURE_EDITOR.writeValueAsString(unnamedView)),
+                    EndpointContract.s1(OrgLoginChoiceView.class), PayloadAssertions.FIXTURE_EDITOR.writeValueAsString(unnamedView)),
                     DEFAULT_PAGE_NUM, DEFAULT_PAGE_SIZE, 2));
         }
     }
@@ -171,7 +174,7 @@ class OrganizationEndpointsContractTest {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getOrganizationByUser",
                     Map.of("pageNum", DEFAULT_PAGE_NUM, "pageSize", PAGE_SIZE), null, EMAIL);
             EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.page(
-                    EndpointContract.array(EndpointContract.s1(OrgView.class)), DEFAULT_PAGE_NUM, PAGE_SIZE, 1));
+                    EndpointContract.array(EndpointContract.s1(OrgLoginChoiceView.class)), DEFAULT_PAGE_NUM, PAGE_SIZE, 1));
             Mockito.verifyNoInteractions(builder.mock(UserService.class));
         }
     }
@@ -260,6 +263,20 @@ class OrganizationEndpointsContractTest {
         }
     }
 
+    /** The refusal to demote the last ADMIN as the client receives it: HTTP 500 with its code and message. */
+    @Test
+    void updateRoleForMemberRefused() {
+        BizException refusal = new BizException(BizError.LAST_ADMIN_CANNOT_LEAVE_ORG, "LAST_ADMIN_CANNOT_LEAVE_ORG");
+        Mockito.when(orgApiService.updateRoleForMember(eq(ORG_ID), any())).thenReturn(Mono.error(refusal));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "updateRoleForMember", Map.of(), EndpointContract.d1(UpdateRoleRequest.class), ORG_ID);
+            System.out.println("[OrganizationEndpointsContractTest] updateRoleForMember refused -> " + result.getStatus() + " "
+                    + new String(result.getResponseBody(), StandardCharsets.UTF_8));
+            assertThat(result.getStatus()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+            EndpointContract.assertBizError(result, refusal.getError(), refusal.getMessageKey());
+        }
+    }
+
     /** No organization-domain action: the switch's {@code Boolean}. */
     @Test
     void setCurrentOrganization() {
@@ -291,6 +308,24 @@ class OrganizationEndpointsContractTest {
         }
     }
 
+    /**
+     * NEW-132: the membership is checked before the logout event: a visitor who is no member of the organization gets
+     * NOT_AUTHORIZED, no logout or login event is published, and the switch is not called.
+     */
+    @Test
+    void setCurrentOrganizationByANonMember() {
+        stubSwitch(OrganizationDomainCheckResult.success());
+        Mockito.when(orgApiService.checkVisitorMember(ORG_ID))
+                .thenReturn(Mono.error(new BizException(BizError.NOT_AUTHORIZED, BizError.NOT_AUTHORIZED.name())));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "setCurrentOrganization", Map.of(), null, ORG_ID);
+            EndpointContract.assertBizError(result, BizError.NOT_AUTHORIZED, BizError.NOT_AUTHORIZED.name());
+            Mockito.verify(businessEventPublisher, Mockito.never()).publishUserLogoutEvent();
+            Mockito.verify(businessEventPublisher, Mockito.never()).publishUserLoginEvent(any());
+            Mockito.verify(orgApiService, Mockito.never()).switchCurrentOrganizationTo(anyString());
+        }
+    }
+
     @Test
     void removeOrg() {
         Mockito.when(orgApiService.removeOrg(ORG_ID)).thenReturn(Mono.just(Boolean.TRUE));
@@ -308,6 +343,27 @@ class OrganizationEndpointsContractTest {
     void removeUserFromOrg() {
         Mockito.when(orgApiService.removeUserFromOrg(ORG_ID, USER_ID)).thenReturn(Mono.just(Boolean.TRUE));
         assertSuccessTrue("removeUserFromOrg", Map.of("userId", USER_ID), ORG_ID);
+    }
+
+    /**
+     * BF-072: the two refusals of the removal guard as the client receives them, HTTP 400 for a SUPER_ADMIN target and
+     * HTTP 500 for the last ADMIN, each with its code and message.
+     */
+    @Test
+    void removeUserFromOrgRefused() {
+        Map<BizException, HttpStatus> refusals = Map.of(
+                new BizException(BizError.UNSUPPORTED_OPERATION, "BAD_REQUEST"), HttpStatus.BAD_REQUEST,
+                new BizException(BizError.LAST_ADMIN_CANNOT_LEAVE_ORG, "LAST_ADMIN_CANNOT_LEAVE_ORG"), HttpStatus.INTERNAL_SERVER_ERROR);
+        refusals.forEach((refusal, status) -> {
+            Mockito.when(orgApiService.removeUserFromOrg(ORG_ID, USER_ID)).thenReturn(Mono.error(refusal));
+            try (ContractTestClient client = client()) {
+                EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "removeUserFromOrg", Map.of("userId", USER_ID), null, ORG_ID);
+                System.out.println("[OrganizationEndpointsContractTest] " + refusal.getError() + " -> " + result.getStatus() + " "
+                        + new String(result.getResponseBody(), StandardCharsets.UTF_8));
+                assertThat(result.getStatus()).isEqualTo(status);
+                EndpointContract.assertBizError(result, refusal.getError(), refusal.getMessageKey());
+            }
+        });
     }
 
     @Test
@@ -355,40 +411,76 @@ class OrganizationEndpointsContractTest {
         }
     }
 
-    /** A {@code String} body is passed through as text (§5.2): the slug keeps the JSON quotes. The answer is O22's. */
+    /** A {@code String} body is passed through as text (§5.2): the slug keeps the JSON quotes. The answer is the organization without its auth configs (D-14). */
     @Test
     void updateSlug() {
-        Mockito.when(organizationService.updateSlug(ORG_ID, SLUG_BODY)).thenReturn(Mono.just(OrganizationSamples.organization()));
+        Mockito.when(orgApiService.updateSlug(ORG_ID, SLUG_BODY)).thenReturn(Mono.just(OrganizationSamples.organization()));
         try (ContractTestClient client = client()) {
             assertOrganization(CONTRACT.exchange(client, "updateSlug", Map.of(), SLUG_BODY, ORG_ID));
+            Mockito.verify(orgApiService).updateSlug(ORG_ID, SLUG_BODY);
+            Mockito.verify(organizationService, Mockito.never()).updateSlug(Mockito.anyString(), Mockito.anyString());
         }
     }
 
-    /** {@code withDeleted=true} reads deleted organizations too; the answer is O22's. */
+    /** {@code withDeleted=true} is handed on to {@code OrgApiService.getOrganization}; the answer is the organization without its auth configs (D-14). */
     @Test
     void getOrganization() {
-        Mockito.when(organizationService.getByIdWithDeleted(ORG_ID)).thenReturn(Mono.just(OrganizationSamples.organization()));
+        Mockito.when(orgApiService.getOrganization(ORG_ID, true)).thenReturn(Mono.just(OrganizationSamples.organization()));
         try (ContractTestClient client = client()) {
             assertOrganization(CONTRACT.exchange(client, "getOrganization", Map.of("withDeleted", TRUE), null, ORG_ID));
+            Mockito.verify(orgApiService).getOrganization(ORG_ID, true);
+            verifyNoOrganizationRead();
         }
     }
 
     /** Without {@code withDeleted}, the active organization; same answer. */
     @Test
     void getOrganizationExcludingDeleted() {
-        Mockito.when(organizationService.getById(ORG_ID)).thenReturn(Mono.just(OrganizationSamples.organization()));
+        Mockito.when(orgApiService.getOrganization(ORG_ID, false)).thenReturn(Mono.just(OrganizationSamples.organization()));
         try (ContractTestClient client = client()) {
             assertOrganization(CONTRACT.exchange(client, "getOrganization", Map.of(), null, ORG_ID));
+            Mockito.verify(orgApiService).getOrganization(ORG_ID, false);
+            verifyNoOrganizationRead();
         }
     }
 
+    /**
+     * NEW-132: a key that names no organization is refused by the converter (the refusing one) with NOT_AUTHORIZED, before the
+     * service is called; the controller maps nothing else (it used to turn an empty answer into ORGANIZATION_NOT_FOUND).
+     */
     @Test
-    void getOrganizationNotFound() {
-        Mockito.when(organizationService.getById(ORG_ID)).thenReturn(Mono.empty());
+    void getOrganizationForAnUnknownKey() {
+        Mockito.when(builder.mock(GidService.class).convertOrganizationIdToObjectIdOrRefuse(ORG_ID))
+                .thenReturn(Mono.error(new BizException(BizError.NOT_AUTHORIZED, BizError.NOT_AUTHORIZED.name())));
         try (ContractTestClient client = client()) {
             EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getOrganization", Map.of(), null, ORG_ID);
-            EndpointContract.assertBizError(result, BizError.ORGANIZATION_NOT_FOUND, BizError.ORGANIZATION_NOT_FOUND.name());
+            EndpointContract.assertBizError(result, BizError.NOT_AUTHORIZED, BizError.NOT_AUTHORIZED.name());
+            Mockito.verify(orgApiService, Mockito.never()).getOrganization(Mockito.anyString(), Mockito.anyBoolean());
+            verifyNoOrganizationRead();
         }
+    }
+
+    /**
+     * NEW-102: the service's NOT_AUTHORIZED for a caller who may not read the organization is 401 with code 5001. This
+     * checks the harness's mapping of the error to a response, not the authorization, which the service's and the
+     * integration tests check.
+     */
+    @Test
+    void getOrganizationByANonMember() {
+        Mockito.when(orgApiService.getOrganization(ORG_ID, false))
+                .thenReturn(Mono.error(new BizException(BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED")));
+        try (ContractTestClient client = client()) {
+            EntityExchangeResult<byte[]> result = CONTRACT.exchange(client, "getOrganization", Map.of(), null, ORG_ID);
+            EndpointContract.assertBizError(result, BizError.NOT_AUTHORIZED, "NOT_AUTHORIZED");
+            Mockito.verify(orgApiService).getOrganization(ORG_ID, false);
+            verifyNoOrganizationRead();
+        }
+    }
+
+    /** The controller reads no organization itself: the check and the read are the service's. */
+    private void verifyNoOrganizationRead() {
+        Mockito.verify(organizationService, Mockito.never()).getById(Mockito.anyString());
+        Mockito.verify(organizationService, Mockito.never()).getByIdWithDeleted(Mockito.anyString());
     }
 
     private ContractTestClient client() {
@@ -409,6 +501,7 @@ class OrganizationEndpointsContractTest {
     }
 
     private void stubSwitch(OrganizationDomainCheckResult domainCheck) {
+        Mockito.when(orgApiService.checkVisitorMember(ORG_ID)).thenReturn(Mono.just(new OrgMember(ORG_ID, USER_ID, MemberRole.MEMBER, ORG_ID + ".state", 3_000_000_170L)));
         Mockito.when(orgApiService.switchCurrentOrganizationTo(ORG_ID)).thenReturn(Mono.just(Boolean.TRUE));
         Mockito.when(orgApiService.checkOrganizationDomain()).thenReturn(Mono.just(domainCheck));
     }
@@ -420,10 +513,11 @@ class OrganizationEndpointsContractTest {
         }
     }
 
-    /** The whole {@link Organization}, without a view: its auth configs' {@code clientSecret} is in the answer (O22). */
+    /** The whole {@link Organization} without its auth configs: no {@code clientSecret} in the answer (D-14). */
     private static void assertOrganization(EntityExchangeResult<byte[]> result) {
         EndpointContract.assertResponse(result, HttpStatus.OK, EndpointContract.success(EndpointContract.s1(Organization.class)));
-        assertThat(new String(result.getResponseBody(), StandardCharsets.UTF_8)).as("O22: the organization writes its auth configs' secrets")
-                .contains(PayloadSamples.SECRET_MARKER);
+        assertThat(new String(result.getResponseBody(), StandardCharsets.UTF_8))
+                .as("D-14: the organization answer carries no auth config secret")
+                .doesNotContain(PayloadSamples.SECRET_MARKER);
     }
 }

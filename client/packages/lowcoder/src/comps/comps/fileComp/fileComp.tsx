@@ -15,6 +15,7 @@ import { getComponentDocUrl } from "comps/utils/compDocUtil";
 import { disabledPropertyView, hiddenPropertyView, showDataLoadingIndicatorsPropertyView } from "comps/utils/propertyUtils";
 import { trans } from "i18n";
 import _ from "lodash";
+import log from "loglevel";
 import mime from "mime";
 import {
   changeValueAction,
@@ -24,7 +25,7 @@ import {
   RecordConstructorToView,
 } from "lowcoder-core";
 import { UploadRequestOption } from "rc-upload/lib/interface";
-import { Suspense, useCallback, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import styled, { css } from "styled-components";
 import { JSONObject, JSONValue } from "../../../util/jsonTypes";
 import { BoolControl, BoolPureControl } from "../../controls/boolControl";
@@ -278,6 +279,17 @@ const CustomModalStyled = styled(CustomModal)``;
 const Error = styled.div``;
 const Wrapper = styled.div``;
 
+/**
+ * The files of an antd upload list that are not committed to the component's `files` yet: the ones still uploading
+ * and the ones already done that wait for the rest of their batch. A batch is committed once, when its last file is
+ * done, so a done file has to stay in the controlled list until then. Dropping it loses it from the batch (#2220).
+ * Matching is by uid; it does not look at status, so a file that failed stays pending as well.
+ */
+export function pendingUploads(fileList: UploadFile[], committed: ReadonlyArray<{ uid?: unknown }>) {
+  const committedUids = new Set(committed.map((f) => f.uid));
+  return fileList.filter((f) => !committedUids.has(f.uid));
+}
+
 export function resolveValue(files: UploadFile[]) {
   return Promise.all(
     files.map(
@@ -317,9 +329,204 @@ export function resolveParsedValue(files: UploadFile[]) {
   );
 }
 
+/** Files a component keeps at most when its "Max Files" is not set (0 or less): the limit the component has always had. */
+const DEFAULT_MAX_FILES = 100;
+const SINGLE_UPLOAD_MAX_FILES = 1;
+const COMMITTED_FILE_FIELDS = ["uid", "name", "type", "size", "lastModified"];
+
+/** What the upload state needs of the component's props. */
+export interface UploadStateProps {
+  files: any[];
+  value: Array<string | null>;
+  parsedValue: Array<any>;
+  parseFiles: boolean;
+  maxFiles: number;
+  uploadType: "single" | "multiple" | "directory";
+  dispatch: (action: CompAction) => void;
+  onEvent: (eventName: string) => Promise<unknown[]>;
+}
+
+export function maxFilesOf(props: Pick<UploadStateProps, "uploadType" | "maxFiles">): number {
+  if (props.uploadType === "single") {
+    return SINGLE_UPLOAD_MAX_FILES;
+  }
+  return props.maxFiles <= 0 ? DEFAULT_MAX_FILES : props.maxFiles;
+}
+
+/** What encoding one file gives: its base64 `value` and, for a CSV, XLSX or JSON file, its `parsedValue`. */
+interface EncodedFile {
+  value: string | null;
+  parsed: JSONValue | null;
+}
+
+function encodeFile(file: UploadFile): Promise<EncodedFile> {
+  return Promise.all([resolveValue([file]), resolveParsedValue([file])]).then(([[value], [parsed]]) => ({
+    value: value ?? null,
+    parsed: parsed ?? null,
+  }));
+}
+
+/**
+ * The upload list of the file component and how a finished batch of files reaches the component's `files`, `value` and
+ * `parsedValue`. Shared by the button and the drag area.
+ *
+ * A batch is committed once, when its last file is done and encoded. Until then its files stay in the controlled list
+ * (a file dropped from it is lost from the batch, #2220), and they stay after the commit until `files` holds them: the
+ * component's props follow a dispatch after a delay, and a selection made in that gap builds on this list. Encoding takes
+ * time, so what happens meanwhile is handled here:
+ * - the commit is built from the state at the moment it lands, not from the props of the render that started it, so a
+ *   removal made meanwhile (`removedUids`) is not undone;
+ * - a later batch's list holds the earlier batch's files too, so only the latest commit lands (`latestCommit`); a file is
+ *   encoded once however many batches wait for it (`encodings`).
+ * Not covered:
+ * - `clearValue()` and the other methods that change `files` while a file is being encoded: the file that is still being
+ *   encoded is committed afterwards;
+ * - a removal in the moment between a commit and the update of the props that follows it (the props follow a dispatch after
+ *   `ROOT_VIEW_UPDATE_DEBOUNCE`, at most `ROOT_VIEW_UPDATE_MAX_WAIT`, 100 ms): the removal is built on the props;
+ * - switching the upload mode (button or drag area) while a file is being encoded: the other mode's hook has its own state.
+ * A commit that is superseded is dropped whole.
+ */
+export function useUploadFiles(props: UploadStateProps) {
+  const { files } = props;
+  // The files of the current batch that are not in `files` yet (uploading, or done and waiting for the commit)
+  const [uploadingFiles, setUploadingFiles] = useState<UploadFile[]>([]);
+  const latestProps = useRef(props);
+  latestProps.current = props;
+  const latestCommit = useRef(0);
+  const commitsInFlight = useRef(0);
+  const removedUids = useRef(new Set<string>());
+  const encodings = useRef(new Map<string, Promise<EncodedFile>>());
+
+  // `files` is the source of truth; a pending file that is committed already is shown once
+  const fileList = useMemo<UploadFile[]>(
+    () => [
+      ...(files.map((f) => ({ ...f, status: "done" as const })) as UploadFile[]),
+      ...pendingUploads(uploadingFiles, files),
+    ],
+    [files, uploadingFiles]
+  );
+  const latestFileList = useRef(fileList);
+  latestFileList.current = fileList;
+
+  // a file that `files` holds needs no waiting entry and no encoding any more
+  useEffect(() => {
+    const committed = new Set(files.map((f) => f.uid));
+    committed.forEach((uid) => encodings.current.delete(uid));
+    setUploadingFiles((pending) => {
+      const rest = pending.filter((f) => f.status === "uploading" || !committed.has(f.uid));
+      return rest.length === pending.length ? pending : rest;
+    });
+  }, [files]);
+
+  const removeFile = (uid: string) => {
+    const current = latestProps.current;
+    if (commitsInFlight.current > 0) {
+      removedUids.current.add(uid); // a batch that is being encoded must not bring it back
+    }
+    encodings.current.delete(uid);
+    setUploadingFiles((pending) => pending.filter((f) => f.uid !== uid));
+    const index = current.files.findIndex((f) => f.uid === uid);
+    if (index === -1) {
+      return; // never committed: nothing to take out of the component's state
+    }
+    const without = <T,>(items: T[]) => [...items.slice(0, index), ...items.slice(index + 1)];
+    current.dispatch(
+      multiChangeAction({
+        value: changeValueAction(without(current.value), false),
+        files: changeValueAction(without(current.files), false),
+        parsedValue: changeValueAction(without(current.parsedValue), false),
+      })
+    );
+    current.onEvent("change");
+  };
+
+  const commitBatch = (uploaded: UploadFile[]) => {
+    const commit = ++latestCommit.current;
+    commitsInFlight.current++;
+    const committedUids = new Set(latestProps.current.files.map((f) => f.uid));
+    const toEncode = uploaded.filter((f) => !committedUids.has(f.uid));
+    // the files stay in the list, as done, until `files` holds them: the next batch's list is built on this one
+    setUploadingFiles(toEncode);
+    Promise.all(
+      toEncode.map((f) => {
+        const known =
+          encodings.current.get(f.uid) ??
+          encodeFile(f).catch((error) => {
+            encodings.current.delete(f.uid); // only a failed import of the parser rejects (an unreadable file encodes as null): not cached
+            throw error;
+          });
+        encodings.current.set(f.uid, known);
+        return known;
+      })
+    )
+      .then((results) => {
+        if (commit !== latestCommit.current) {
+          return; // a later batch was selected meanwhile: its list holds all the files of this one
+        }
+        const now = latestProps.current;
+        const encoded = new Map(toEncode.map((f, i) => [f.uid, results[i]]));
+        const committedIndex = new Map(now.files.map((f, i) => [f.uid, i]));
+        const next = uploaded
+          // a file taken out meanwhile (removed in the list, or cleared by a method) is not brought back
+          .filter((f) => !removedUids.current.has(f.uid) && (committedIndex.has(f.uid) || encoded.has(f.uid)))
+          .slice(-maxFilesOf(now))
+          .map((f) => {
+            const at = committedIndex.get(f.uid);
+            return at === undefined
+              ? { file: _.pick(f, COMMITTED_FILE_FIELDS), ...encoded.get(f.uid)! }
+              : { file: now.files[at], value: now.value[at] ?? null, parsed: now.parsedValue[at] ?? null };
+          });
+        now.dispatch(
+          multiChangeAction({
+            value: changeValueAction(next.map((n) => n.value), false),
+            files: changeValueAction(next.map((n) => n.file), false),
+            // with parsing off nothing is parsed for the component, and what an earlier upload parsed is dropped: an entry
+            // that is kept would sit at the index of another file once `files` changes
+            parsedValue: changeValueAction(now.parseFiles ? next.map((n) => n.parsed) : [], false),
+          })
+        );
+        // a file that is not kept (beyond the maximum, or removed meanwhile) is never in `files`: it leaves the list, and a
+        // failed file is not part of any batch; the kept ones leave the list when `files` holds them
+        const keptUids = new Set(next.map((n) => n.file.uid));
+        uploaded.filter((f) => !keptUids.has(f.uid)).forEach((f) => encodings.current.delete(f.uid));
+        setUploadingFiles((pending) => pending.filter((f) => f.status !== "error" && (keptUids.has(f.uid) || f.status === "uploading")));
+        now.onEvent("change");
+        now.onEvent("parse");
+      })
+      .catch((error) => {
+        log.error("file upload: reading the selected files failed", error);
+      })
+      .finally(() => {
+        commitsInFlight.current--;
+        if (commitsInFlight.current === 0) {
+          removedUids.current.clear();
+        }
+      });
+  };
+
+  // the onChange callback of the antd upload runs on every state change of a file
+  const handleOnChange = (param: UploadChangeParam) => {
+    if (param.file.status === "removed") {
+      removeFile(param.file.uid);
+      return;
+    }
+    if (param.fileList.some((f) => f.status === "uploading")) {
+      // a batch is committed when its last file is done, so the files done so far wait in the list
+      setUploadingFiles(pendingUploads(param.fileList, latestProps.current.files));
+      return;
+    }
+    commitBatch(param.fileList.filter((f) => f.status === "done"));
+  };
+
+  /** Adds a file that does not come from the antd upload (a captured photo) to the list as it is NOW, not as it was when the capture began. */
+  const addFile = (file: UploadFile) => handleOnChange({ file, fileList: [...latestFileList.current, file] });
+
+  return { fileList, handleOnChange, addFile };
+}
+
 // ImageCaptureModal moved to its own file for reuse
 
-const Upload = (
+export const Upload = (
   props: RecordConstructorToView<typeof commonChildren> & {
     uploadType: "single" | "multiple" | "directory";
     text: string;
@@ -329,94 +536,13 @@ const Upload = (
     tabIndex?: number;
   },
 ) => {
-  const { dispatch, files, style } = props;
-  // Track only files currently being uploaded (not yet in props.files)
-  const [uploadingFiles, setUploadingFiles] = useState<UploadFile[]>([]);
+  const { style } = props;
+  const { fileList, handleOnChange, addFile } = useUploadFiles(props);
   const [showModal, setShowModal] = useState(false);
   const isMobile = checkIsMobile(window.innerWidth);
 
-  // Derive fileList from props.files (source of truth) + currently uploading files
-  const fileList = useMemo<UploadFile[]>(() => [
-    ...(files.map((f) => ({ ...f, status: "done" as const })) as UploadFile[]),
-    ...uploadingFiles,
-  ], [files, uploadingFiles]);
-
   // chrome86 bug: button children should not contain only empty span
   const hasChildren = hasIcon(props.prefixIcon) || !!props.text || hasIcon(props.suffixIcon);
-  
-  const handleOnChange = (param: UploadChangeParam) => {
-    const currentlyUploading = param.fileList.filter((f) => f.status === "uploading");
-    // the onChange callback will be executed when the state of the antd upload file changes.
-    // so make a trick logic: the file list with loading will not be processed
-    if (currentlyUploading.length !== 0) {
-      setUploadingFiles(currentlyUploading);
-      return;
-    }
-
-    // Clear uploading state when all uploads complete
-    setUploadingFiles([]);
-
-    let maxFiles = props.maxFiles;
-    if (props.uploadType === "single") {
-      maxFiles = 1;
-    } else if (props.maxFiles <= 0) {
-      maxFiles = 100; // limit 100 currently
-    }
-
-    const uploadedFiles = param.fileList.filter((f) => f.status === "done");
-
-    if (param.file.status === "removed") {
-      const index = props.files.findIndex((f) => f.uid === param.file.uid);
-      dispatch(
-        multiChangeAction({
-          value: changeValueAction(
-            [...props.value.slice(0, index), ...props.value.slice(index + 1)],
-            false
-          ),
-          files: changeValueAction(
-            [...props.files.slice(0, index), ...props.files.slice(index + 1)],
-            false
-          ),
-          parsedValue: changeValueAction(
-            [...props.parsedValue.slice(0, index), ...props.parsedValue.slice(index + 1)],
-            false
-          ),
-        })
-      );
-      props.onEvent("change");
-    } else {
-      const unresolvedValueIdx = Math.min(props.value.length, uploadedFiles.length);
-      const unresolvedParsedValueIdx = Math.min(props.parsedValue.length, uploadedFiles.length);
-
-      // After all files are processed, perform base64 encoding on the latest file list uniformly
-      Promise.all([
-        resolveValue(uploadedFiles.slice(unresolvedValueIdx)),
-        resolveParsedValue(uploadedFiles.slice(unresolvedParsedValueIdx)),
-      ]).then(([value, parsedValue]) => {
-        dispatch(
-          multiChangeAction({
-            value: changeValueAction([...props.value, ...value].slice(-maxFiles), false),
-            files: changeValueAction(
-              uploadedFiles
-                .map((file) => _.pick(file, ["uid", "name", "type", "size", "lastModified"]))
-                .slice(-maxFiles),
-              false
-            ),
-            ...(props.parseFiles
-              ? {
-                  parsedValue: changeValueAction(
-                    [...props.parsedValue, ...parsedValue].slice(-maxFiles),
-                    false
-                  ),
-                }
-              : {}),
-          })
-        );
-        props.onEvent("change");
-        props.onEvent("parse");
-      });
-    }
-  };
 
   return (
     <>
@@ -475,7 +601,7 @@ const Upload = (
             status: 'done' as UploadFileStatus,
             originFileObj: file as RcFile,
           };
-          handleOnChange({file: uploadFile, fileList: [...fileList, uploadFile]})
+          addFile(uploadFile)
         }}
       />
     </>

@@ -9,8 +9,8 @@ import {
   UpdateItemCommand,
   GetItemCommand,
 } from "@aws-sdk/client-dynamodb";
-//@ts-ignore
-import { AttributeValue as attr } from "dynamodb-data-types";
+import { binariesToBase64, fromAttributeMap, toAttributeMap, toKeyAttributeMap, typedBinariesToBytes } from "./attributeValues";
+import { withOutboundHeaders } from "../../common/awsOutbound";
 import { badRequest } from "../../common/error";
 import _ from "lodash";
 import { DataSourceDataType } from "./dataSourceConfig";
@@ -30,6 +30,7 @@ const commandMap: Record<ActionName, { new (params: any): any }> = {
 };
 
 interface DataWithTypeWrappedData {
+  ExclusiveStartKey?: any;
   Item?: any;
   Items?: any[];
   Key?: any;
@@ -55,14 +56,14 @@ export async function runDynamoDbQuery(
   const { actionName, params } = actionData;
   const { region, endpointUrl, accessKey, secretKey } = dataSourceConfig;
 
-  const client = new DynamoDBClient({
+  const client = withOutboundHeaders(new DynamoDBClient({
     credentials: {
       accessKeyId: accessKey,
       secretAccessKey: secretKey,
     },
     region,
-    endpoint: endpointUrl,
-  });
+    endpoint: endpointUrl || undefined,
+  }));
 
   const Command = commandMap[actionName];
   if (!Command) {
@@ -78,11 +79,15 @@ export async function runDynamoDbQuery(
     tableName = actionData.tableName;
   }
 
+  const converted = processItems(params, (item) => toAttributeMap(item));
+  if (_.isPlainObject(converted.ExclusiveStartKey)) {
+    converted.ExclusiveStartKey = toKeyAttributeMap(converted.ExclusiveStartKey);
+  }
   const res = await client.send(
     new Command({
       TableName: tableName,
-      ...processItems(params, attr.wrap),
+      ...typedBinariesToBytes(converted),
     })
   );
-  return _.omit(processItems(res as DataWithTypeWrappedData, attr.unwrap), "$metadata");
+  return binariesToBase64(_.omit(processItems(res as DataWithTypeWrappedData, fromAttributeMap), "$metadata"));
 }

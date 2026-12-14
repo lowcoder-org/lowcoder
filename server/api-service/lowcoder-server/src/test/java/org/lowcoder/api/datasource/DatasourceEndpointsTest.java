@@ -10,7 +10,6 @@ import org.lowcoder.api.util.GidService;
 import org.lowcoder.domain.datasource.model.Datasource;
 import org.lowcoder.domain.datasource.model.DatasourceStatus;
 import org.lowcoder.domain.datasource.service.DatasourceService;
-import org.lowcoder.domain.datasource.service.DatasourceStructureService;
 import org.lowcoder.domain.permission.model.ResourcePermission;
 import org.lowcoder.domain.permission.model.ResourceRole;
 import org.lowcoder.domain.permission.service.ResourcePermissionService;
@@ -30,13 +29,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import org.lowcoder.api.datasource.DatasourceView;
 
 class DatasourceEndpointsTest {
 
-    private DatasourceStructureService datasourceStructureService;
     private DatasourceApiService datasourceApiService;
     private UpsertDatasourceRequestMapper upsertDatasourceRequestMapper;
     private BusinessEventPublisher businessEventPublisher;
@@ -48,11 +49,16 @@ class DatasourceEndpointsTest {
     private static final String TEST_DATASOURCE_ID = "test-datasource-id";
     private static final String TEST_ORGANIZATION_ID = "test-org-id";
     private static final String TEST_PERMISSION_ID = "test-permission-id";
+    private static final String NOT_AUTHORIZED_KEY = "NOT_AUTHORIZED";
+    private static final String LOG_PREFIX = "[DatasourceEndpointsTest] ";
+
+    private static void say(String format, Object... args) {
+        System.out.println(LOG_PREFIX + String.format(format, args));
+    }
 
     @BeforeEach
     void setUp() {
         // Create mocks manually
-        datasourceStructureService = Mockito.mock(DatasourceStructureService.class);
         datasourceApiService = Mockito.mock(DatasourceApiService.class);
         upsertDatasourceRequestMapper = Mockito.mock(UpsertDatasourceRequestMapper.class);
         businessEventPublisher = Mockito.mock(BusinessEventPublisher.class);
@@ -74,7 +80,7 @@ class DatasourceEndpointsTest {
             String applicationId = invocation.getArgument(0);
             return applicationId != null ? Mono.just(applicationId) : Mono.empty();
         });
-        when(gidService.convertOrganizationIdToObjectId(any())).thenAnswer(invocation -> {
+        when(gidService.convertOrganizationIdToObjectIdOrRefuse(any())).thenAnswer(invocation -> {
             String organizationId = invocation.getArgument(0);
             return organizationId != null ? Mono.just(organizationId) : Mono.empty();
         });
@@ -86,7 +92,6 @@ class DatasourceEndpointsTest {
 
         // Create controller with all required dependencies
         controller = new DatasourceController(
-                datasourceStructureService,
                 datasourceApiService,
                 upsertDatasourceRequestMapper,
                 businessEventPublisher,
@@ -293,7 +298,7 @@ class DatasourceEndpointsTest {
     void testGetStructure_Success() {
         // Arrange
         DatasourceStructure mockStructure = new DatasourceStructure();
-        when(datasourceStructureService.getStructure(TEST_DATASOURCE_ID, false)).thenReturn(Mono.just(mockStructure));
+        when(datasourceApiService.getStructureWithPermission(TEST_DATASOURCE_ID, false)).thenReturn(Mono.just(mockStructure));
 
         // Act
         Mono<ResponseView<DatasourceStructure>> result = controller.getStructure(TEST_DATASOURCE_ID, false);
@@ -301,17 +306,19 @@ class DatasourceEndpointsTest {
         // Assert
         StepVerifier.create(result)
                 .assertNext(response -> {
-                    assert response.isSuccess();
-                    assert response.getData().equals(mockStructure);
+                    say("structure answer: success=%s data=%s", response.isSuccess(), response.getData());
+                    assertTrue(response.isSuccess());
+                    assertEquals(mockStructure, response.getData());
                 })
                 .verifyComplete();
+        Mockito.verify(datasourceApiService).getStructureWithPermission(TEST_DATASOURCE_ID, false);
     }
 
     @Test
     void testGetStructure_WithIgnoreCache() {
         // Arrange
         DatasourceStructure mockStructure = new DatasourceStructure();
-        when(datasourceStructureService.getStructure(TEST_DATASOURCE_ID, true)).thenReturn(Mono.just(mockStructure));
+        when(datasourceApiService.getStructureWithPermission(TEST_DATASOURCE_ID, true)).thenReturn(Mono.just(mockStructure));
 
         // Act
         Mono<ResponseView<DatasourceStructure>> result = controller.getStructure(TEST_DATASOURCE_ID, true);
@@ -319,10 +326,33 @@ class DatasourceEndpointsTest {
         // Assert
         StepVerifier.create(result)
                 .assertNext(response -> {
-                    assert response.isSuccess();
-                    assert response.getData().equals(mockStructure);
+                    say("structure answer: success=%s data=%s", response.isSuccess(), response.getData());
+                    assertTrue(response.isSuccess());
+                    assertEquals(mockStructure, response.getData());
                 })
                 .verifyComplete();
+        Mockito.verify(datasourceApiService).getStructureWithPermission(TEST_DATASOURCE_ID, true);
+    }
+
+    @Test
+    void testGetStructure_PermissionDenied() {
+        // Arrange
+        when(datasourceApiService.getStructureWithPermission(TEST_DATASOURCE_ID, true))
+                .thenReturn(Mono.error(new BizException(BizError.NOT_AUTHORIZED, NOT_AUTHORIZED_KEY)));
+
+        // Act
+        Mono<ResponseView<DatasourceStructure>> result = controller.getStructure(TEST_DATASOURCE_ID, true);
+
+        // Assert
+        StepVerifier.create(result)
+                .expectErrorSatisfies(error -> {
+                    say("structure denied: %s", error);
+                    assertTrue(error instanceof BizException);
+                    assertEquals(BizError.NOT_AUTHORIZED, ((BizException) error).getError());
+                    assertEquals(NOT_AUTHORIZED_KEY, ((BizException) error).getMessageKey());
+                })
+                .verify();
+        Mockito.verify(datasourceApiService).getStructureWithPermission(TEST_DATASOURCE_ID, true);
     }
 
     @Test
@@ -493,7 +523,7 @@ class DatasourceEndpointsTest {
     void testInfo_Success() {
         // Arrange
         Object mockInfo = new HashMap<>();
-        when(datasourceApiService.info(TEST_DATASOURCE_ID)).thenReturn(mockInfo);
+        when(datasourceApiService.info(TEST_DATASOURCE_ID)).thenReturn(Mono.just(mockInfo));
 
         // Act
         Mono<ResponseView<Object>> result = controller.info(TEST_DATASOURCE_ID);
@@ -509,17 +539,19 @@ class DatasourceEndpointsTest {
 
     @Test
     void testInfo_WithoutDatasourceId() {
-        // Arrange
-        Object mockInfo = new HashMap<>();
-        when(datasourceApiService.info(null)).thenReturn(mockInfo);
-        when(gidService.convertDatasourceIdToObjectId(null)).thenReturn(Mono.empty());
+        // Arrange: the service refuses a missing or blank id; the controller does not convert it to an object id first
+        for (String missing : new String[] {null, "", "   "}) {
+            when(datasourceApiService.info(missing)).thenReturn(Mono.error(new BizException(BizError.INVALID_PARAMETER, "INVALID_PARAMETER", "id")));
 
-        // Act
-        Mono<ResponseView<Object>> result = controller.info(null);
+            // Act
+            Mono<ResponseView<Object>> result = controller.info(missing);
 
-        // Assert
-        StepVerifier.create(result)
-                .verifyComplete();
+            // Assert
+            StepVerifier.create(result)
+                    .expectErrorSatisfies(error -> assertEquals(BizError.INVALID_PARAMETER, ((BizException) error).getError()))
+                    .verify();
+        }
+        verifyNoInteractions(gidService);
     }
 
     // Helper methods

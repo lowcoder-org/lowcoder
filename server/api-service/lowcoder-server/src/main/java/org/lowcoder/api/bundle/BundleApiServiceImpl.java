@@ -5,7 +5,7 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
-import org.lowcoder.api.application.view.ApplicationInfoView;
+import org.apache.commons.lang3.Strings;
 import org.lowcoder.api.application.view.ApplicationPermissionView;
 import org.lowcoder.api.bundle.BundleEndpoints.CreateBundleRequest;
 import org.lowcoder.api.bundle.view.BundleInfoView;
@@ -43,7 +43,6 @@ import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
 import java.util.*;
 
@@ -95,7 +94,8 @@ public class BundleApiServiceImpl implements BundleApiService {
         return sessionUserService.getVisitorId()
                 .flatMap(userId -> orgMemberService.getOrgMember(bundle.getOrganizationId(), userId))
                 .switchIfEmpty(deferredError(NOT_AUTHORIZED, "NOT_AUTHORIZED"))
-                .delayUntil(orgMember -> orgDevChecker.checkCurrentOrgDev())
+                // developer of the target workspace, not of the current one (D-11, D-41)
+                .delayUntil(orgDevChecker::checkOrgDev)
                 .delayUntil(orgMember -> checkBundleNameUnique(bundle.getName(), orgMember.getUserId()))
                 .delayUntil(orgMember -> {
                     String folderId = createBundleRequest.folderId();
@@ -311,8 +311,7 @@ public class BundleApiServiceImpl implements BundleApiService {
     public Mono<Void> moveApp(String applicationId, String fromBundleId, String toBundleId) {
         return sessionUserService.getVisitorId()
                 // check permissions
-                .delayUntil(userId -> resourcePermissionService.checkResourcePermissionWithError(userId, applicationId,
-                        ResourceAction.MANAGE_APPLICATIONS))
+                .delayUntil(userId -> checkAppAndBundlesManageable(userId, applicationId, fromBundleId, toBundleId))
                 // remove old relations
                 .then(bundleElementRelationService.deleteByBundleIdAndElementId(fromBundleId, applicationId))
                 .flatMap(b -> {
@@ -334,12 +333,70 @@ public class BundleApiServiceImpl implements BundleApiService {
                 .then();
     }
 
+    /**
+     * The checks before an application is moved or added (BF-011): the visitor may manage the application and each bundle
+     * whose relations and editing DSL are written, and each of those bundles belongs to the application's organization
+     * (APPLICATION_AND_ORG_NOT_MATCH otherwise). The permission of a resource is computed in the resource's own organization,
+     * so a member of two organizations may manage a bundle of either; the organization comparison is what keeps the
+     * application in its own.
+     * <p>
+     * Limits: blank bundle ids are not checked; no bundle has one, so the relation removal the callers still run for a blank
+     * id matches nothing and no editing DSL is written. A missing application or bundle is already refused by the permission
+     * check, whose handler looks the resource up (NO_RESOURCE_FOUND); the APPLICATION_NOT_FOUND and BUNDLE_NOT_EXIST of the
+     * lookups here only keep an empty lookup from passing the organization comparison.
+     */
+    private Mono<Void> checkAppAndBundlesManageable(String userId, String applicationId, String... bundleIds) {
+        List<String> writtenBundleIds = Arrays.stream(bundleIds).filter(StringUtils::isNotBlank).distinct().toList();
+        return resourcePermissionService.checkResourcePermissionWithError(userId, applicationId, ResourceAction.MANAGE_APPLICATIONS)
+                .thenMany(Flux.fromIterable(writtenBundleIds))
+                .concatMap(bundleId -> resourcePermissionService.checkResourcePermissionWithError(userId, bundleId, MANAGE_BUNDLES))
+                .then(applicationRepository.findById(applicationId)
+                        .switchIfEmpty(deferredError(APPLICATION_NOT_FOUND, "APPLICATION_NOT_FOUND")))
+                .flatMapMany(application -> Flux.fromIterable(writtenBundleIds)
+                        .concatMap(this::checkBundleExist)
+                        .filter(bundle -> !Objects.equals(application.getOrganizationId(), bundle.getOrganizationId())))
+                .next()
+                .flatMap(foreignBundle -> ofError(APPLICATION_AND_ORG_NOT_MATCH, "APPLICATION_AND_ORG_NOT_MATCH"));
+    }
+
     private Mono<Bundle> addAppToBundle(Bundle bundle, Application newapplication) {
         var map = bundle.getEditingBundleDSL();
         if(map == null) map = new HashMap<>();
-        ((List<Application>) map.computeIfAbsent("applications", k-> new ArrayList<>())).add(newapplication);
+        // no app editing DSL in bundle DSLs: their readers may not edit the app (D-42)
+        ((List<Application>) map.computeIfAbsent("applications", k-> new ArrayList<>())).add(withoutEditingDsl(newapplication));
         bundle.setEditingBundleDSL(map);
         return bundleRepository.save(bundle);
+    }
+
+    /**
+     * A detached copy of the application for a reader who may not edit it (D-42): every field the application stores, with an
+     * empty editing DSL. The copy is a new instance, so its memoized editingQueries and editingModules are computed from the
+     * empty map (empty sets), whatever the original has already computed; the original is not changed. The DSL is an empty map,
+     * not null: getEditingModules() of a null DSL throws, which would fail the answer's serialization.
+     * Limits: the fields are copied by name; a field added to Application later is missing from the copy (absent, not
+     * leaked) until it is added here. The flags and the type are read through their getters, so a stored null becomes
+     * false / APPLICATION in the copy (the JSON already shows those values).
+     */
+    private static Application withoutEditingDsl(Application application) {
+        return Application.builder()
+                .id(application.getId())
+                .createdAt(application.getCreatedAt())
+                .updatedAt(application.getUpdatedAt())
+                .createdBy(application.getCreatedBy())
+                .modifiedBy(application.getModifiedBy())
+                .gid(application.getGid())
+                .slug(application.getSlug())
+                .organizationId(application.getOrganizationId())
+                .name(application.getName())
+                .applicationType(application.getApplicationType())
+                .applicationStatus(application.getApplicationStatus())
+                .editingApplicationDSL(new HashMap<>())
+                .publicToAll(application.isPublicToAll())
+                .publicToMarketplace(application.isPublicToMarketplace())
+                .agencyProfile(application.agencyProfile())
+                .editingUserId(application.getEditingUserId())
+                .lastEditedAt(application.getLastEditedAt())
+                .build();
     }
 
     /**
@@ -350,8 +407,7 @@ public class BundleApiServiceImpl implements BundleApiService {
     public Mono<Void> addApp(String applicationId, String toBundleId) {
         return sessionUserService.getVisitorId()
                 // check permissions
-                .delayUntil(userId -> resourcePermissionService.checkResourcePermissionWithError(userId, applicationId,
-                        ResourceAction.MANAGE_APPLICATIONS))
+                .delayUntil(userId -> checkAppAndBundlesManageable(userId, applicationId, toBundleId))
                 // remove old relations
                 .then(bundleElementRelationService.deleteByBundleIdAndElementId(toBundleId, applicationId))
                 .flatMap(b -> {
@@ -389,21 +445,38 @@ public class BundleApiServiceImpl implements BundleApiService {
     }
 
     /**
-     * get the sub elements of a bundle or root.
+     * The elements of a bundle, with the checks of {@link #getEditingBundle} (BF-020): the visitor may read the bundle
+     * (READ_BUNDLES, computed in the bundle's organization; the readable errors of
+     * {@link #checkPermissionWithReadableErrorMsg}) and the bundle is NORMAL (BAD_REQUEST otherwise). Each element is the
+     * application as stored now (not the bundle DSL's copy), in position order; it carries its editing DSL only when the
+     * visitor may edit it (EDIT_APPLICATIONS, one single-id check per element, in sequence), otherwise it is a copy without
+     * it (D-42). Limits: an empty visitor id answers no elements; the stored copies in the bundle DSLs are not filtered here.
      *
-     * @return flux of {@link ApplicationInfoView} or {@link BundleInfoView}
+     * @return flux of {@link BundleApplication}
      */
     @Override
-    public Flux<?> getElements(@Nullable String bundleId, @Nullable ApplicationType applicationType) {
-        return biRelationService.getBySourceId(BiRelationBizType.BUNDLE_ELEMENT, bundleId)
-                .sort((o1, o2) -> {
-                    var pos1 = Integer.parseInt(o1.getExtParam1());
-                    var pos2 = Integer.parseInt(o2.getExtParam1());
-                    return pos1 - pos2;
-                }).map(bi -> applicationServiceImpl.findById(bi.getTargetId()))
-                .index()
-                .publishOn(Schedulers.boundedElastic())
-                .map(tuple -> new BundleApplication(tuple.getT2().block(), tuple.getT1()));
+    public Flux<?> getElements(String bundleId, @Nullable ApplicationType applicationType) {
+        return sessionUserService.getVisitorId()
+                .flatMapMany(visitorId -> checkPermissionWithReadableErrorMsg(bundleId, READ_BUNDLES)
+                        .then(bundleService.findById(bundleId))
+                        .flatMap(bundle -> checkBundleStatus(bundle, BundleStatus.NORMAL))
+                        .thenMany(biRelationService.getBySourceId(BiRelationBizType.BUNDLE_ELEMENT, bundleId))
+                        .sort((o1, o2) -> {
+                            var pos1 = Integer.parseInt(o1.getExtParam1());
+                            var pos2 = Integer.parseInt(o2.getExtParam1());
+                            return pos1 - pos2;
+                        })
+                        .concatMap(bi -> applicationServiceImpl.findById(bi.getTargetId())
+                                .flatMap(application -> withDslOnlyForEditors(visitorId, bi.getTargetId(), application)))
+                        .index()
+                        .map(tuple -> new BundleApplication(tuple.getT2(), tuple.getT1())));
+    }
+
+    private Mono<Application> withDslOnlyForEditors(String visitorId, String applicationId, Application application) {
+        return resourcePermissionService.checkUserPermissionStatusOnResource(visitorId, applicationId, EDIT_APPLICATIONS)
+                .map(UserPermissionOnResourceStatus::hasPermission)
+                .defaultIfEmpty(false)
+                .map(editable -> editable ? application : withoutEditingDsl(application));
     }
 
     @Override
@@ -561,7 +634,7 @@ public class BundleApiServiceImpl implements BundleApiService {
         return checkCurrentUserBundlePermission(bundleId, MANAGE_BUNDLES)
                 .then(checkBundleStatus(bundleId, BundleStatus.NORMAL))
                 .then(resourcePermissionService.getById(permissionId))
-                .filter(permission -> StringUtils.equals(permission.getResourceId(), bundleId))
+                .filter(permission -> Strings.CS.equals(permission.getResourceId(), bundleId))
                 .switchIfEmpty(deferredError(ILLEGAL_BUNDLE_PERMISSION_ID, "ILLEGAL_BUNDLE_PERMISSION_ID"))
                 .then(resourcePermissionService.updateRoleById(permissionId, role));
     }
@@ -571,39 +644,9 @@ public class BundleApiServiceImpl implements BundleApiService {
         return checkCurrentUserBundlePermission(bundleId, MANAGE_BUNDLES)
                 .then(checkBundleStatus(bundleId, BundleStatus.NORMAL))
                 .then(resourcePermissionService.getById(permissionId))
-                .filter(permission -> StringUtils.equals(permission.getResourceId(), bundleId))
+                .filter(permission -> Strings.CS.equals(permission.getResourceId(), bundleId))
                 .switchIfEmpty(deferredError(ILLEGAL_BUNDLE_PERMISSION_ID, "ILLEGAL_BUNDLE_PERMISSION_ID"))
                 .then(resourcePermissionService.removeById(permissionId));
-    }
-
-    @Override
-    public Mono<BundlePermissionView> getPermissions(String bundleId) {
-
-        Mono<List<ResourcePermission>> bundlePermissions =
-                resourcePermissionService.getByResourceTypeAndResourceId(ResourceType.BUNDLE, bundleId).cache();
-
-        Mono<List<PermissionItemView>> groupPermissionPairsMono = bundlePermissions
-                .flatMap(permissionHelper::getGroupPermissions);
-
-        Mono<List<PermissionItemView>> userPermissionPairsMono = bundlePermissions
-                .flatMap(permissionHelper::getUserPermissions);
-
-        return bundleService.findById(bundleId)
-                .flatMap(bundle -> {
-                    Mono<Organization> orgMono = organizationService.getById(bundle.getCreatedBy());
-                    return Mono.zip(groupPermissionPairsMono, userPermissionPairsMono, orgMono)
-                            .map(tuple -> {
-                                List<PermissionItemView> groupPermissionPairs = tuple.getT1();
-                                List<PermissionItemView> userPermissionPairs = tuple.getT2();
-                                Organization organization = tuple.getT3();
-                                return BundlePermissionView.builder()
-                                        .groupPermissions(groupPermissionPairs)
-                                        .userPermissions(userPermissionPairs)
-                                        .creatorId(bundle.getCreatedBy())
-                                        .orgName(organization.getName())
-                                        .build();
-                            });
-                });
     }
 
     @Override
@@ -632,14 +675,14 @@ public class BundleApiServiceImpl implements BundleApiService {
 
     @Override
     public Mono<Boolean> setBundlePublicToAll(String bundleId, boolean publicToAll) {
-        return checkCurrentUserBundlePermission(bundleId, ResourceAction.SET_APPLICATIONS_PUBLIC)
+        return checkCurrentUserBundlePermission(bundleId, ResourceAction.SET_BUNDLES_PUBLIC)
                 .then(checkBundleStatus(bundleId, BundleStatus.NORMAL))
                 .then(bundleService.setBundlePublicToAll(bundleId, publicToAll));
     }
 
     @Override
     public Mono<Boolean> setBundlePublicToMarketplace(String bundleId, BundleEndpoints.BundlePublicToMarketplaceRequest request) {
-        return checkCurrentUserBundlePermission(bundleId, ResourceAction.SET_APPLICATIONS_PUBLIC_TO_MARKETPLACE)
+        return checkCurrentUserBundlePermission(bundleId, ResourceAction.SET_BUNDLES_PUBLIC_TO_MARKETPLACE)
                 .then(checkBundleStatus(bundleId, BundleStatus.NORMAL))
                 .then(bundleService.setBundlePublicToMarketplace
                         (bundleId, request.publicToMarketplace()));
@@ -648,7 +691,7 @@ public class BundleApiServiceImpl implements BundleApiService {
     // Falk: why we have request.publicToMarketplace() - but here only agencyProfile? Not from request?
     @Override
     public Mono<Boolean> setBundleAsAgencyProfile(String bundleId, boolean agencyProfile) {
-        return checkCurrentUserBundlePermission(bundleId, ResourceAction.SET_APPLICATIONS_AS_AGENCY_PROFILE)
+        return checkCurrentUserBundlePermission(bundleId, ResourceAction.SET_BUNDLES_AS_AGENCY_PROFILE)
                 .then(checkBundleStatus(bundleId, BundleStatus.NORMAL))
                 .then(bundleService.setBundleAsAgencyProfile
                         (bundleId, agencyProfile));

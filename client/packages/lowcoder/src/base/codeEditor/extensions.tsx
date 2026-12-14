@@ -31,6 +31,7 @@ import { defaultKeymap, history, historyKeymap, insertTab, indentLess, indentMor
 import { highlightSelectionMatches, searchKeymap } from "@codemirror/search";
 import { Diagnostic, linter, lintKeymap } from "@codemirror/lint";
 import { type EditorState, Prec } from "@codemirror/state";
+import { asyncBodyLinter } from "base/codeEditor/asyncBodyLint";
 import { TernServer } from "base/codeEditor/completion/ternServer";
 import {
   MutableRefObject,
@@ -431,7 +432,10 @@ function tooltipExtension(tooltipContainer?: HTMLElement): Extension {
   });
 }
 
-const esLintSource = async (view: EditorView) => {
+/**
+ * The lint source of "Function" code. `isAsync`: the code runs as the body of an async function.
+ */
+export const esLintSourceFor = (isAsync: boolean) => async (view: EditorView) => {
   const eslint4bPrebuilt = await import("eslint4b-prebuilt-2");
   const ESLinter = eslint4bPrebuilt.default;
   const eSLinter = new ESLinter();
@@ -448,12 +452,13 @@ const esLintSource = async (view: EditorView) => {
   eSLinter.getRules().forEach((desc: any, name: any) => {
     if (desc.meta.docs.recommended && !(name in config.rules)) config.rules[name] = "error";
   });
-  return esLint(eSLinter, config)(view);
+  return esLint(isAsync ? asyncBodyLinter(eSLinter) : eSLinter, config)(view);
 };
 
 function getLintExtension(
   codeType: CodeType | undefined,
-  exposingDataRef: MutableRefObject<Record<string, unknown>>
+  exposingDataRef: MutableRefObject<Record<string, unknown>>,
+  isAsync: boolean = false
 ) {
   if (codeType === "PureJSON") {
     return [linter(jsonParseLinter())];
@@ -477,13 +482,14 @@ function getLintExtension(
         return { ...t, source: undefined, actions: undefined };
       });
   };
-  return [linter(esLintSource, { markerFilter })];
+  return [linter(esLintSourceFor(isAsync), { markerFilter })];
 }
 
 const compartments: Compartment[] = [];
 
 export function useExtensions(props: CodeEditorProps) {
-  const { showLineNum, placeholder, language, codeType, indentWithTab, tooltipContainer } = props;
+  const { showLineNum, placeholder, language, codeType, indentWithTab, tooltipContainer, isAsync } =
+    props;
   // cache the frequently changed data into ref, avoiding reconfigure
   const exposingDataRef = useRef<Record<string, unknown>>({});
   exposingDataRef.current = props.exposingData ?? {};
@@ -499,7 +505,10 @@ export function useExtensions(props: CodeEditorProps) {
   const placeholderExt = useMemo(() => placeholderExtension(placeholder), [placeholder]);
   const indentWithTabExt = useMemo(() => indentWithTabExtension(indentWithTab), [indentWithTab]);
   const tooltipExt = useMemo(() => tooltipExtension(tooltipContainer), [tooltipContainer]);
-  const lintExt = useMemo(() => getLintExtension(codeType, exposingDataRef), [codeType]);
+  const lintExt = useMemo(
+    () => getLintExtension(codeType, exposingDataRef, isAsync),
+    [codeType, isAsync]
+  );
   const iconExt = useMemo(() => getIconExtension(props.enableIcon), [props.enableIcon]);
   const rawExtensions = useMemo(
     () => [

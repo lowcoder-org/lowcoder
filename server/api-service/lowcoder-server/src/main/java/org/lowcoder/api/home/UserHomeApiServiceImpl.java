@@ -2,7 +2,9 @@ package org.lowcoder.api.home;
 
 import jakarta.annotation.Nullable;
 import lombok.RequiredArgsConstructor;
+import org.apache.commons.lang3.BooleanUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.Strings;
 import org.lowcoder.api.application.view.ApplicationInfoView;
 import org.lowcoder.api.application.view.MarketplaceApplicationInfoView;
 import org.lowcoder.api.bundle.view.BundleInfoView;
@@ -35,6 +37,7 @@ import org.lowcoder.domain.user.model.User;
 import org.lowcoder.domain.user.model.UserStatus;
 import org.lowcoder.domain.user.service.UserService;
 import org.lowcoder.domain.user.service.UserStatusService;
+import org.lowcoder.infra.util.FluxHelper;
 import org.lowcoder.infra.util.NetworkUtils;
 import org.lowcoder.infra.util.TupleUtils;
 import org.lowcoder.sdk.config.CommonConfig;
@@ -51,6 +54,7 @@ import java.util.stream.Collectors;
 import static java.util.Objects.isNull;
 import static org.lowcoder.domain.permission.model.ResourceAction.READ_APPLICATIONS;
 import static org.lowcoder.domain.permission.model.ResourceAction.READ_BUNDLES;
+import static org.lowcoder.domain.user.constant.UserStatusType.HAS_SHOW_NEW_USER_GUIDANCE;
 import static org.lowcoder.infra.util.MonoUtils.emptyIfNull;
 import static org.lowcoder.sdk.util.StreamUtils.collectList;
 
@@ -58,6 +62,14 @@ import static org.lowcoder.sdk.util.StreamUtils.collectList;
 @RequiredArgsConstructor
 @Component
 public class UserHomeApiServiceImpl implements UserHomeApiService {
+
+    private static final String DSL_SETTINGS = "settings";
+    private static final String SETTING_TITLE = "title";
+    private static final String SETTING_CATEGORY = "category";
+    private static final String SETTING_DESCRIPTION = "description";
+    private static final String SETTING_ICON = "icon";
+    /** The organization name of a listing entry whose organization no longer exists (BF-034). */
+    private static final String UNKNOWN_ORG_NAME = "";
 
     private final SessionUserService sessionUserService;
     private final OrganizationService organizationService;
@@ -128,6 +140,9 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                                         .orgAndRoles(orgAndRoles)
                                         .hasPassword(StringUtils.isNotBlank(user.getPassword()))
                                         .hasSetNickname(user.isHasSetNickname())
+                                        .hasShownNewUserGuidance(hasShownNewUserGuidance(userStatus))
+                                        // BF-132: a user stored without the flag is enabled, the User default
+                                        .isEnabled(BooleanUtils.isNotFalse(user.getIsEnabled()))
                                         .userStatus(userStatus.getStatusMap())
                                         .isOrgDev(isOrgDev)
                                         .createdTimeMs(user.getCreatedAt().toEpochMilli())
@@ -137,11 +152,21 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                 });
     }
 
+    /**
+     * Whether the user was shown the new-user guidance: the {@code newUserGuidance} entry of the status map the profile
+     * also carries, which the client sets through mark-status, or else the stored flag (UserStatus.getStatusMap).
+     * BF-132: the profile's {@code hasShownNewUserGuidance} was never set, so it was always false.
+     */
+    private static boolean hasShownNewUserGuidance(UserStatus userStatus) {
+        return Boolean.TRUE.equals(userStatus.getStatusMap().get(HAS_SHOW_NEW_USER_GUIDANCE.getValue()));
+    }
+
     @Override
     public Mono<Boolean> markNewUserGuidanceShown(String userId) {
         return userStatusService.markNewUserGuidanceShown(userId);
     }
 
+    @Override
     public Mono<UserHomepageView> getUserHomePageView(ApplicationType applicationType) {
 
         Mono<User> userMono = sessionUserService.getVisitor();
@@ -165,15 +190,39 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                             .zipWith(folderApiService.getElements(null, applicationType, null, null).collectList())
                             .map(tuple2 -> {
                                 Organization organization = tuple2.getT1();
+                                organization.setCommonSettings(organization.getCommonSettings().sanitized());
                                 userHomepageVO.setOrganization(organization);
                                 return userHomepageVO;
                             });
                 });
     }
 
+    /** The name filter of an application list: without a text everything passes. */
+    private Mono<Boolean> matchesName(Application application, @Nullable String name, AppListNameMatch nameMatch) {
+        if (name == null) {
+            return Mono.just(true);
+        }
+        boolean byName = Strings.CI.contains(application.getName(), name);
+        // the title is read only when it can change the answer
+        if (byName || nameMatch == AppListNameMatch.NAME) {
+            return Mono.just(byName);
+        }
+        return application.getTitle(applicationRecordService)
+                .map(title -> AppListSearch.matches(application.getName(), title, name))
+                .defaultIfEmpty(false);
+    }
+
     @Override
     public Flux<ApplicationInfoView> getAllAuthorisedApplications4CurrentOrgMember(@Nullable ApplicationType applicationType,
                                                                                    @Nullable ApplicationStatus applicationStatus, boolean withContainerSize, @Nullable String name, @Nullable String category) {
+        return getAllAuthorisedApplications4CurrentOrgMember(applicationType, applicationStatus, withContainerSize, name, category,
+                AppListNameMatch.NAME);
+    }
+
+    @Override
+    public Flux<ApplicationInfoView> getAllAuthorisedApplications4CurrentOrgMember(@Nullable ApplicationType applicationType,
+                                                                                   @Nullable ApplicationStatus applicationStatus, boolean withContainerSize, @Nullable String name, @Nullable String category,
+                                                                                   AppListNameMatch nameMatch) {
 
         return sessionUserService.getVisitorOrgMemberCache()
                 .flatMapMany(orgMember -> {
@@ -185,12 +234,12 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                                     return applicationService.findByOrganizationIdWithDsl(currentOrgId);
                                 }
                                 return applicationService.findByOrganizationIdWithoutDsl(currentOrgId);
-                            }).flatMap(application -> application.getCategory(applicationRecordService)
+                            }).filterWhen(application -> matchesName(application, name, nameMatch))
+                            .flatMap(application -> application.getCategory(applicationRecordService)
                                     .map(categoryValue -> Map.entry(application, categoryValue)))
                             .filter(entry -> (isNull(applicationType) || applicationType == ApplicationType.ALL || entry.getKey().getApplicationType() == applicationType.getValue())
                                     && (isNull(applicationStatus) || entry.getKey().getApplicationStatus() == applicationStatus)
-                                    && (isNull(name) || StringUtils.containsIgnoreCase(entry.getKey().getName(), name))
-                                    && (isNull(category) || StringUtils.containsIgnoreCase(entry.getValue(), category)))
+                                    && (isNull(category) || Strings.CI.contains(entry.getValue(), category)))
                             .map(Map.Entry::getKey)
                             .cache()
                             .collectList()
@@ -256,6 +305,7 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                     Flux<Bundle> bundleFlux = Flux.defer(() -> {
                                 return bundleService.findByUserId(visitorId);
                             })
+                            .filter(bundle -> isInWorkspace(bundle, currentOrgId))
                             .filter(bundle -> isNull(bundleStatus) || bundle.getBundleStatus() == bundleStatus)
                             .cache()
                             .collectList()
@@ -286,8 +336,6 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                             .flatMap(tuple -> {
                                 // build view
                                 Bundle bundle = tuple.getT1();
-                                Map<String, ResourcePermission> resourcePermissionMap = tuple.getT2();
-                                Map<String, User> userMap = tuple.getT3();
 
                                 BundleInfoView bundleInfoView = BundleInfoView.builder()
                                         .bundleId(bundle.getId())
@@ -321,9 +369,8 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                     }
 
                     // application flux
-                    Flux<Application> applicationFlux = Flux.defer(applicationService::findAllMarketplaceApps)
-                            .filter(application -> isNull(applicationType) || application.getApplicationType() == applicationType.getValue())
-                            .cache();
+                    Flux<Application> applicationFlux = FluxHelper.cacheCompletely(Flux.defer(applicationService::findAllMarketplaceApps)
+                            .filter(application -> isNull(applicationType) || application.getApplicationType() == applicationType.getValue()));
 
                     // user map
                     Mono<Map<String, User>> userMapMono = applicationFlux
@@ -356,9 +403,7 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                                         .applicationType(application.getApplicationType())
                                         .applicationStatus(application.getApplicationStatus())
                                         .orgId(application.getOrganizationId())
-                                        .orgName(Optional.ofNullable(orgMap.get(application.getOrganizationId()))
-                                                .map(Organization::getName)
-                                                .orElse(""))
+                                        .orgName(orgName(orgMap, application.getOrganizationId()))
                                         .creatorEmail(Optional.ofNullable(userMap.get(application.getCreatedBy()))
                                                 .map(User::getName)
                                                 .orElse(""))
@@ -371,7 +416,7 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                                 // marketplace specific fields
                                 return application.getPublishedApplicationDSL(applicationRecordService)
                                         .map(dsl -> {
-                                            Object settingsObj = dsl.getOrDefault("settings", new HashMap<>());
+                                            Object settingsObj = dsl.getOrDefault(DSL_SETTINGS, new HashMap<>());
                                             if (!(settingsObj instanceof Map)) {
                                                 return new HashMap<String, Object>(); // fallback if not a map
                                             }
@@ -379,10 +424,11 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                                         })
                                         .defaultIfEmpty(new HashMap<>())
                                         .map(settings -> {
-                                            marketplaceApplicationInfoView.setTitle((String) settings.getOrDefault("title", application.getName()));
-                                            marketplaceApplicationInfoView.setCategory((String) settings.get("category"));
-                                            marketplaceApplicationInfoView.setDescription((String) settings.get("description"));
-                                            marketplaceApplicationInfoView.setImage((String) settings.get("icon"));
+                                            marketplaceApplicationInfoView.setTitle(Optional.ofNullable(settingText(settings, SETTING_TITLE))
+                                                    .orElse(application.getName()));
+                                            marketplaceApplicationInfoView.setCategory(settingText(settings, SETTING_CATEGORY));
+                                            marketplaceApplicationInfoView.setDescription(settingText(settings, SETTING_DESCRIPTION));
+                                            marketplaceApplicationInfoView.setImage(settingText(settings, SETTING_ICON));
                                             return marketplaceApplicationInfoView;
                                         });
                             });
@@ -396,9 +442,8 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
         return sessionUserService.getVisitorOrgMemberCache()
                 .flatMapMany(orgMember -> {
                     // application flux
-                    Flux<Application> applicationFlux = Flux.defer(applicationService::findAllAgencyProfileApps)
-                            .filter(application -> isNull(applicationType) || application.getApplicationType() == applicationType.getValue())
-                            .cache();
+                    Flux<Application> applicationFlux = FluxHelper.cacheCompletely(Flux.defer(applicationService::findAllAgencyProfileApps)
+                            .filter(application -> isNull(applicationType) || application.getApplicationType() == applicationType.getValue()));
 
                     // user map
                     Mono<Map<String, User>> userMapMono = applicationFlux
@@ -431,7 +476,7 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                                         .applicationType(application.getApplicationType())
                                         .applicationStatus(application.getApplicationStatus())
                                         .orgId(application.getOrganizationId())
-                                        .orgName(orgMap.get(application.getOrganizationId()).getName())
+                                        .orgName(orgName(orgMap, application.getOrganizationId()))
                                         .creatorEmail(Optional.ofNullable(userMap.get(application.getCreatedBy()))
                                                 .map(User::getName)
                                                 .orElse(""))
@@ -454,8 +499,7 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                     }
 
                     // bundle flux
-                    Flux<Bundle> bundleFlux = Flux.defer(bundleService::findAllMarketplaceBundles)
-                            .cache();
+                    Flux<Bundle> bundleFlux = FluxHelper.cacheCompletely(Flux.defer(bundleService::findAllMarketplaceBundles));
 
                     // user map
                     Mono<Map<String, User>> userMapMono = bundleFlux
@@ -489,7 +533,7 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                                         .name(bundle.getName())
                                         .bundleStatus(bundle.getBundleStatus())
                                         .orgId(bundle.getOrganizationId())
-                                        .orgName(orgMap.get(bundle.getOrganizationId()).getName())
+                                        .orgName(orgName(orgMap, bundle.getOrganizationId()))
                                         .creatorEmail(Optional.ofNullable(userMap.get(bundle.getCreatedBy()))
                                                 .map(User::getName)
                                                 .orElse(""))
@@ -508,8 +552,7 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
         return sessionUserService.getVisitorOrgMemberCache()
                 .flatMapMany(orgMember -> {
                     // bundle flux
-                    Flux<Bundle> bundleFlux = Flux.defer(bundleService::findAllAgencyProfileBundles)
-                            .cache();
+                    Flux<Bundle> bundleFlux = FluxHelper.cacheCompletely(Flux.defer(bundleService::findAllAgencyProfileBundles));
 
                     // user map
                     Mono<Map<String, User>> userMapMono = bundleFlux
@@ -542,7 +585,7 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                                         .name(bundle.getName())
                                         .bundleStatus(bundle.getBundleStatus())
                                         .orgId(bundle.getOrganizationId())
-                                        .orgName(orgMap.get(bundle.getOrganizationId()).getName())
+                                        .orgName(orgName(orgMap, bundle.getOrganizationId()))
                                         .creatorEmail(Optional.ofNullable(userMap.get(bundle.getCreatedBy()))
                                                 .map(User::getName)
                                                 .orElse(""))
@@ -552,6 +595,31 @@ public class UserHomeApiServiceImpl implements UserHomeApiService {
                             });
 
                 });
+    }
+
+    /**
+     * Whether the bundle belongs to the workspace {@code orgId}: the bundle lists are those of the current workspace
+     * only. A blank workspace id matches nothing, and neither does a bundle stored without an organization.
+     */
+    private static boolean isInWorkspace(Bundle bundle, @Nullable String orgId) {
+        return StringUtils.isNotBlank(orgId) && orgId.equals(bundle.getOrganizationId());
+    }
+
+    /**
+     * A text setting of a published DSL, or null when it is missing or not text (BF-034: a number or a map there failed the
+     * whole listing with a ClassCastException). A setting of another type is dropped, not converted.
+     */
+    @Nullable
+    private static String settingText(Map<String, Object> settings, String key) {
+        return settings.get(key) instanceof String text ? text : null;
+    }
+
+    /**
+     * The name of a listing entry's organization, or {@link #UNKNOWN_ORG_NAME} when the organization no longer exists (BF-034:
+     * a deleted organization failed the whole listing with a NullPointerException).
+     */
+    private static String orgName(Map<String, Organization> orgMap, String orgId) {
+        return Optional.ofNullable(orgMap.get(orgId)).map(Organization::getName).orElse(UNKNOWN_ORG_NAME);
     }
 
     private Mono<ApplicationInfoView> buildView(Application application, ResourceRole maxRole, Map<String, User> userMap, @Nullable Instant lastViewTime,

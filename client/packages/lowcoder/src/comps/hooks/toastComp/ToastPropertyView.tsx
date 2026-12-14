@@ -19,8 +19,17 @@ export const ToastPropertyView = React.memo((props: { comp: any }) => {
           label: trans("toastComp.description"),
           placeholder: trans("toastComp.descriptionPlaceholder"),
         })}
+        {comp.children.textFormat.propertyView({
+          label: trans("toastComp.textFormat"),
+          tooltip: trans("toastComp.textFormatTooltip"),
+        })}
         {comp.children.type.propertyView({ 
           label: trans("toastComp.type"),
+        })}
+        {comp.children.notificationId.propertyView({
+          label: trans("toastComp.notificationId"),
+          tooltip: trans("toastComp.notificationIdTooltip"),
+          placeholder: "order-42",
         })}
       </Section>
       

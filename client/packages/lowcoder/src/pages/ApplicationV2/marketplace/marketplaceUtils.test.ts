@@ -1,6 +1,7 @@
 import { AppTypeEnum } from "constants/applicationConstants";
 import {
   appCategory,
+  appTitle,
   filterMarketplaceApps,
   MarketplaceApp,
   marketplaceAppUrl,
@@ -85,4 +86,42 @@ test("local apps keep their local viewer and community apps use the frontend ori
   expect(
     marketplaceAppUrl("1", "community", "https://app.lowcoder.cloud"),
   ).toBe("https://app.lowcoder.cloud/apps/1/view_marketplace");
+});
+
+/** The title rule of the app lists applies to the marketplace's display, sort and search. */
+describe("marketplace titles", () => {
+  const base = { applicationType: 1, createBy: "u", createAt: 1 } as unknown as MarketplaceApp;
+  const app = (applicationId: string, name: string, title?: string, extra: Partial<MarketplaceApp> = {}): MarketplaceApp => ({
+    ...base,
+    applicationId,
+    name,
+    title,
+    ...extra,
+  });
+  const found = (apps: MarketplaceApp[], query: string, sort = "name") =>
+    filterMarketplaceApps(apps, { query, category: "", type: "", creator: "", sort }).map((a) => a.applicationId);
+
+  test("shows the name for an expression or a blank title, and a plain title without surrounding spaces", () => {
+    expect(appTitle(app("a", "Gamma", '{{"Runtime"}}'))).toBe("Gamma");
+    expect(appTitle(app("a", "Gamma", "   "))).toBe("Gamma");
+    expect(appTitle(app("a", "Gamma", " Sales "))).toBe("Sales");
+  });
+
+  test("never searches the text of an expression title", () => {
+    expect(found([app("a", "Delta", '{{"hidden"}}')], "hidden")).toEqual([]);
+  });
+
+  test("searches the plain title, the name and the other fields", () => {
+    const apps = [app("a", "Alpha", "Orchid", { description: "ledger", orgName: "Acme", creatorEmail: "Dana", category: "billing" })];
+
+    for (const query of ["orchid", "alpha", "ledger", "acme", "dana", "billing"]) {
+      expect([query, found(apps, query)]).toEqual([query, ["a"]]);
+    }
+  });
+
+  test("places an app with an expression title by its name", () => {
+    const apps = [app("a", "A", "Z title"), app("b", "Z", "B title"), app("c", "M", '0 {{"x"}}')];
+
+    expect(found(apps, "")).toEqual(["b", "c", "a"]);
+  });
 });
