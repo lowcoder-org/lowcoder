@@ -29,7 +29,8 @@ import static org.lowcoder.plugins.SmtpGreenMailSupport.configMap;
  * real SMTP server (GreenMail, {@link SmtpGreenMailSupport}): good and bad credentials, the no-user branch, an unreachable port,
  * the session's port setting, and closing the transport.
  *
- * <p>Limits: plain SMTP only; the unreachable port is one that was free a moment ago (a closed server socket), so another
+ * <p>Limits: plain SMTP, upgraded with STARTTLS where the server offers it (GreenMail 2.1.17 does, with its own certificate, which the
+ * config of {@link SmtpGreenMailSupport#configMap} accepts through the data source's {@code trustAllCertificates} option); the unreachable port is one that was free a moment ago (a closed server socket), so another
  * process could in theory be listening on it; the test would then report a connection that succeeds.
  */
 public class SmtpEngineConnectionTest {
@@ -38,8 +39,8 @@ public class SmtpEngineConnectionTest {
     static final Duration BLOCK_TIMEOUT = Duration.ofSeconds(30);
     static final int DEFAULT_SMTP_PORT = 25;
     static final long WAIT_MILLIS = 10_000;
-    /** The SMTP reply code of a refused login (535, authentication credentials invalid): a refusal by the server, not by TLS or the network. */
-    static final String AUTH_REFUSED_CODE = "535";
+    /** The start of GreenMail's refusal of a login (reply 535 5.7.8, authentication credentials invalid): a refusal by the server, not by TLS or the network (a bare 535 could be part of a port number). */
+    static final String AUTH_REFUSED_REPLY = "535 5.7.8";
 
     private static GreenMail server;
     private final SmtpEngine engine = new SmtpEngine();
@@ -65,7 +66,7 @@ public class SmtpEngineConnectionTest {
         DatasourceTestResult result = test(label, config);
         assertFalse(result.isSuccess(), label + " must fail");
         String message = result.getInvalidMessage(Locale.ENGLISH);
-        assertTrue(message.contains(AUTH_REFUSED_CODE), label + ": the server refuses the login (" + AUTH_REFUSED_CODE + "): " + message);
+        assertTrue(message.contains(AUTH_REFUSED_REPLY), label + ": the server refuses the login (" + AUTH_REFUSED_REPLY + "): " + message);
     }
 
     @Test
