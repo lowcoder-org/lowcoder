@@ -127,6 +127,22 @@ export class DatasourcePage {
     return this.page.locator(`#${name}`);
   }
 
+  /**
+   * The checkbox of a form field, found by its label: the design system's checkbox gets no field id (its `CustomCheckbox` passes only
+   * `disabled`, `checked` and `onChange` to the antd checkbox), so `field(name)` cannot find it. The label is the checkbox's accessible name.
+   */
+  checkboxByLabel(label: string): Locator {
+    return this.page.getByRole("checkbox", { name: label });
+  }
+
+  /**
+   * A notice (an antd `Alert`, `role="alert"`) of the open form, found by its title. The field error messages of antd also have
+   * `role="alert"`, hence the text filter.
+   */
+  notice(title: string): Locator {
+    return this.page.getByRole("alert").filter({ hasText: title });
+  }
+
   /** The Save button of the open create or edit form. */
   get saveButton(): Locator {
     return this.page.getByRole("button", { name: "Save" });
