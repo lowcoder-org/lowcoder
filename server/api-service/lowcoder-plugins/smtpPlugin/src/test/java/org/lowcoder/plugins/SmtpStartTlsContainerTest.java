@@ -121,6 +121,21 @@ public class SmtpStartTlsContainerTest {
         assertTrue(STARTTLS.subjects().contains(subject), "the server stored the message: " + STARTTLS.subjects());
     }
 
+    /** The required mode against the same untrusted certificate: refused without the option, reached with it. */
+    @Test
+    public void inStarttlsRequiredModeTheUntrustedCertificateIsRefusedWithoutTheFlagAndAcceptedWithIt() {
+        Map<String, Object> values = new HashMap<>(STARTTLS.configMap());
+        values.put("tlsMode", "STARTTLS_REQUIRED");
+        DatasourceTestResult off = engine.testConnection(engine.resolveConfig(values)).block(BLOCK_TIMEOUT);
+        values.put("trustAllCertificates", true);
+        DatasourceTestResult on = engine.testConnection(engine.resolveConfig(values)).block(BLOCK_TIMEOUT);
+        assertNotNull(off);
+        assertNotNull(on);
+        System.out.println(TAG + "STARTTLS_REQUIRED against " + STARTTLS + ": option off success=" + off.isSuccess() + ", option on success=" + on.isSuccess());
+        assertFalse(off.isSuccess(), "the required mode refuses an untrusted certificate by default");
+        assertTrue(on.isSuccess(), "with the option on the same server is reached");
+    }
+
     @Test
     public void theSameEngineTestsAndSendsAgainstTheServerWithoutStarttls() {
         var datasource = engine.resolveConfig(PLAIN.configMap());

@@ -1,5 +1,7 @@
 package org.lowcoder.plugins;
 
+import org.lowcoder.sdk.contract.SelfSignedCertificate;
+
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import java.io.IOException;
@@ -41,10 +43,9 @@ final class SmtpTestCertificates {
     private SmtpTestCertificates() {
     }
 
-    /** A self-signed certificate that is valid now. */
+    /** A self-signed certificate that is valid now (the sdk's test helper: {@code CN=localhost}, names {@code 127.0.0.1} and {@code localhost}). */
     static SSLContext selfSigned(Path directory) {
-        keyPair(directory, "self-signed", "self-signed.p12", LOCALHOST_NAME, LOCALHOST_NAMES, null);
-        return serverContext(directory.resolve("self-signed.p12"));
+        return SelfSignedCertificate.generate(directory, "self-signed").serverContext();
     }
 
     /** A self-signed certificate whose validity ended nine days ago. */
@@ -115,20 +116,31 @@ final class SmtpTestCertificates {
         List<String> command = new ArrayList<>();
         command.add(Path.of(System.getProperty("java.home"), "bin", "keytool").toString());
         command.addAll(List.of(arguments));
+        Path log = null;
         try {
-            Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
-            String output;
-            try (InputStream in = process.getInputStream()) {
-                output = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            // the output goes to a file, so the deadline below is the only wait: a keytool that stalls cannot hang the test on its output
+            log = Files.createTempFile("smtp-test-keytool", ".log");
+            Process process = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+            if (!process.waitFor(KEYTOOL_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                throw new IllegalStateException(String.join(" ", command) + " did not finish in " + KEYTOOL_TIMEOUT_SECONDS + " seconds");
             }
-            if (!process.waitFor(KEYTOOL_TIMEOUT_SECONDS, TimeUnit.SECONDS) || process.exitValue() != 0) {
-                throw new IllegalStateException(String.join(" ", command) + " failed:\n" + output);
+            if (process.exitValue() != 0) {
+                throw new IllegalStateException(String.join(" ", command) + " failed:\n" + Files.readString(log, StandardCharsets.UTF_8));
             }
         } catch (IOException e) {
             throw new UncheckedIOException("cannot run keytool", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted while running keytool", e);
+        } finally {
+            if (log != null) {
+                try {
+                    Files.deleteIfExists(log);
+                } catch (IOException e) {
+                    // a left-over temporary log is harmless
+                }
+            }
         }
     }
 }

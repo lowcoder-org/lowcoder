@@ -31,8 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * For each one {@code testConnection} is run twice, with the option off (it must be refused: the control, the default of every data
  * source) and on (it must connect: the same server, so the refusal was the certificate and nothing else).
  *
- * <p>Limits: implicit TLS only; STARTTLS is covered through GreenMail in {@code SmtpEngineDeliveryTest} and through the smtp4dev
- * container in {@code SmtpStartTlsContainerTest}. The server answers the greeting, EHLO and QUIT and nothing more.
+ * <p>Limits: implicit TLS only; STARTTLS (when offered and required) is covered through the smtp4dev container in
+ * {@code SmtpStartTlsContainerTest}. The server answers the greeting, EHLO and QUIT and nothing more.
  */
 public class SmtpTrustAllCertificatesTest {
 
