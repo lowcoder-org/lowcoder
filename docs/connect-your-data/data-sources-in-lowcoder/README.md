@@ -34,7 +34,7 @@ As of 2023, you can use the following included Data sources:
 
 **Open API Specification APIs** enable a GUI interface to access REST APIs. It's excellent for ensuring consistency and ease of use when working with APIs.
 
-**SMTP** is used for sending and receiving email. It's essential for email communication in various applications, including transactional messages and notifications.
+[**SMTP**](smtp.md) is used for sending and receiving email. It's essential for email communication in various applications, including transactional messages and notifications.
 
 **Google Sheets** is a cloud-based spreadsheet software. It's amazing for collaborative data analysis, reporting, and sharing information in real-time.
 
