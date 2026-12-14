@@ -184,6 +184,7 @@
     * [ClickHouse](connect-your-data/data-sources-in-lowcoder/bigdata-and-olap/clickhouse.md)
     * [Elasticsearch](connect-your-data/data-sources-in-lowcoder/bigdata-and-olap/elasticsearch.md)
   * [Websocket Datasource](connect-your-data/data-sources-in-lowcoder/websocket-datasource.md)
+  * [SMTP](connect-your-data/data-sources-in-lowcoder/smtp.md)
 * [Query basics](connect-your-data/query-basics/README.md)
   * [Bind Query Data to Components](connect-your-data/query-basics/bind-query-data-to-components.md)
   * [Query library](connect-your-data/query-basics/query-library.md)
