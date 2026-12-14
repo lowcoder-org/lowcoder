@@ -442,10 +442,15 @@ export async function createMysqlDatasource(
   return data.id;
 }
 
-/** The request body of an SMTP data source without credentials; `tlsMode` is sent only when given. */
-export function smtpDatasourceBody(params: { orgId: string; name: string; host: string; port: number; tlsMode?: string }): object {
-  const { orgId, name, host, port, tlsMode } = params;
-  return { name, type: "smtp", organizationId: orgId, datasourceConfig: { host, port, ...(tlsMode === undefined ? {} : { tlsMode }) } };
+/** The request body of an SMTP data source without credentials; `tlsMode` and `trustAllCertificates` are sent only when given. */
+export function smtpDatasourceBody(params: { orgId: string; name: string; host: string; port: number; tlsMode?: string; trustAllCertificates?: boolean }): object {
+  const { orgId, name, host, port, tlsMode, trustAllCertificates } = params;
+  return {
+    name,
+    type: "smtp",
+    organizationId: orgId,
+    datasourceConfig: { host, port, ...(tlsMode === undefined ? {} : { tlsMode }), ...(trustAllCertificates === undefined ? {} : { trustAllCertificates }) },
+  };
 }
 
 /** Creates an SMTP data source in the workspace; returns its id. */
