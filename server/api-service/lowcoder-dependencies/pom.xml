@@ -133,7 +133,7 @@
 			<dependency>
 				<groupId>io.sentry</groupId>
 				<artifactId>sentry-spring-boot-4</artifactId>
-				<version>8.66.0</version>
+				<version>8.67.0</version>
 			</dependency>
 
 			<dependency>
