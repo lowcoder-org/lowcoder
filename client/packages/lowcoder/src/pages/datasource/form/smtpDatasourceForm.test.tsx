@@ -62,6 +62,7 @@ const TRUST_ALL_LABEL = "Trust any server certificate (no verification)";
 const TRUST_ALL_TOOLTIP = "Turns off the check of the mail server's certificate: any certificate is accepted, self-signed, expired, from an unknown issuer or for another host.";
 const WARNING_TITLE = "Certificate verification is off";
 const WARNING_SENTENCE = "This data source accepts ANY server certificate.";
+const WARNING_INTERCEPTION = "Anyone who can intercept the connection can read the login and every mail sent through it.";
 
 function TrustAllHarness({ trustAll }: { trustAll?: boolean }) {
   [form] = Form.useForm();
@@ -93,6 +94,7 @@ describe("SMTPDatasourceForm trust any certificate", () => {
     expect(form.getFieldValue("trustAllCertificates")).toBe(true);
     expect(notice()).toHaveTextContent(WARNING_TITLE);
     expect(notice()).toHaveTextContent(WARNING_SENTENCE);
+    expect(notice()).toHaveTextContent(WARNING_INTERCEPTION);
 
     fireEvent.click(checkbox());
     await waitFor(() => expect(notice()).toBeNull());
