@@ -245,6 +245,21 @@ test.describe("existing builders keep their output", () => {
     });
   });
 
+  test("an SMTP data source body carries trustAllCertificates only when one is given, false included", () => {
+    const base = { orgId: "org1", name: "ds", host: "e2e-echo", port: 2525 };
+    const config = (body: object): Record<string, unknown> => (body as { datasourceConfig: Record<string, unknown> }).datasourceConfig;
+
+    expect(config(smtpDatasourceBody(base)), "absent").not.toHaveProperty("trustAllCertificates");
+    expect(config(smtpDatasourceBody({ ...base, trustAllCertificates: true })), "true").toHaveProperty("trustAllCertificates", true);
+    expect(config(smtpDatasourceBody({ ...base, trustAllCertificates: false })), "false is sent, not dropped").toHaveProperty("trustAllCertificates", false);
+    expect(config(smtpDatasourceBody({ ...base, tlsMode: "SSL_TLS", trustAllCertificates: true })), "with a mode").toEqual({
+      host: "e2e-echo",
+      port: 2525,
+      tlsMode: "SSL_TLS",
+      trustAllCertificates: true,
+    });
+  });
+
   test("createSmtpDatasource posts that body to the data sources and returns the new id", async () => {
     const posted: { url: string; data: unknown }[] = [];
     const answer = { ok: () => true, status: () => 200, text: async () => JSON.stringify({ code: API_OK, data: { id: "ds-new" } }) };
