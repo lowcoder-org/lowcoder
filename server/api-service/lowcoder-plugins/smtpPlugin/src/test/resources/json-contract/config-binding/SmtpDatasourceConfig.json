@@ -8,7 +8,8 @@
         "port" : 587,
         "username" : "mailer@example.com",
         "password" : "pw",
-        "tlsMode" : "SSL_TLS"
+        "tlsMode" : "SSL_TLS",
+        "trustAllCertificates" : true
       },
       "classes" : {
         "" : "org.lowcoder.plugins.SmtpDatasourceConfig",
@@ -16,11 +17,12 @@
         "/port" : "java.lang.Integer",
         "/username" : "java.lang.String",
         "/password" : "java.lang.String",
-        "/tlsMode" : "java.lang.String"
+        "/tlsMode" : "java.lang.String",
+        "/trustAllCertificates" : "java.lang.Boolean"
       },
-      "noView" : {"host":"smtp.example.com","port":587,"username":"mailer@example.com","password":"pw","tlsMode":"SSL_TLS"},
-      "Public" : {"host":"smtp.example.com","port":587,"username":"mailer@example.com","tlsMode":"SSL_TLS"},
-      "Internal" : {"host":"smtp.example.com","port":587,"username":"mailer@example.com","password":"pw","tlsMode":"SSL_TLS"}
+      "noView" : {"host":"smtp.example.com","port":587,"username":"mailer@example.com","password":"pw","tlsMode":"SSL_TLS","trustAllCertificates":true},
+      "Public" : {"host":"smtp.example.com","port":587,"username":"mailer@example.com","tlsMode":"SSL_TLS","trustAllCertificates":true},
+      "Internal" : {"host":"smtp.example.com","port":587,"username":"mailer@example.com","password":"pw","tlsMode":"SSL_TLS","trustAllCertificates":true}
     },
     "scalarsAsStrings" : {
       "class" : "org.lowcoder.plugins.SmtpDatasourceConfig",
@@ -30,7 +32,8 @@
         "port" : 465,
         "username" : null,
         "password" : null,
-        "tlsMode" : null
+        "tlsMode" : null,
+        "trustAllCertificates" : null
       },
       "classes" : {
         "" : "org.lowcoder.plugins.SmtpDatasourceConfig",
@@ -38,11 +41,12 @@
         "/port" : "java.lang.Integer",
         "/username" : "null",
         "/password" : "null",
-        "/tlsMode" : "null"
+        "/tlsMode" : "null",
+        "/trustAllCertificates" : "null"
       },
-      "noView" : {"host":"smtp.example.com","port":465,"username":null,"password":null,"tlsMode":null},
-      "Public" : {"host":"smtp.example.com","port":465,"username":null,"tlsMode":null},
-      "Internal" : {"host":"smtp.example.com","port":465,"username":null,"password":null,"tlsMode":null}
+      "noView" : {"host":"smtp.example.com","port":465,"username":null,"password":null,"tlsMode":null,"trustAllCertificates":null},
+      "Public" : {"host":"smtp.example.com","port":465,"username":null,"tlsMode":null,"trustAllCertificates":null},
+      "Internal" : {"host":"smtp.example.com","port":465,"username":null,"password":null,"tlsMode":null,"trustAllCertificates":null}
     },
     "decimalPort" : {
       "class" : "org.lowcoder.plugins.SmtpDatasourceConfig",
@@ -52,7 +56,8 @@
         "port" : 25,
         "username" : null,
         "password" : null,
-        "tlsMode" : null
+        "tlsMode" : null,
+        "trustAllCertificates" : null
       },
       "classes" : {
         "" : "org.lowcoder.plugins.SmtpDatasourceConfig",
@@ -60,11 +65,12 @@
         "/port" : "java.lang.Integer",
         "/username" : "null",
         "/password" : "null",
-        "/tlsMode" : "null"
+        "/tlsMode" : "null",
+        "/trustAllCertificates" : "null"
       },
-      "noView" : {"host":"smtp.example.com","port":25,"username":null,"password":null,"tlsMode":null},
-      "Public" : {"host":"smtp.example.com","port":25,"username":null,"tlsMode":null},
-      "Internal" : {"host":"smtp.example.com","port":25,"username":null,"password":null,"tlsMode":null}
+      "noView" : {"host":"smtp.example.com","port":25,"username":null,"password":null,"tlsMode":null,"trustAllCertificates":null},
+      "Public" : {"host":"smtp.example.com","port":25,"username":null,"tlsMode":null,"trustAllCertificates":null},
+      "Internal" : {"host":"smtp.example.com","port":25,"username":null,"password":null,"tlsMode":null,"trustAllCertificates":null}
     },
     "longPort" : {
       "error" : "org.lowcoder.sdk.exception.PluginException: DATASOURCE_ARGUMENT_ERROR INVALID_SMTP_CONFIG"
@@ -77,7 +83,8 @@
         "port" : 0,
         "username" : null,
         "password" : null,
-        "tlsMode" : null
+        "tlsMode" : null,
+        "trustAllCertificates" : null
       },
       "classes" : {
         "" : "org.lowcoder.plugins.SmtpDatasourceConfig",
@@ -85,11 +92,87 @@
         "/port" : "java.lang.Integer",
         "/username" : "null",
         "/password" : "null",
-        "/tlsMode" : "null"
+        "/tlsMode" : "null",
+        "/trustAllCertificates" : "null"
       },
-      "noView" : {"host":null,"port":0,"username":null,"password":null,"tlsMode":null},
-      "Public" : {"host":null,"port":0,"username":null,"tlsMode":null},
-      "Internal" : {"host":null,"port":0,"username":null,"password":null,"tlsMode":null}
+      "noView" : {"host":null,"port":0,"username":null,"password":null,"tlsMode":null,"trustAllCertificates":null},
+      "Public" : {"host":null,"port":0,"username":null,"tlsMode":null,"trustAllCertificates":null},
+      "Internal" : {"host":null,"port":0,"username":null,"password":null,"tlsMode":null,"trustAllCertificates":null}
+    },
+    "trustAllAsText" : {
+      "class" : "org.lowcoder.plugins.SmtpDatasourceConfig",
+      "fields" : {
+        "@class" : "org.lowcoder.plugins.SmtpDatasourceConfig",
+        "host" : "smtp.example.com",
+        "port" : 0,
+        "username" : null,
+        "password" : null,
+        "tlsMode" : null,
+        "trustAllCertificates" : true
+      },
+      "classes" : {
+        "" : "org.lowcoder.plugins.SmtpDatasourceConfig",
+        "/host" : "java.lang.String",
+        "/port" : "java.lang.Integer",
+        "/username" : "null",
+        "/password" : "null",
+        "/tlsMode" : "null",
+        "/trustAllCertificates" : "java.lang.Boolean"
+      },
+      "noView" : {"host":"smtp.example.com","port":0,"username":null,"password":null,"tlsMode":null,"trustAllCertificates":true},
+      "Public" : {"host":"smtp.example.com","port":0,"username":null,"tlsMode":null,"trustAllCertificates":true},
+      "Internal" : {"host":"smtp.example.com","port":0,"username":null,"password":null,"tlsMode":null,"trustAllCertificates":true}
+    },
+    "trustAllAsNumber" : {
+      "class" : "org.lowcoder.plugins.SmtpDatasourceConfig",
+      "fields" : {
+        "@class" : "org.lowcoder.plugins.SmtpDatasourceConfig",
+        "host" : "smtp.example.com",
+        "port" : 0,
+        "username" : null,
+        "password" : null,
+        "tlsMode" : null,
+        "trustAllCertificates" : true
+      },
+      "classes" : {
+        "" : "org.lowcoder.plugins.SmtpDatasourceConfig",
+        "/host" : "java.lang.String",
+        "/port" : "java.lang.Integer",
+        "/username" : "null",
+        "/password" : "null",
+        "/tlsMode" : "null",
+        "/trustAllCertificates" : "java.lang.Boolean"
+      },
+      "noView" : {"host":"smtp.example.com","port":0,"username":null,"password":null,"tlsMode":null,"trustAllCertificates":true},
+      "Public" : {"host":"smtp.example.com","port":0,"username":null,"tlsMode":null,"trustAllCertificates":true},
+      "Internal" : {"host":"smtp.example.com","port":0,"username":null,"password":null,"tlsMode":null,"trustAllCertificates":true}
+    },
+    "trustAllBlank" : {
+      "class" : "org.lowcoder.plugins.SmtpDatasourceConfig",
+      "fields" : {
+        "@class" : "org.lowcoder.plugins.SmtpDatasourceConfig",
+        "host" : "smtp.example.com",
+        "port" : 0,
+        "username" : null,
+        "password" : null,
+        "tlsMode" : null,
+        "trustAllCertificates" : null
+      },
+      "classes" : {
+        "" : "org.lowcoder.plugins.SmtpDatasourceConfig",
+        "/host" : "java.lang.String",
+        "/port" : "java.lang.Integer",
+        "/username" : "null",
+        "/password" : "null",
+        "/tlsMode" : "null",
+        "/trustAllCertificates" : "null"
+      },
+      "noView" : {"host":"smtp.example.com","port":0,"username":null,"password":null,"tlsMode":null,"trustAllCertificates":null},
+      "Public" : {"host":"smtp.example.com","port":0,"username":null,"tlsMode":null,"trustAllCertificates":null},
+      "Internal" : {"host":"smtp.example.com","port":0,"username":null,"password":null,"tlsMode":null,"trustAllCertificates":null}
+    },
+    "trustAllNotBoolean" : {
+      "error" : "org.lowcoder.sdk.exception.PluginException: DATASOURCE_ARGUMENT_ERROR INVALID_SMTP_CONFIG"
     },
     "unknownProperty" : "ignored: binds as form full"
   }

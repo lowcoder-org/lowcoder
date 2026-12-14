@@ -13,9 +13,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Unit SM-3 (task L5-10): {@code SmtpEngine.resolveConfig} and {@code validateConfig}, and {@code SmtpDatasourceConfig}: merge of
@@ -89,6 +91,43 @@ public class SmtpDatasourceConfigTest {
         for (String invalid : new String[] {"TLS9", "ssl_tls"}) {
             assertEquals(Set.of("INVALID_SMTP_TLS_MODE"), engine.validateConfig(config(Map.of("host", HOST, "tlsMode", invalid))), invalid);
         }
+    }
+
+    /** The trust-all option is off unless the bound value is an explicit true: absent, null, false and an emptied field all mean off. */
+    @Test
+    public void theTrustAllFlagIsOffWhenAbsentNullFalseOrBlank() {
+        Map<String, Object> withNull = new HashMap<>(Map.of("host", HOST));
+        withNull.put("trustAllCertificates", null);
+        for (Map.Entry<String, SmtpDatasourceConfig> off : Map.of(
+                "absent", config(Map.of("host", HOST)),
+                "null", config(withNull),
+                "false", config(Map.of("host", HOST, "trustAllCertificates", false)),
+                "blank", config(Map.of("host", HOST, "trustAllCertificates", ""))).entrySet()) {
+            System.out.println(TAG + "trust all, " + off.getKey() + " -> " + off.getValue().trustsAllCertificates());
+            assertFalse(off.getValue().trustsAllCertificates(), off.getKey());
+        }
+        assertTrue(config(Map.of("host", HOST, "trustAllCertificates", true)).trustsAllCertificates(), "an explicit true is the only way on");
+    }
+
+    /** An update that omits the option keeps the stored one; an explicit false turns it off; an explicit true turns it on. */
+    @Test
+    public void mergeKeepsAStoredTrustAllFlagWhenTheUpdateOmitsIt() {
+        SmtpDatasourceConfig storedOn = config(Map.of("host", HOST, "trustAllCertificates", true));
+        SmtpDatasourceConfig storedOff = config(Map.of("host", HOST, "trustAllCertificates", false));
+        SmtpDatasourceConfig storedAbsent = config(Map.of("host", HOST));
+        Map<String, Object> omitted = Map.of("host", HOST);
+        boolean onKept = ((SmtpDatasourceConfig) storedOn.mergeWithUpdatedConfig(config(omitted))).trustsAllCertificates();
+        boolean onThenOff = ((SmtpDatasourceConfig) storedOn.mergeWithUpdatedConfig(config(Map.of("host", HOST, "trustAllCertificates", false)))).trustsAllCertificates();
+        boolean absentThenOn = ((SmtpDatasourceConfig) storedAbsent.mergeWithUpdatedConfig(config(Map.of("host", HOST, "trustAllCertificates", true)))).trustsAllCertificates();
+        boolean offKept = ((SmtpDatasourceConfig) storedOff.mergeWithUpdatedConfig(config(omitted))).trustsAllCertificates();
+        boolean absentKept = ((SmtpDatasourceConfig) storedAbsent.mergeWithUpdatedConfig(config(omitted))).trustsAllCertificates();
+        System.out.println(TAG + "merge of the trust-all flag: on+omitted=" + onKept + " on+false=" + onThenOff + " absent+true=" + absentThenOn
+                + " off+omitted=" + offKept + " absent+omitted=" + absentKept);
+        assertTrue(onKept, "a stored true survives an update that omits it");
+        assertFalse(onThenOff, "an explicit false turns it off");
+        assertTrue(absentThenOn, "an explicit true turns it on");
+        assertFalse(offKept, "a stored false stays off");
+        assertFalse(absentKept, "an absent option stays off");
     }
 
     /** A config of another datasource type. */
