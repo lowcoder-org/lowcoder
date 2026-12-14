@@ -4,7 +4,8 @@
     "port": 587,
     "username": "mailer@example.com",
     "password": "pw",
-    "tlsMode": "SSL_TLS"
+    "tlsMode": "SSL_TLS",
+    "trustAllCertificates": true
   },
   "scalarsAsStrings": {
     "host": "smtp.example.com",
@@ -18,5 +19,21 @@
     "host": "smtp.example.com",
     "port": 4294967296
   },
-  "empty": {}
+  "empty": {},
+  "trustAllAsText": {
+    "host": "smtp.example.com",
+    "trustAllCertificates": "true"
+  },
+  "trustAllAsNumber": {
+    "host": "smtp.example.com",
+    "trustAllCertificates": 1
+  },
+  "trustAllBlank": {
+    "host": "smtp.example.com",
+    "trustAllCertificates": ""
+  },
+  "trustAllNotBoolean": {
+    "host": "smtp.example.com",
+    "trustAllCertificates": "yes"
+  }
 }
