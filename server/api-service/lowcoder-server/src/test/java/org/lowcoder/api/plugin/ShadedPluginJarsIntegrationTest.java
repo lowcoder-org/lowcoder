@@ -103,8 +103,8 @@ public class ShadedPluginJarsIntegrationTest {
 
     static final String SMTP_LOGIN = "mailer";
     static final String SMTP_PASSWORD = "mailer-pw";
-    /** The SMTP reply code of a refused login (535, authentication credentials invalid): a refusal by the server, not by TLS or the network. */
-    static final String SMTP_AUTH_REFUSED_CODE = "535";
+    /** The start of GreenMail's refusal of a login (reply 535 5.7.8, authentication credentials invalid): a refusal by the server, not by TLS or the network (a bare 535 could be part of a port number). */
+    static final String SMTP_AUTH_REFUSED_REPLY = "535 5.7.8";
     static final String SMTP_LOGIN_EMAIL = "mailer@example.com";
     static final String LOOPBACK = "127.0.0.1";
     static final String INVALID_HOST = "INVALID_HOST";
@@ -507,8 +507,8 @@ public class ShadedPluginJarsIntegrationTest {
     public void smtpPluginRunsFromItsShadedJarAndTheMailIsReadBackFromTheServer() throws Exception {
         DatasourceTestResult refused = new Datasource(SMTP, smtpDatasource("wrong-" + SMTP_PASSWORD)).test();
         assertFalse(refused.isSuccess(), "a wrong password fails the SMTP test-connection");
-        assertTrue(refused.getInvalidMessage(Locale.ENGLISH).contains(SMTP_AUTH_REFUSED_CODE),
-                "the server refuses the login (" + SMTP_AUTH_REFUSED_CODE + "), TLS did not fail: " + refused.getInvalidMessage(Locale.ENGLISH));
+        assertTrue(refused.getInvalidMessage(Locale.ENGLISH).contains(SMTP_AUTH_REFUSED_REPLY),
+                "the server refuses the login (" + SMTP_AUTH_REFUSED_REPLY + "), TLS did not fail: " + refused.getInvalidMessage(Locale.ENGLISH));
 
         Datasource datasource = new Datasource(SMTP, smtpDatasource(SMTP_PASSWORD));
         Set<String> invalid = datasource.validate();

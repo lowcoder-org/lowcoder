@@ -29,8 +29,8 @@ public class SmtpEngineOpenRelayTest {
     static final String TAG = "[SmtpEngineOpenRelayTest] ";
     static final Duration BLOCK_TIMEOUT = Duration.ofSeconds(30);
     static final long WAIT_MILLIS = 10_000;
-    /** The SMTP reply code of a refused login (535, authentication credentials invalid): a refusal by the server, not by TLS or the network. */
-    static final String AUTH_REFUSED_CODE = "535";
+    /** The start of GreenMail's refusal of a login (reply 535 5.7.8, authentication credentials invalid): a refusal by the server, not by TLS or the network (a bare 535 could be part of a port number). */
+    static final String AUTH_REFUSED_REPLY = "535 5.7.8";
 
     private static GreenMail server;
     private final SmtpEngine engine = new SmtpEngine();
@@ -99,8 +99,8 @@ public class SmtpEngineOpenRelayTest {
         QueryExecutionResult result = send(config);
         System.out.println(TAG + "empty user: " + result.getQueryCode());
         assertEquals("QUERY_EXECUTION_ERROR", result.getQueryCode());
-        assertTrue(String.valueOf(result.getMessageArgs()[0]).contains(AUTH_REFUSED_CODE),
-                "the open relay refuses the empty login (" + AUTH_REFUSED_CODE + "), TLS did not fail: " + result.getMessageArgs()[0]);
+        assertTrue(String.valueOf(result.getMessageArgs()[0]).contains(AUTH_REFUSED_REPLY),
+                "the open relay refuses the empty login (" + AUTH_REFUSED_REPLY + "), TLS did not fail: " + result.getMessageArgs()[0]);
         assertEquals(before, server.getReceivedMessages().length, "nothing was stored");
     }
 
