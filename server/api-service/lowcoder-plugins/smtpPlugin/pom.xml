@@ -40,11 +40,13 @@
         </dependency>
 
         <!-- an in-process SMTP server for the plugin's tests; 2.0.x is the line built on jakarta.mail 2.0. JUnit 4 is
-             excluded: greenmail needs it only for its JUnit 4 rule, and every module tests with JUnit 5 only -->
+             excluded: greenmail needs it only for its JUnit 4 rule, and every module tests with JUnit 5 only.
+             2.1.17 and later offer STARTTLS with a certificate the JVM does not trust; the tests connect with the data source's
+             trustAllCertificates option on (SmtpGreenMailSupport) -->
         <dependency>
             <groupId>com.icegreen</groupId>
             <artifactId>greenmail</artifactId>
-            <version>2.1.15</version>
+            <version>2.1.17</version>
             <scope>test</scope>
             <exclusions>
                 <exclusion>
