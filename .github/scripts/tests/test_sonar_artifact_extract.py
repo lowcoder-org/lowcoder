@@ -1,3 +1,4 @@
+import contextlib
 import io
 import os
 import sys
@@ -13,6 +14,19 @@ import sonar_artifact_extract as ex  # noqa: E402
 DIR_A = "server/api-service/lowcoder-domain/target"
 DIR_B = "server/api-service/lowcoder-plugins/mongoPlugin/target"
 ALLOWED = [DIR_A, DIR_B]
+SRC = "client/packages/lowcoder/src"
+A_TS = f"{SRC}/a.ts"
+B_TS = f"{SRC}/b.ts"
+# jest's shape: a TN line before every record, function lines, DA and BRDA lines, totals.
+GOOD_LCOV = (
+    f"TN:\nSF:{A_TS}\nFN:1,f\nFNF:1\nFNH:1\nFNDA:1,f\nDA:1,1\nDA:2,0\nLF:2\nLH:1\n"
+    "BRDA:1,0,0,1\nBRDA:1,0,1,-\nBRF:2\nBRH:1\nend_of_record\n"
+    f"TN:\nSF:{B_TS}\nDA:1,5\nLF:1\nLH:1\nend_of_record\n"
+)
+CANONICAL = (
+    f"SF:{A_TS}\nDA:1,1\nDA:2,0\nBRDA:1,0,0,1\nBRDA:1,0,1,-\nend_of_record\n"
+    f"SF:{B_TS}\nDA:1,5\nend_of_record\n"
+)
 
 
 class Base(unittest.TestCase):
@@ -64,6 +78,27 @@ class Base(unittest.TestCase):
             entries.append((d, "dir", None))
             entries.append((f"{d}/classes/A.class", "file", b"\xca\xfe"))
         return entries
+
+    def make_sources(self, **files):
+        """Source files below the workspace; default: a.ts with 3 lines and b.ts with 2."""
+        files = files or {"a.ts": "1\n2\n3\n", "b.ts": "1\n2\n"}
+        directory = self.workspace / SRC
+        directory.mkdir(parents=True, exist_ok=True)
+        for name, text in files.items():
+            (directory / name).write_text(text, encoding="utf-8")
+
+    def write_lcov(self, text, directory="lcov"):
+        """A report `lcov.info` in its own directory below the temp root; returns its path."""
+        folder = self.tmp / directory
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "lcov.info"
+        path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+        return str(path)
+
+    def output_path(self):
+        folder = self.tmp / "out"
+        folder.mkdir(exist_ok=True)
+        return str(folder / "canonical.info")
 
     def run_extract(self, **kwargs):
         return ex.extract_and_place(
@@ -259,37 +294,54 @@ class ExtractTest(Base):
             self.run_extract()
 
     def cli_args(self, **overrides):
+        """The CLI arguments. A value that is a list repeats its flag; None leaves the flag out."""
+        self.make_sources()
         values = {
             "--properties": str(self.props),
             "--archive": str(self.archive),
+            "--lcov": [] if "--lcov" in overrides else [self.write_lcov(GOOD_LCOV)],
+            "--lcov-out": self.output_path(),
             "--staging": str(self.staging),
             "--workspace": str(self.workspace),
         }
         values.update(overrides)
-        return [item for pair in values.items() for item in pair]
+        args = []
+        for flag, value in values.items():
+            if value is None:
+                continue
+            for item in value if isinstance(value, list) else [value]:
+                args += [flag, str(item)]
+        return args
 
     def cli_env(self):
         return {ex.ENV_TEMP_ROOT: str(self.tmp), ex.ENV_WORKSPACE_ROOT: str(self.workspace)}
 
     def run_main(self, args, env):
-        stderr = io.StringIO()
-        original = sys.stderr
-        sys.stderr = stderr
+        """Returns (exit code, stderr, stdout)."""
+        stderr, stdout = io.StringIO(), io.StringIO()
+        original = sys.stderr, sys.stdout
+        sys.stderr, sys.stdout = stderr, stdout
         try:
             code = ex.main(args, env)
         finally:
-            sys.stderr = original
-        return code, stderr.getvalue()
+            sys.stderr, sys.stdout = original
+        return code, stderr.getvalue(), stdout.getvalue()
 
     def test_main_happy_path(self):
         self.build_tar(self.good_entries())
-        code, _ = self.run_main(self.cli_args(), self.cli_env())
-        self.assertEqual(code, ex.EXIT_OK)
+        args = self.cli_args()
+        code, err, out = self.run_main(args, self.cli_env())
+        self.assertEqual(code, ex.EXIT_OK, err)
         self.assertTrue((self.workspace / DIR_A / "classes" / "A.class").is_file())
+        self.assertEqual(
+            out.splitlines(),
+            ["validated client coverage report: 2 source files", "placed compiled classes into the workspace"],
+        )
+        self.assertEqual(Path(args[args.index("--lcov-out") + 1]).read_text(encoding="utf-8"), CANONICAL)
 
     def test_main_returns_nonzero_with_specific_message(self):
         self.build_tar(self.good_entries() + [("/tmp/x", "file", b"x")])
-        code, err = self.run_main(self.cli_args(), self.cli_env())
+        code, err, _ = self.run_main(self.cli_args(), self.cli_env())
         self.assertEqual(code, ex.EXIT_FAILURE)
         self.assertIn("MemberError", err)
 
@@ -298,9 +350,9 @@ class ExtractTest(Base):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         elsewhere = os.path.join(outside.name, "x")
-        for flag in ["--properties", "--archive", "--staging", "--workspace"]:
+        for flag in ["--properties", "--archive", "--staging", "--workspace", "--lcov", "--lcov-out"]:
             with self.subTest(flag=flag):
-                code, err = self.run_main(self.cli_args(**{flag: elsewhere}), self.cli_env())
+                code, err, _ = self.run_main(self.cli_args(**{flag: elsewhere}), self.cli_env())
                 self.assertEqual(code, ex.EXIT_FAILURE)
                 self.assertIn("PathConfinementError", err)
                 self.assertIn(flag, err)
@@ -310,7 +362,7 @@ class ExtractTest(Base):
     def test_main_rejects_dotdot_escape(self):
         self.build_tar(self.good_entries())
         escape = str(self.tmp / ".." / "escape")
-        code, err = self.run_main(self.cli_args(**{"--staging": escape}), self.cli_env())
+        code, err, _ = self.run_main(self.cli_args(**{"--staging": escape}), self.cli_env())
         self.assertEqual(code, ex.EXIT_FAILURE)
         self.assertIn("PathConfinementError", err)
 
@@ -320,9 +372,394 @@ class ExtractTest(Base):
             with self.subTest(missing=missing):
                 env = self.cli_env()
                 del env[missing]
-                code, err = self.run_main(self.cli_args(), env)
+                code, err, _ = self.run_main(self.cli_args(), env)
                 self.assertEqual(code, ex.EXIT_FAILURE)
                 self.assertIn("PathConfinementError", err)
+
+
+    def test_main_requires_lcov_args(self):
+        self.build_tar(self.good_entries())
+        for flag in ["--lcov", "--lcov-out"]:
+            with self.subTest(flag=flag):
+                with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
+                    ex.main(self.cli_args(**{flag: None}), self.cli_env())
+                self.assertEqual(raised.exception.code, 2)
+        self.assertFalse((self.workspace / DIR_A).exists())
+
+    def test_main_bad_report_places_no_classes(self):
+        self.build_tar(self.good_entries())
+        bad = self.write_lcov("TN:\nXX:1\n")
+        code, err, out = self.run_main(self.cli_args(**{"--lcov": [bad]}), self.cli_env())
+        self.assertEqual(code, ex.EXIT_FAILURE)
+        self.assertIn("CoverageReportError", err)
+        self.assertIn("line 2", err)
+        self.assertEqual(out, "")
+        self.assertFalse((self.workspace / DIR_A).exists())
+        self.assertFalse(self.staging.exists())
+
+    def test_main_two_reports_are_merged(self):
+        self.build_tar(self.good_entries())
+        first = self.write_lcov(f"TN:\nSF:{A_TS}\nDA:1,1\nend_of_record\n", "one")
+        second = self.write_lcov(f"TN:\nSF:{B_TS}\nDA:2,1\nend_of_record\n", "two")
+        args = self.cli_args(**{"--lcov": [first, second]})
+        code, err, out = self.run_main(args, self.cli_env())
+        self.assertEqual(code, ex.EXIT_OK, err)
+        self.assertIn("2 source files", out)
+        written = Path(args[args.index("--lcov-out") + 1]).read_text(encoding="utf-8")
+        self.assertEqual(written, f"SF:{A_TS}\nDA:1,1\nend_of_record\nSF:{B_TS}\nDA:2,1\nend_of_record\n")
+
+    def test_main_refuses_lcov_link(self):
+        self.build_tar(self.good_entries())
+        args = self.cli_args()
+        target = Path(args[args.index("--lcov") + 1])
+        link = target.with_name("link.info")
+        target.rename(target.with_name("real.info"))
+        link.symlink_to(target.with_name("real.info"))
+        args[args.index("--lcov") + 1] = str(link)
+        code, err, _ = self.run_main(args, self.cli_env())
+        self.assertEqual(code, ex.EXIT_FAILURE)
+        self.assertIn("not a regular file", err)
+        self.assertFalse((self.workspace / DIR_A).exists())
+
+    def test_main_refuses_dangling_lcov_out_link(self):
+        self.build_tar(self.good_entries())
+        args = self.cli_args()
+        out = Path(args[args.index("--lcov-out") + 1])
+        victim = out.with_name("victim.info")
+        out.symlink_to(victim)
+        code, err, _ = self.run_main(args, self.cli_env())
+        self.assertEqual(code, ex.EXIT_FAILURE)
+        self.assertIn("exists", err)
+        self.assertFalse(victim.exists())
+
+
+
+class LcovTest(Base):
+    """validate_lcov: the report is untrusted data; every refusal is a CoverageReportError."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_sources()
+        self.out = self.output_path()
+
+    def validate(self, text, paths=None, **limits):
+        paths = paths if paths is not None else [self.write_lcov(text)]
+        return ex.validate_lcov(paths, str(self.workspace), self.out, **limits)
+
+    def refuse(self, text, expect=None, paths=None, **limits):
+        """The report is refused, with `expect` in the message, and nothing is left behind."""
+        with self.assertRaises(ex.CoverageReportError) as raised:
+            self.validate(text, paths, **limits)
+        message = str(raised.exception)
+        if expect is not None:
+            self.assertIn(expect, message)
+        self.assertEqual(os.listdir(os.path.dirname(self.out)), [], "output or temporary file left")
+        return message
+
+    def rec(self, path=A_TS, *lines):
+        return "".join([f"TN:\nSF:{path}\n", *[f"{item}\n" for item in lines], "end_of_record\n"])
+
+    # -- the happy path and the canonical copy
+    def test_happy_path_writes_canonical_copy(self):
+        self.assertEqual(self.validate(GOOD_LCOV), 2)
+        self.assertEqual(Path(self.out).read_text(encoding="utf-8"), CANONICAL)
+        self.assertEqual(os.listdir(os.path.dirname(self.out)), ["canonical.info"])
+
+    def test_real_report_sample(self):
+        # Three records copied verbatim from the report jest wrote in CI run 49525860848
+        # (client/lcov.info, 1382 records): one without line data, two with functions and branches.
+        core = "client/packages/lowcoder-core/src"
+        sample = (
+            f"TN:\nSF:{core}/index.ts\nFNF:0\nFNH:0\nLF:0\nLH:0\nBRF:0\nBRH:0\nend_of_record\n"
+            f"TN:\nSF:{core}/baseComps/comp.tsx\n"
+            + "".join(f"FN:{n},(anonymous_{i})\n" for i, n in enumerate((52, 53, 66, 73, 77, 81, 89)))
+            + "FNF:7\nFNH:0\n"
+            + "".join(f"FNDA:0,(anonymous_{i})\n" for i in range(7))
+            + "".join(f"DA:{n},0\n" for n in (53, 67, 74, 78, 82, 91))
+            + "LF:6\nLH:0\nBRDA:53,0,0,0\nBRDA:53,0,1,0\nBRF:2\nBRH:0\nend_of_record\n"
+            f"TN:\nSF:{core}/eval/types/valueAndMsg.tsx\n"
+            "FN:13,(anonymous_0)\nFN:20,(anonymous_1)\nFN:24,(anonymous_2)\nFNF:3\nFNH:1\n"
+            "FNDA:271,(anonymous_0)\nFNDA:0,(anonymous_1)\nFNDA:0,(anonymous_2)\n"
+            "DA:14,271\nDA:15,271\nDA:16,271\nDA:17,271\nDA:21,0\nDA:25,0\nLF:6\nLH:4\n"
+            "BRDA:24,0,0,0\nBRDA:25,1,0,0\nBRDA:25,1,1,0\nBRDA:25,2,0,0\nBRDA:25,2,1,0\nBRF:5\nBRH:0\n"
+            "end_of_record\n"
+        )
+        directory = self.workspace / core
+        (directory / "baseComps").mkdir(parents=True)
+        (directory / "eval" / "types").mkdir(parents=True)
+        (directory / "index.ts").write_text("\n", encoding="utf-8")
+        (directory / "baseComps" / "comp.tsx").write_text("\n" * 100, encoding="utf-8")
+        (directory / "eval" / "types" / "valueAndMsg.tsx").write_text("\n" * 30, encoding="utf-8")
+        self.assertEqual(self.validate(sample), 3)
+
+    # -- messages carry no raw control characters from the artifact
+    def test_message_escapes_control_characters(self):
+        report = self.write_lcov(GOOD_LCOV)
+        Path(report).with_name("evil\n::error::x").write_text("x", encoding="utf-8")
+        message = self.refuse(None, "unexpected entry", paths=[report])
+        self.assertNotIn("\n", message)
+        self.assertIn("evil\\n", message)
+
+    def test_message_breaks_workflow_command_markers(self):
+        report = self.write_lcov(GOOD_LCOV)
+        Path(report).with_name("a::error::x :::y ::::z ##[error]y").write_text("x", encoding="utf-8")
+        message = self.refuse(None, "unexpected entry", paths=[report])
+        self.assertNotIn("::", message)
+        self.assertNotIn("##[", message)
+
+    def test_source_error_names_the_report_line(self):
+        from unittest import mock
+
+        with mock.patch.object(ex, "MAX_SOURCE_BYTES", 2):
+            message = self.refuse(GOOD_LCOV, "is larger than")
+        self.assertIn("lcov.info line 2", message)
+
+    def test_unterminated_record_names_its_first_line(self):
+        message = self.refuse(f"TN:\nSF:{A_TS}\nDA:1,1\n", "not terminated")
+        self.assertIn("line 2", message)
+
+    def test_write_failure_is_a_report_error(self):
+        from unittest import mock
+
+        with mock.patch.object(ex.os, "link", side_effect=OSError(28, "No space left on device")):
+            self.refuse(GOOD_LCOV, "No space left")
+        with mock.patch.object(ex, "_validate_one_report", side_effect=OSError(5, "Input/output error")):
+            self.refuse(GOOD_LCOV, "Input/output error")
+
+    # -- rule 1: presence and size
+    def test_missing_report(self):
+        self.refuse(None, "cannot read", paths=[str(self.tmp / "none" / "lcov.info")])
+
+    def test_empty_report(self):
+        self.refuse("", "empty report")
+
+    def test_size_limit(self):
+        self.refuse(GOOD_LCOV, "limit is 10", max_bytes=10)
+
+    def test_total_budget(self):
+        first = self.write_lcov(GOOD_LCOV, "one")
+        second = self.write_lcov(GOOD_LCOV.replace(A_TS, f"{SRC}/c.ts"), "two")
+        self.refuse(None, "together", paths=[first, second], max_total_bytes=len(GOOD_LCOV) + 1)
+
+    def test_artifact_dir_extra_entry(self):
+        for what in ("file", "directory", "link"):
+            with self.subTest(what=what):
+                report = self.write_lcov(GOOD_LCOV, f"dir-{what}")
+                extra = Path(report).parent / "extra"
+                if what == "file":
+                    extra.write_text("x")
+                elif what == "directory":
+                    extra.mkdir()
+                else:
+                    os.symlink(report, extra)
+                self.refuse(None, "unexpected entry", paths=[report])
+
+    def test_report_is_a_link(self):
+        real = self.write_lcov(GOOD_LCOV, "real")
+        folder = self.tmp / "linked"
+        folder.mkdir()
+        os.symlink(real, folder / "lcov.info")
+        self.refuse(None, "not a regular file", paths=[str(folder / "lcov.info")])
+
+    # -- rule 2: text
+    def test_not_utf8(self):
+        message = self.refuse(b"TN:\nSF:\xff\n", "UTF-8")
+        self.assertIn("line 2", message)
+
+    def test_carriage_return(self):
+        self.refuse(GOOD_LCOV.replace("\n", "\r\n"), "carriage return")
+
+    def test_no_final_newline(self):
+        self.refuse(GOOD_LCOV.rstrip("\n"), "newline")
+
+    def test_non_ascii_digit(self):
+        message = self.refuse(self.rec(A_TS, "DA:\u0661,1"), "unknown line")
+        self.assertIn("line 3", message)
+
+    def test_line_too_long(self):
+        message = self.refuse(self.rec(A_TS, "FN:1," + "x" * 4097), "longer than 4096")
+        self.assertIn("line 3", message)
+
+    def test_line_of_exactly_the_limit_is_accepted(self):
+        self.assertEqual(self.validate(self.rec(A_TS, "DA:1,1", "FN:1," + "x" * (4096 - 5))), 1)
+
+    def test_line_count_limit(self):
+        self.refuse(GOOD_LCOV, "more than 3 lines", max_lines=3)
+
+    def test_long_unknown_line_is_quoted_cut(self):
+        message = self.refuse(self.rec(A_TS, "XX:" + "y" * 3000), "unknown line")
+        self.assertLess(len(message), ex.MAX_ECHO + 120)
+
+    # -- rule 3 and 4: grammar and structure
+    def test_unknown_line(self):
+        message = self.refuse("TN:\nXX:1\n", "unknown line")
+        self.assertIn("line 2", message)
+
+    def test_da_outside_record(self):
+        self.refuse("TN:\nDA:1,1\n", "outside a record")
+
+    def test_nested_sf(self):
+        self.refuse(f"SF:{A_TS}\nSF:{B_TS}\nend_of_record\n", "inside an open record")
+
+    def test_unterminated_record(self):
+        self.refuse(f"TN:\nSF:{A_TS}\nDA:1,1\n", "not terminated")
+
+    def test_no_records(self):
+        self.refuse("TN:\n", "no records")
+
+    def test_end_of_record_outside_record(self):
+        self.refuse("end_of_record\n", "outside a record")
+
+    def test_duplicate_sf(self):
+        self.refuse(self.rec(A_TS, "DA:1,1") + self.rec(A_TS, "DA:2,1"), "twice")
+
+    def test_record_limit(self):
+        self.refuse(GOOD_LCOV, "more than 1 records", max_records=1)
+
+    def fresh_output(self, name):
+        folder = self.tmp / name
+        folder.mkdir()
+        self.out = str(folder / "canonical.info")
+
+    def test_tn_placement(self):
+        node_style = f"TN:\nSF:{A_TS}\nDA:1,1\nend_of_record\nSF:{B_TS}\nDA:1,1\nend_of_record\n"
+        # one TN: before every record (jest) and one TN: at the top (node's runner) are both fine
+        self.fresh_output("jest")
+        self.assertEqual(self.validate(GOOD_LCOV), 2)
+        self.fresh_output("node")
+        self.assertEqual(self.validate(node_style), 2)
+        # a TN: inside a record is not
+        self.fresh_output("inside")
+        self.refuse(f"SF:{A_TS}\nTN:\nDA:1,1\nend_of_record\n", "TN line inside a record")
+
+    def test_bad_numbers(self):
+        for bad in ["DA:0,1", "DA:x,1", "DA:1,1,abc", "BRDA:1,0,0,y", "DA:1,1234567890", "DA:1", "DA:-1,1"]:
+            with self.subTest(line=bad):
+                self.refuse(self.rec(A_TS, bad), None)
+
+    def test_da_beyond_end_of_file(self):
+        message = self.refuse(self.rec(A_TS, "DA:4,1", "BRDA:1,0,0,1"), "beyond the end")
+        self.assertIn("(3 lines)", message)
+
+    def test_brda_beyond_end_of_file(self):
+        self.refuse(self.rec(A_TS, "DA:1,1", "BRDA:4,0,0,1"), "beyond the end")
+
+    def test_last_line_is_in_range(self):
+        self.assertEqual(self.validate(self.rec(A_TS, "DA:3,1")), 1)
+
+    # -- rule 5: line data, per report
+    def test_no_line_data(self):
+        self.refuse(self.rec(A_TS), "no line data")
+
+    def test_brda_only_is_no_line_data(self):
+        self.refuse(self.rec(A_TS, "BRDA:1,0,0,1"), "no line data")
+
+    def test_record_without_da_accepted(self):
+        self.assertEqual(self.validate(self.rec(A_TS) + self.rec(B_TS, "DA:1,1")), 2)
+        self.assertIn(f"SF:{A_TS}\nend_of_record\n", Path(self.out).read_text(encoding="utf-8"))
+
+    def test_all_hits_zero_is_valid(self):
+        self.assertEqual(self.validate(self.rec(A_TS, "DA:1,0", "DA:2,0")), 1)
+
+    def test_second_report_without_da(self):
+        first = self.write_lcov(self.rec(A_TS, "DA:1,1"), "one")
+        second = self.write_lcov(self.rec(B_TS), "two")
+        self.refuse(None, "no line data", paths=[first, second])
+
+    def test_two_reports_merge(self):
+        first = self.write_lcov(self.rec(A_TS, "DA:1,1"), "one")
+        second = self.write_lcov(self.rec(B_TS, "DA:2,1"), "two")
+        self.assertEqual(self.validate(None, paths=[first, second]), 2)
+        self.assertEqual(
+            Path(self.out).read_text(encoding="utf-8"),
+            f"SF:{A_TS}\nDA:1,1\nend_of_record\nSF:{B_TS}\nDA:2,1\nend_of_record\n",
+        )
+
+    def test_same_path_in_two_reports(self):
+        first = self.write_lcov(self.rec(A_TS, "DA:1,1"), "one")
+        second = self.write_lcov(self.rec(A_TS, "DA:2,1"), "two")
+        self.refuse(None, "twice", paths=[first, second])
+
+    # -- rule 4: source line count
+    def test_source_line_count(self):
+        directory = self.workspace / SRC
+        (directory / "crlf.ts").write_bytes(b"1\r\n2\r\n")
+        (directory / "open.ts").write_bytes(b"1\n2")
+        self.assertEqual(ex._count_lines(str(directory / "crlf.ts")), 2)
+        self.assertEqual(ex._count_lines(str(directory / "open.ts")), 2)
+        self.assertEqual(ex._count_lines(str(directory / "a.ts")), 3)
+
+    def test_source_over_limit_and_unreadable(self):
+        big = self.workspace / SRC / "big.ts"
+        big.write_text("x\n" * 10)
+        original = ex.MAX_SOURCE_BYTES
+        ex.MAX_SOURCE_BYTES = 5
+        try:
+            with self.assertRaises(ex.CoverageReportError):
+                ex._count_lines(str(big))
+        finally:
+            ex.MAX_SOURCE_BYTES = original
+        with self.assertRaises(ex.CoverageReportError):
+            ex._count_lines(str(self.workspace / SRC))  # a directory cannot be read as a file
+
+    # -- rule 6: paths
+    def test_path_shapes(self):
+        for bad in [
+            "/abs/x.ts",
+            "client/../x.ts",
+            "client/packages/a//b.ts",
+            "packages/lowcoder/src/a.ts",
+            f"{SRC}/a.svg",
+            "client/packages/lowcoder/test/a.ts",
+            f"{SRC}/a\x00.ts",
+            f"{SRC}\\a.ts",
+        ]:
+            with self.subTest(path=bad):
+                self.refuse(self.rec(bad, "DA:1,1"), None)
+
+    def test_path_segments_below_src(self):
+        long_component = "c" * 300
+        for bad in [f"{SRC}/./a.ts", f"{SRC}/x/../a.ts", f"{SRC}//a.ts", f"{SRC}/{long_component}.ts"]:
+            with self.subTest(path=bad[:60]):
+                message = self.refuse(self.rec(bad, "DA:1,1"), "not an allowed source path")
+                self.assertLess(len(message), ex.MAX_ECHO + 150)
+
+    def test_test_paths(self):
+        for name in ["__tests__/a.ts", "a.test.ts", "a.spec.tsx", "__mocks__/m.ts"]:
+            with self.subTest(name=name):
+                target = self.workspace / SRC / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("1\n")
+                self.refuse(self.rec(f"{SRC}/{name}", "DA:1,1"), "not an allowed source path")
+
+    def test_path_resolves_to_no_file(self):
+        message = self.refuse(self.rec(f"{SRC}/missing.ts", "DA:1,1"), "resolves to no file")
+        self.assertIn("missing.ts", message)
+
+    def test_path_is_symlink(self):
+        os.symlink(self.workspace / A_TS, self.workspace / SRC / "link.ts")
+        self.refuse(self.rec(f"{SRC}/link.ts", "DA:1,1"), "resolves to no file")
+
+    def test_ancestor_is_symlink(self):
+        elsewhere = self.tmp / "elsewhere" / "src"
+        elsewhere.mkdir(parents=True)
+        (elsewhere / "a.ts").write_text("1\n")
+        (self.workspace / "client/packages/other").mkdir(parents=True)
+        os.symlink(elsewhere, self.workspace / "client/packages/other/src")
+        self.refuse(self.rec("client/packages/other/src/a.ts", "DA:1,1"), "resolves to no file")
+
+    # -- rule 7: output
+    def test_output_must_not_exist(self):
+        Path(self.out).write_bytes(b"known bytes")
+        with self.assertRaises(ex.CoverageReportError):
+            self.validate(GOOD_LCOV)
+        self.assertEqual(Path(self.out).read_bytes(), b"known bytes")
+        self.assertEqual(os.listdir(os.path.dirname(self.out)), ["canonical.info"], "temporary file left")
+
+    def test_output_directory_missing(self):
+        self.out = str(self.tmp / "no-such-dir" / "out.info")
+        with self.assertRaises(ex.CoverageReportError):
+            self.validate(GOOD_LCOV)
 
 
 class ConfinePathTest(Base):
