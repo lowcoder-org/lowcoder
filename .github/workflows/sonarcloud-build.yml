@@ -113,14 +113,30 @@ jobs:
         # client/jest.config.js writes coverage/lcov.info with paths relative to the repository root.
         run: node .yarn/releases/yarn-3.6.4.cjs jest --ci --coverage
 
+      - name: Run lowcoder-comps tests with coverage
+        working-directory: client/packages/lowcoder-comps
+        # The package's jest.config.js writes coverage/lcov.info with paths relative to the repository root.
+        run: node ../../.yarn/releases/yarn-3.6.4.cjs jest --ci --coverage --coverageDirectory=coverage
+
+      - name: Run SDK bundle tests with coverage
+        # From the repository root, so the lcov paths are repository-relative.
+        run: >-
+          node --test --experimental-test-coverage
+          --test-coverage-exclude='client/packages/lowcoder-sdk-webpack-bundle/test/**'
+          --test-reporter=spec --test-reporter-destination=stdout
+          --test-reporter=lcov --test-reporter-destination=client/coverage/sdk-lcov.info
+          client/packages/lowcoder-sdk-webpack-bundle/test/*.test.cjs
+
       - name: Package client coverage
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/sonar-client-upload"
           mkdir -p "$out"
-          report=client/coverage/lcov.info
-          [ -s "$report" ] || { echo "$report not found or empty" >&2; exit 1; }
-          cp -- "$report" "$out/lcov.info"
+          for pair in client/coverage/lcov.info:lcov.info client/packages/lowcoder-comps/coverage/lcov.info:comps-lcov.info client/coverage/sdk-lcov.info:sdk-lcov.info; do
+            report="${pair%%:*}"
+            [ -s "$report" ] || { echo "$report not found or empty" >&2; exit 1; }
+            cp -- "$report" "$out/${pair##*:}"
+          done
           ls -l "$out"
 
       - name: Upload client coverage
