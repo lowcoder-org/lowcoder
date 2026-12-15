@@ -399,7 +399,7 @@ class ExtractTest(Base):
         self.assertEqual(
             out.splitlines(),
             [
-                "validated client coverage report: 2 source files",
+                "validated lcov coverage report: 2 source files",
                 "placed compiled classes into the workspace",
                 "validated JaCoCo report: 1 source files",
             ],
@@ -447,14 +447,82 @@ class ExtractTest(Base):
                 self.assertIn("PathConfinementError", err)
 
 
-    def test_main_requires_lcov_args(self):
+    def test_main_input_groups_are_all_or_nothing(self):
+        """One flag of a group alone is a usage error; so is giving no input, or --lcov-out without reports."""
         self.build_tar(self.good_entries())
-        for flag in ["--lcov", "--lcov-out", "--jacoco", "--jacoco-out"]:
-            with self.subTest(flag=flag):
+        node = self.write_lcov(f"TN:\nSF:{NODE_TS}\nDA:1,2\nend_of_record\n", "node")
+        self.make_node_sources()
+        cases = {
+            "archive alone": {"--lcov": [], "--lcov-out": None, "--jacoco": None, "--jacoco-out": None},
+            "jacoco alone": {"--lcov": [], "--lcov-out": None, "--archive": None, "--jacoco-out": None},
+            "jacoco-out alone": {"--lcov": [], "--lcov-out": None, "--archive": None, "--jacoco": None},
+            "archive and jacoco": {"--lcov": [], "--lcov-out": None, "--jacoco-out": None},
+            "lcov without lcov-out": {"--lcov-out": None, "--archive": None, "--jacoco": None, "--jacoco-out": None},
+            "lcov-out without reports": {
+                "--lcov": [], "--archive": None, "--jacoco": None, "--jacoco-out": None
+            },
+            "node-service without lcov-out": {
+                "--lcov": [], "--lcov-out": None, "--node-service-lcov": [node],
+                "--archive": None, "--jacoco": None, "--jacoco-out": None,
+            },
+            "no input at all": {
+                "--lcov": [], "--lcov-out": None, "--archive": None, "--jacoco": None, "--jacoco-out": None
+            },
+        }
+        for label, overrides in cases.items():
+            with self.subTest(case=label):
                 with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
-                    ex.main(self.cli_args(**{flag: None}), self.cli_env())
+                    ex.main(self.cli_args(**overrides), self.cli_env())
                 self.assertEqual(raised.exception.code, 2)
         self.assertFalse((self.workspace / DIR_A).exists())
+        self.assertFalse(self.staging.exists())
+
+    def test_main_java_only_places_classes_and_checks_jacoco(self):
+        self.build_tar(self.good_entries())
+        args = self.cli_args(**{"--lcov": [], "--lcov-out": None})
+        code, err, out = self.run_main(args, self.cli_env())
+        self.assertEqual(code, ex.EXIT_OK, err)
+        self.assertEqual(
+            out.splitlines(),
+            ["placed compiled classes into the workspace", "validated JaCoCo report: 1 source files"],
+        )
+        self.assertTrue((self.workspace / DIR_A / "classes" / "A.class").is_file())
+        self.assertTrue(Path(args[args.index("--jacoco-out") + 1]).is_file())
+
+    def test_main_lcov_only_places_no_classes_and_reads_no_java_input(self):
+        """A scan without the Java area: the reports are checked, nothing is extracted, no Java input is needed."""
+        args = self.cli_args(**{"--archive": None, "--jacoco": None, "--jacoco-out": None})
+        self.assertNotIn(str(self.archive), args)  # the tarball does not even exist
+        code, err, out = self.run_main(args, self.cli_env())
+        self.assertEqual(code, ex.EXIT_OK, err)
+        self.assertEqual(out.splitlines(), ["validated lcov coverage report: 2 source files"])
+        self.assertFalse((self.workspace / DIR_A).exists())
+        self.assertFalse(self.staging.exists())
+        self.assertEqual(Path(args[args.index("--lcov-out") + 1]).read_text(encoding="utf-8"), CANONICAL)
+
+    def test_main_node_service_only(self):
+        self.make_node_sources()
+        node = self.write_lcov(f"TN:\nSF:{NODE_TS}\nDA:1,2\nend_of_record\n", "node")
+        args = self.cli_args(**{
+            "--lcov": [], "--node-service-lcov": [node],
+            "--archive": None, "--jacoco": None, "--jacoco-out": None,
+        })
+        code, err, out = self.run_main(args, self.cli_env())
+        self.assertEqual(code, ex.EXIT_OK, err)
+        self.assertEqual(out.splitlines(), ["validated lcov coverage report: 1 source files"])
+        self.assertEqual(
+            Path(args[args.index("--lcov-out") + 1]).read_text(encoding="utf-8"),
+            f"SF:{NODE_TS}\nDA:1,2\nend_of_record\n",
+        )
+
+    def test_main_java_only_still_refuses_a_bad_jacoco_report(self):
+        self.build_tar(self.good_entries())
+        bad = self.write_jacoco(b"not xml", "jacoco-bad")
+        args = self.cli_args(**{"--lcov": [], "--lcov-out": None, "--jacoco": bad})
+        self.make_java()
+        code, err, _ = self.run_main(args, self.cli_env())
+        self.assertEqual(code, ex.EXIT_FAILURE)
+        self.assertIn("JacocoReportError", err)
 
     def test_main_bad_report_places_no_classes(self):
         self.build_tar(self.good_entries())
@@ -498,7 +566,7 @@ class ExtractTest(Base):
         args = self.cli_args(**{"--node-service-lcov": [node]})
         code, err, out = self.run_main(args, self.cli_env())
         self.assertEqual(code, ex.EXIT_OK, err)
-        self.assertIn("validated client coverage report: 3 source files", out)
+        self.assertIn("validated lcov coverage report: 3 source files", out)
         written = Path(args[args.index("--lcov-out") + 1]).read_text(encoding="utf-8")
         self.assertEqual(written, CANONICAL + f"SF:{NODE_TS}\nDA:1,2\nend_of_record\n")
 
