@@ -85,6 +85,8 @@ jobs:
           --properties "$RUNNER_TEMP/trusted/sonar-project.properties"
           --archive "$RUNNER_TEMP/sonar-artifact/sonar-binaries.tar"
           --lcov "$RUNNER_TEMP/sonar-client-artifact/lcov.info"
+          --lcov "$RUNNER_TEMP/sonar-client-artifact/comps-lcov.info"
+          --lcov "$RUNNER_TEMP/sonar-client-artifact/sdk-lcov.info"
           --lcov-out "$RUNNER_TEMP/sonar-client-lcov.info"
           --jacoco "$RUNNER_TEMP/sonar-artifact/jacoco.xml"
           --jacoco-out "$RUNNER_TEMP/sonar-jacoco.xml"
