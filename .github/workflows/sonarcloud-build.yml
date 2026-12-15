@@ -146,3 +146,53 @@ jobs:
           path: ${{ runner.temp }}/sonar-client-upload/
           if-no-files-found: error
           retention-days: 1
+
+  node-service-coverage:
+    name: SonarCloud Node Service Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout analysed commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          # The same commit as the other jobs; the scan job checks out this commit too.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # The version of the node-service image (deploy/docker/Dockerfile).
+          node-version: "26.14.0"
+          # No cache: this job builds PR code (see the comment at the top of this file).
+          package-manager-cache: false
+
+      - name: Install node-service dependencies
+        working-directory: server/node-service
+        env:
+          # As the image sets it, for tree-sitter.
+          CXXFLAGS: -std=c++20
+        run: node .yarn/releases/yarn-3.3.1.cjs install --immutable
+
+      - name: Run node-service tests with coverage
+        working-directory: server/node-service
+        # jest.config.js keeps its 85 % floor: below it the job fails, as node-service.yml does.
+        run: node .yarn/releases/yarn-3.3.1.cjs test:coverage --ci
+
+      - name: Package node-service coverage
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/sonar-node-service-upload"
+          mkdir -p "$out"
+          report=server/node-service/coverage/lcov.info
+          [ -s "$report" ] || { echo "$report not found or empty" >&2; exit 1; }
+          cp -- "$report" "$out/lcov.info"
+          ls -l "$out"
+
+      - name: Upload node-service coverage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sonar-node-service-coverage
+          path: ${{ runner.temp }}/sonar-node-service-upload/
+          if-no-files-found: error
+          retention-days: 1
