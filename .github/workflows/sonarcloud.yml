@@ -3,8 +3,9 @@ name: Sonarcloud
 # TRUSTED half of the SonarCloud analysis; the only place SONAR_TOKEN is used.
 # It runs from the default branch via workflow_run and never executes PR code: the PR
 # tree is checked out as data and the artifact from "Sonarcloud Build" is validated
-# before use. Not covered: the scanner still parses untrusted sources, class files and the
-# JaCoCo coverage report (jacoco.xml) from that artifact.
+# before use; the client lcov report is checked line by line and handed to the scanner as a
+# rewritten copy. Not covered: the scanner still parses untrusted sources, class files, the
+# hit counts of the lcov report and the JaCoCo coverage report (jacoco.xml) from that artifact.
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] artifact and PR tree are handled as data only
     workflows: ["Sonarcloud Build"]
@@ -50,6 +51,14 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/sonar-artifact
 
+      - name: Download client coverage
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sonar-client-coverage
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sonar-client-artifact
+
       - name: Resolve analysis target
         id: target
         env:
@@ -70,11 +79,13 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: bash "$RUNNER_TEMP/trusted/sonar_checkout_target.sh"
 
-      - name: Place compiled classes
+      - name: Validate client coverage and place compiled classes
         run: >-
           python3 -I "$RUNNER_TEMP/trusted/sonar_artifact_extract.py"
           --properties "$RUNNER_TEMP/trusted/sonar-project.properties"
           --archive "$RUNNER_TEMP/sonar-artifact/sonar-binaries.tar"
+          --lcov "$RUNNER_TEMP/sonar-client-artifact/lcov.info"
+          --lcov-out "$RUNNER_TEMP/sonar-client-lcov.info"
           --staging "$RUNNER_TEMP/sonar-staging"
           --workspace "$GITHUB_WORKSPACE"
 
@@ -93,4 +104,5 @@ jobs:
             -Dsonar.projectKey=lowcoder-org_lowcoder
             -Dsonar.working.directory=${{ runner.temp }}/scannerwork
             -Dsonar.coverage.jacoco.xmlReportPaths=${{ runner.temp }}/sonar-artifact/jacoco.xml
+            -Dsonar.javascript.lcov.reportPaths=${{ runner.temp }}/sonar-client-lcov.info
             ${{ steps.target.outputs.scanner_args }}
