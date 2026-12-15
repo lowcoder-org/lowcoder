@@ -7,13 +7,20 @@ every value is validated here before it can reach `GITHUB_OUTPUT` or the scanner
 `args`. Only the PR number is taken from the artifact; branch names and the head
 repository come from the GitHub API.
 
+The environment also carries RUN_PULL_REQUESTS, the JSON of
+`github.event.workflow_run.pull_requests` (trusted event data, empty for fork PRs).
+When it names exactly one PR, that PR must be the one in the metadata, and its base
+SHA is handed on as `base_sha` once it is consistent with the API and the PR is
+from this repository (never for a fork); otherwise
+`base_sha` is empty. Without it the changed-areas step requires every area.
+
 The --metadata path is canonicalised and must resolve inside $RUNNER_TEMP.
 
 Limits: this script binds a PR number to a head SHA and a head repository. It does
 not make the *contents* of the commit trustworthy; the scanner still parses them.
 
 Output (stdout, `key=value` lines for `$GITHUB_OUTPUT`): mode, pr_number, head_sha,
-scanner_args. Exit code is non-zero with a specific message on any failure.
+base_sha, scanner_args. Exit code is non-zero with a specific message on any failure.
 """
 
 import argparse
@@ -22,7 +29,7 @@ import os
 import re
 import subprocess
 import sys
-from typing import Callable, Dict, Mapping
+from typing import Callable, Dict, List, Mapping
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 PR_RE = re.compile(r"^[1-9][0-9]{0,9}$")
@@ -32,6 +39,7 @@ REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$")
 MAX_METADATA_BYTES = 4096
 API_TIMEOUT_SECONDS = 60
 ENV_TEMP_ROOT = "RUNNER_TEMP"
+ENV_PULL_REQUESTS = "RUN_PULL_REQUESTS"
 
 EVENT_PULL_REQUEST = "pull_request"
 EVENT_PUSH = "push"
@@ -65,6 +73,10 @@ class UnsupportedEventError(ResolveError):
 
 class ApiError(ResolveError):
     """The GitHub API call failed or returned an unusable payload."""
+
+
+class EventDataError(ResolveError):
+    """RUN_PULL_REQUESTS (the workflow_run event data) is not a JSON list of objects."""
 
 
 class PathConfinementError(ResolveError):
@@ -147,6 +159,19 @@ def _dig(payload: Mapping[str, object], *keys: str) -> object:
     return node
 
 
+def parse_pull_requests(text: str) -> List[Mapping[str, object]]:
+    """Parse `workflow_run.pull_requests`; an empty string is an empty list."""
+    if not text.strip():
+        return []
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        raise EventDataError(f"{ENV_PULL_REQUESTS} is not JSON: {exc}") from exc
+    if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+        raise EventDataError(f"{ENV_PULL_REQUESTS} is not a list of objects")
+    return data
+
+
 def resolve(
     env: Mapping[str, str],
     metadata: Mapping[str, object],
@@ -179,6 +204,23 @@ def resolve(
             raise PullRequestMismatchError(f"PR {number} does not target {repo}")
         head_ref = _require(_dig(pr, "head", "ref"), REF_RE, "PR head ref")  # type: ignore[arg-type]
         base_ref = _require(_dig(pr, "base", "ref"), REF_RE, "PR base ref")  # type: ignore[arg-type]
+        event_prs = parse_pull_requests(env.get(ENV_PULL_REQUESTS, ""))
+        base_sha = ""
+        if len(event_prs) == 1:
+            entry = event_prs[0]
+            if str(_dig(entry, "number")) != str(number):
+                raise PullRequestMismatchError(
+                    f"the triggering event names PR {_dig(entry, 'number')}, metadata names {number}"
+                )
+            entry_base = _dig(entry, "base", "sha")
+            if (
+                isinstance(entry_base, str)
+                and SHA_RE.fullmatch(entry_base)
+                and run_head_repo == repo
+                and _dig(entry, "head", "sha") == run_sha
+                and _dig(entry, "base", "ref") == base_ref
+            ):
+                base_sha = entry_base
         scanner_args = " ".join(
             [
                 f"-Dsonar.scm.revision={run_sha}",
@@ -187,7 +229,13 @@ def resolve(
                 f"-Dsonar.pullrequest.base={base_ref}",
             ]
         )
-        return {"mode": MODE_PR, "pr_number": str(number), "head_sha": run_sha, "scanner_args": scanner_args}
+        return {
+            "mode": MODE_PR,
+            "pr_number": str(number),
+            "head_sha": run_sha,
+            "base_sha": base_sha,
+            "scanner_args": scanner_args,
+        }
 
     if run_event == EVENT_PUSH:
         if env.get("RUN_HEAD_BRANCH") != default_branch:
@@ -195,7 +243,7 @@ def resolve(
         if run_head_repo != repo:
             raise UnsupportedEventError("push run is not from this repository")
         scanner_args = f"-Dsonar.scm.revision={run_sha} -Dsonar.branch.name={default_branch}"
-        return {"mode": MODE_PUSH, "pr_number": "", "head_sha": run_sha, "scanner_args": scanner_args}
+        return {"mode": MODE_PUSH, "pr_number": "", "head_sha": run_sha, "base_sha": "", "scanner_args": scanner_args}
 
     raise UnsupportedEventError(f"unsupported event: {run_event!r}")
 

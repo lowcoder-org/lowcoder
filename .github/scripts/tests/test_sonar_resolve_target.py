@@ -64,6 +64,7 @@ class ResolvePullRequestTest(unittest.TestCase):
         self.assertEqual(out["mode"], rt.MODE_PR)
         self.assertEqual(out["pr_number"], PR)
         self.assertEqual(fetch.calls, [(REPO, PR)])
+        self.assertEqual(out["base_sha"], "", "no RUN_PULL_REQUESTS: no base sha")
         self.assertEqual(
             out["scanner_args"],
             f"-Dsonar.scm.revision={SHA} -Dsonar.pullrequest.key={PR} "
@@ -128,6 +129,84 @@ class ResolvePullRequestTest(unittest.TestCase):
                     rt.resolve(base_env(RUN_HEAD_SHA=bad), pr_meta(), stub(api_pr()))
 
 
+BASE_SHA = "c" * 40
+
+
+def event_prs(*entries):
+    return json.dumps(list(entries))
+
+
+def event_pr(**overrides):
+    entry = {
+        "number": int(PR),
+        "head": {"sha": SHA, "ref": "feature/x"},
+        "base": {"sha": BASE_SHA, "ref": "dev"},
+    }
+    entry.update(overrides)
+    return entry
+
+
+class BaseShaTest(unittest.TestCase):
+    def resolve(self, text, head_repo=REPO):
+        env = base_env(RUN_HEAD_REPO=head_repo, **({} if text is None else {rt.ENV_PULL_REQUESTS: text}))
+        payload = api_pr(head={"sha": SHA, "ref": "feature/x", "repo": {"full_name": head_repo}})
+        return rt.resolve(env, pr_meta(), stub(payload))
+
+    def test_fork_singleton_gives_no_base_sha(self):
+        out = self.resolve(event_prs(event_pr()), head_repo=FORK)
+        self.assertEqual(out["base_sha"], "")
+        self.assertEqual(out["pr_number"], PR, "the fork PR itself still binds")
+
+    def test_one_matching_entry_hands_on_its_base_sha(self):
+        out = self.resolve(event_prs(event_pr()))
+        self.assertEqual(out["base_sha"], BASE_SHA)
+        self.assertEqual(out["pr_number"], PR)
+        self.assertEqual(list(out), ["mode", "pr_number", "head_sha", "base_sha", "scanner_args"])
+
+    def test_entry_number_differing_from_metadata_is_refused(self):
+        with self.assertRaises(rt.PullRequestMismatchError) as ctx:
+            self.resolve(event_prs(event_pr(number=9999)))
+        self.assertIn("9999", str(ctx.exception))
+        self.assertIn(PR, str(ctx.exception))
+
+    def test_empty_list_or_missing_env_gives_no_base_sha(self):
+        for name, text in {"fork (empty list)": "[]", "missing": None, "empty string": "", "blank": "  \n"}.items():
+            with self.subTest(name):
+                self.assertEqual(self.resolve(text)["base_sha"], "")
+
+    def test_two_entries_give_no_base_sha(self):
+        out = self.resolve(event_prs(event_pr(), event_pr(number=2202)))
+        self.assertEqual(out["base_sha"], "")
+
+    def test_entry_inconsistent_with_the_api_gives_no_base_sha(self):
+        cases = {
+            "head sha differs": event_pr(head={"sha": OTHER_SHA, "ref": "feature/x"}),
+            "base ref differs": event_pr(base={"sha": BASE_SHA, "ref": "main"}),
+            "malformed base sha": event_pr(base={"sha": "zz", "ref": "dev"}),
+            "uppercase base sha": event_pr(base={"sha": "C" * 40, "ref": "dev"}),
+            "base sha with newline": event_pr(base={"sha": BASE_SHA + "\n", "ref": "dev"}),
+            "no base sha": event_pr(base={"ref": "dev"}),
+            "base sha not a string": event_pr(base={"sha": 5, "ref": "dev"}),
+        }
+        for name, entry in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.resolve(event_prs(entry))["base_sha"], "")
+
+    def test_run_pull_requests_must_be_a_json_list_of_objects(self):
+        for bad in ("{nope", "null", '{"number": 1}', "[1, 2]", '"text"'):
+            with self.subTest(text=bad):
+                with self.assertRaises(rt.EventDataError):
+                    self.resolve(bad)
+
+    def test_entry_number_comparison_is_by_string(self):
+        self.assertEqual(self.resolve(event_prs(event_pr(number=PR)))["base_sha"], BASE_SHA)
+
+    def test_push_has_no_base_sha_and_ignores_the_list(self):
+        env = base_env(RUN_EVENT="push", RUN_HEAD_BRANCH="main", RUN_HEAD_REPO=REPO, RUN_PULL_REQUESTS="{nope")
+        meta = {"event": "push", "pr_number": "", "head_sha": SHA}
+        self.assertEqual(rt.resolve(env, meta, stub({}))["base_sha"], "")
+
+
 class ResolvePushTest(unittest.TestCase):
     def env(self, **overrides):
         values = {"RUN_EVENT": "push", "RUN_HEAD_BRANCH": "main", "RUN_HEAD_REPO": REPO}
@@ -142,6 +221,7 @@ class ResolvePushTest(unittest.TestCase):
         out = rt.resolve(self.env(), self.meta(), fetch)
         self.assertEqual(out["mode"], rt.MODE_PUSH)
         self.assertEqual(out["scanner_args"], f"-Dsonar.scm.revision={SHA} -Dsonar.branch.name=main")
+        self.assertEqual(out["base_sha"], "")
         self.assertEqual(fetch.calls, [])
 
     def test_push_from_other_branch(self):
