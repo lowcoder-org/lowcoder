@@ -3,9 +3,11 @@ name: Sonarcloud
 # TRUSTED half of the SonarCloud analysis; the only place SONAR_TOKEN is used.
 # It runs from the default branch via workflow_run and never executes PR code: the PR
 # tree is checked out as data and the artifact from "Sonarcloud Build" is validated
-# before use; the client lcov report and the JaCoCo report (jacoco.xml) are checked as data and
-# handed to the scanner as rewritten copies. Not covered: the scanner still parses untrusted
-# sources and class files, and the hit counts of both coverage reports come from the build.
+# before use; the lcov reports and the JaCoCo report (jacoco.xml) are checked as data and
+# handed to the scanner as rewritten copies. Which areas (java, client, node-service) the scan
+# covers is derived here from the git diff, never from the artifact: only those areas' inputs are
+# downloaded, checked and handed to the scanner. Not covered: the scanner still parses untrusted
+# sources and class files, and the hit counts of the coverage reports come from the build.
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers] artifact and PR tree are handled as data only
     workflows: ["Sonarcloud Build"]
@@ -40,32 +42,17 @@ jobs:
           cp sonar-project.properties "$RUNNER_TEMP/trusted/"
           cp .github/scripts/sonar_resolve_target.py \
              .github/scripts/sonar_artifact_extract.py \
+             .github/scripts/sonar_changed_areas.py \
              .github/scripts/sonar_checkout_target.sh "$RUNNER_TEMP/trusted/"
           chmod -R a-w "$RUNNER_TEMP/trusted"
 
-      - name: Download build output
+      - name: Download build metadata
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: sonar-build-output
+          name: sonar-build-metadata
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/sonar-artifact
-
-      - name: Download client coverage
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: sonar-client-coverage
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/sonar-client-artifact
-
-      - name: Download node-service coverage
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: sonar-node-service-coverage
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/sonar-node-service-artifact
+          path: ${{ runner.temp }}/sonar-metadata-artifact
 
       - name: Resolve analysis target
         id: target
@@ -77,7 +64,8 @@ jobs:
           RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           RUN_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
-        run: python3 -I "$RUNNER_TEMP/trusted/sonar_resolve_target.py" --metadata "$RUNNER_TEMP/sonar-artifact/metadata.json" >> "$GITHUB_OUTPUT"
+          RUN_PULL_REQUESTS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+        run: python3 -I "$RUNNER_TEMP/trusted/sonar_resolve_target.py" --metadata "$RUNNER_TEMP/sonar-metadata-artifact/metadata.json" >> "$GITHUB_OUTPUT"
 
       - name: Check out analysed commit (data only)
         env:
@@ -87,20 +75,60 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: bash "$RUNNER_TEMP/trusted/sonar_checkout_target.sh"
 
+      - name: Changed areas
+        id: areas
+        env:
+          MODE: ${{ steps.target.outputs.mode }}
+          BASE_SHA: ${{ steps.target.outputs.base_sha }}
+          HEAD_SHA: ${{ steps.target.outputs.head_sha }}
+        # The trusted copy of the script, on the trusted .git; it never reads the artifact.
+        run: python3 -I "$RUNNER_TEMP/trusted/sonar_changed_areas.py" areas --mode "$MODE" --base "$BASE_SHA" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Download build output
+        if: steps.areas.outputs.java == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sonar-build-output
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sonar-artifact
+
+      - name: Download client coverage
+        if: steps.areas.outputs.client == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sonar-client-coverage
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sonar-client-artifact
+
+      - name: Download node-service coverage
+        if: steps.areas.outputs.node_service == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sonar-node-service-coverage
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sonar-node-service-artifact
+
+      - name: Check inputs of the changed areas
+        id: inputs
+        env:
+          AREAS: ${{ steps.areas.outputs.areas }}
+        run: python3 -I "$RUNNER_TEMP/trusted/sonar_changed_areas.py" inputs --areas "$AREAS" >> "$GITHUB_OUTPUT"
+
       - name: Validate coverage reports and place compiled classes
-        run: >-
-          python3 -I "$RUNNER_TEMP/trusted/sonar_artifact_extract.py"
-          --properties "$RUNNER_TEMP/trusted/sonar-project.properties"
-          --archive "$RUNNER_TEMP/sonar-artifact/sonar-binaries.tar"
-          --lcov "$RUNNER_TEMP/sonar-client-artifact/lcov.info"
-          --lcov "$RUNNER_TEMP/sonar-client-artifact/comps-lcov.info"
-          --lcov "$RUNNER_TEMP/sonar-client-artifact/sdk-lcov.info"
-          --node-service-lcov "$RUNNER_TEMP/sonar-node-service-artifact/lcov.info"
-          --lcov-out "$RUNNER_TEMP/sonar-client-lcov.info"
-          --jacoco "$RUNNER_TEMP/sonar-artifact/jacoco.xml"
-          --jacoco-out "$RUNNER_TEMP/sonar-jacoco.xml"
-          --staging "$RUNNER_TEMP/sonar-staging"
-          --workspace "$GITHUB_WORKSPACE"
+        if: steps.inputs.outputs.extract_args != ''
+        env:
+          EXTRACT_ARGS: ${{ steps.inputs.outputs.extract_args }}
+        run: |
+          # EXTRACT_ARGS is split on spaces on purpose; the script refuses a RUNNER_TEMP that contains whitespace.
+          # shellcheck disable=SC2086
+          python3 -I "$RUNNER_TEMP/trusted/sonar_artifact_extract.py" \
+            --properties "$RUNNER_TEMP/trusted/sonar-project.properties" \
+            --staging "$RUNNER_TEMP/sonar-staging" \
+            --workspace "$GITHUB_WORKSPACE" \
+            $EXTRACT_ARGS
 
       - name: SonarCloud Scan
         uses: SonarSource/sonarqube-scan-action@4d1dc0c91ee400dcf8a6dddf2f705ac36542e304 # v8.4.0
@@ -116,6 +144,5 @@ jobs:
             -Dsonar.organization=lowcoder
             -Dsonar.projectKey=lowcoder-org_lowcoder
             -Dsonar.working.directory=${{ runner.temp }}/scannerwork
-            -Dsonar.coverage.jacoco.xmlReportPaths=${{ runner.temp }}/sonar-jacoco.xml
-            -Dsonar.javascript.lcov.reportPaths=${{ runner.temp }}/sonar-client-lcov.info
+            ${{ steps.inputs.outputs.scanner_args }}
             ${{ steps.target.outputs.scanner_args }}
