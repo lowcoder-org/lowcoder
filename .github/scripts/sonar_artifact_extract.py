@@ -862,33 +862,43 @@ def main(argv=None, env=None) -> int:
     env = os.environ if env is None else env
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--properties", required=True, help="TRUSTED sonar-project.properties")
-    parser.add_argument("--archive", required=True)
-    parser.add_argument(
-        "--lcov", required=True, action="append", help="UNTRUSTED lcov report; one per report"
-    )
+    parser.add_argument("--archive", help="build artifact tarball; with --jacoco and --jacoco-out, or none of them")
+    parser.add_argument("--lcov", action="append", default=[], help="UNTRUSTED client lcov report; one per report")
     parser.add_argument(
         "--node-service-lcov", action="append", default=[], help="UNTRUSTED node-service lcov report"
     )
-    parser.add_argument("--lcov-out", required=True, help="canonical copy, must not exist")
-    parser.add_argument("--jacoco", required=True, help="UNTRUSTED JaCoCo XML report")
-    parser.add_argument("--jacoco-out", required=True, help="canonical copy, must not exist")
+    parser.add_argument("--lcov-out", help="canonical copy of the lcov reports, must not exist; given with them")
+    parser.add_argument("--jacoco", help="UNTRUSTED JaCoCo XML report")
+    parser.add_argument("--jacoco-out", help="canonical copy, must not exist")
     parser.add_argument("--staging", required=True, help="fresh directory, must not exist")
     parser.add_argument("--workspace", required=True)
     args = parser.parse_args(argv)
+    # Each group of inputs is all or nothing, and at least one group is given: a scan that covers
+    # only some areas passes only their inputs (sonar_changed_areas.py builds these arguments).
+    java_flags = [args.archive, args.jacoco, args.jacoco_out]
+    with_java = any(flag is not None for flag in java_flags)
+    if with_java and not all(flag is not None for flag in java_flags):
+        parser.error("--archive, --jacoco and --jacoco-out are given together or not at all")
+    with_lcov = bool(args.lcov or args.node_service_lcov)
+    if with_lcov != (args.lcov_out is not None):
+        parser.error("--lcov-out is given exactly when --lcov or --node-service-lcov is")
+    if not (with_java or with_lcov):
+        parser.error("nothing to validate: give the Java inputs, lcov reports, or both")
     try:
         temp_root = env.get(ENV_TEMP_ROOT, "")
         workspace_root = env.get(ENV_WORKSPACE_ROOT, "")
         properties = confine_path(args.properties, temp_root, "--properties")
-        archive = confine_path(args.archive, temp_root, "--archive")
         staging = confine_path(args.staging, temp_root, "--staging")
         workspace = confine_path(args.workspace, workspace_root, "--workspace")
         lcov_paths = [confine_path(item, temp_root, "--lcov") for item in args.lcov]
         node_service_paths = [
             confine_path(item, temp_root, "--node-service-lcov") for item in args.node_service_lcov
         ]
-        lcov_out = confine_path(args.lcov_out, temp_root, "--lcov-out")
-        jacoco = confine_path(args.jacoco, temp_root, "--jacoco")
-        jacoco_out = confine_path(args.jacoco_out, temp_root, "--jacoco-out")
+        lcov_out = confine_path(args.lcov_out, temp_root, "--lcov-out") if with_lcov else None
+        if with_java:
+            archive = confine_path(args.archive, temp_root, "--archive")
+            jacoco = confine_path(args.jacoco, temp_root, "--jacoco")
+            jacoco_out = confine_path(args.jacoco_out, temp_root, "--jacoco-out")
         # Checked on the arguments as given: confine_path resolves a link to its target.
         for item in args.lcov:
             if not _is_regular_file(item):
@@ -896,20 +906,23 @@ def main(argv=None, env=None) -> int:
         for item in args.node_service_lcov:
             if not _is_regular_file(item):
                 raise CoverageReportError(f"--node-service-lcov {_quote(item)} is not a regular file")
-        if os.path.lexists(args.lcov_out):
+        if with_lcov and os.path.lexists(args.lcov_out):
             raise CoverageReportError(f"--lcov-out {_quote(args.lcov_out)} exists")
-        if not _is_regular_file(args.jacoco):
-            raise JacocoReportError(f"--jacoco {_quote(args.jacoco)} is not a regular file")
-        if os.path.lexists(args.jacoco_out):
-            raise JacocoReportError(f"--jacoco-out {_quote(args.jacoco_out)} exists")
-        # The report is checked first, so a bad report leaves the workspace untouched.
-        source_files = validate_lcov(lcov_paths, workspace, lcov_out, node_service_paths=node_service_paths)
-        print(f"validated client coverage report: {source_files} source files")
-        extract_and_place(properties, archive, staging, workspace)
-        print("placed compiled classes into the workspace")
-        # After the placement: the generated Q*.java sources exist only in the artifact's target/.
-        jacoco_files = validate_jacoco(jacoco, workspace, parse_allowed_dirs(properties), jacoco_out)
-        print(f"validated JaCoCo report: {jacoco_files} source files")
+        if with_java:
+            if not _is_regular_file(args.jacoco):
+                raise JacocoReportError(f"--jacoco {_quote(args.jacoco)} is not a regular file")
+            if os.path.lexists(args.jacoco_out):
+                raise JacocoReportError(f"--jacoco-out {_quote(args.jacoco_out)} exists")
+        # The lcov reports are checked first, so a bad report leaves the workspace untouched.
+        if with_lcov:
+            source_files = validate_lcov(lcov_paths, workspace, lcov_out, node_service_paths=node_service_paths)
+            print(f"validated lcov coverage report: {source_files} source files")
+        if with_java:
+            extract_and_place(properties, archive, staging, workspace)
+            print("placed compiled classes into the workspace")
+            # After the placement: the generated Q*.java sources exist only in the artifact's target/.
+            jacoco_files = validate_jacoco(jacoco, workspace, parse_allowed_dirs(properties), jacoco_out)
+            print(f"validated JaCoCo report: {jacoco_files} source files")
     except ExtractError as exc:
         print(f"sonar_artifact_extract: {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_FAILURE
