@@ -18,5 +18,11 @@ export default {
     "!**/*.spec.*",
   ],
   coverageReporters: [["lcovonly", { projectRoot: repositoryRoot }], "text-summary"],
+  // Floors per package, like the server's lowcoder-coverage-report gate: never lowered (see the CI plan, P8).
+  // The keys are resolved against the working directory: run jest from client/.
+  coverageThreshold: {
+    "./packages/lowcoder/src/": { lines: 28, branches: 16 },
+    "./packages/lowcoder-core/src/": { lines: 55, branches: 50 },
+  },
 };
 // we use this for testing.
