@@ -83,3 +83,50 @@ jobs:
           path: ${{ runner.temp }}/sonar-upload/
           if-no-files-found: error
           retention-days: 1
+
+  client-coverage:
+    name: SonarCloud Client Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout analysed commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          # The same commit as the build job; the scan job checks out this commit too.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # The version of the client build image (deploy/docker/Dockerfile, build-client).
+          node-version: "22.23.5"
+          # No cache: this job builds PR code (see the comment at the top of this file).
+          package-manager-cache: false
+
+      - name: Install client dependencies
+        working-directory: client
+        run: node .yarn/releases/yarn-3.6.4.cjs install --immutable
+
+      - name: Run client tests with coverage
+        working-directory: client
+        # client/jest.config.js writes coverage/lcov.info with paths relative to the repository root.
+        run: node .yarn/releases/yarn-3.6.4.cjs jest --ci --coverage
+
+      - name: Package client coverage
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/sonar-client-upload"
+          mkdir -p "$out"
+          report=client/coverage/lcov.info
+          [ -s "$report" ] || { echo "$report not found or empty" >&2; exit 1; }
+          cp -- "$report" "$out/lcov.info"
+          ls -l "$out"
+
+      - name: Upload client coverage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sonar-client-coverage
+          path: ${{ runner.temp }}/sonar-client-upload/
+          if-no-files-found: error
+          retention-days: 1

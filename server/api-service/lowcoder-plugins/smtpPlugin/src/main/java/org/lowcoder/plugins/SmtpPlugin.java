@@ -92,13 +92,23 @@ public class SmtpPlugin extends Plugin {
         static final String SSL_ENABLE_PROPERTY = "mail.smtp.ssl.enable";
         static final String SSL_PROTOCOLS_PROPERTY = "mail.smtp.ssl.protocols";
         static final String SSL_CHECK_SERVER_IDENTITY_PROPERTY = "mail.smtp.ssl.checkserveridentity";
+        /** JavaMail's trust setting: the hosts whose certificate is accepted without a check; {@link #TRUST_ALL_HOSTS} is every host. */
+        static final String SSL_TRUST_PROPERTY = "mail.smtp.ssl.trust";
+        static final String TRUST_ALL_HOSTS = "*";
         private static final String SMTP_PROTOCOL = "smtp";
         private static final String TLS_PROTOCOL = "TLSv1.2";
         private static final String ENABLED = "true";
         private static final String DISABLED = "false";
         static final String INVALID_TLS_MODE_KEY = "INVALID_SMTP_TLS_MODE";
 
-        /** The JavaMail session properties of a data source; its {@link SmtpTlsMode} decides how TLS is used. */
+        /**
+         * The JavaMail session properties of a data source; its {@link SmtpTlsMode} decides how TLS is used.
+         * <p>With {@link SmtpDatasourceConfig#trustsAllCertificates()} the server's certificate is accepted whatever it is, in all
+         * three modes ({@code mail.smtp.ssl.trust=*}: JavaMail then builds its own trust-all socket factory, and the JVM's default TLS
+         * context is untouched). Without it the JDK's default trust decides, as it always did. Limit: JavaMail reads the trust setting
+         * only after the {@code mail.smtp.ssl.socketFactory*} and {@code mail.smtp.socketFactory*} properties, so the option works
+         * only while this method sets none of them.
+         */
         static Properties sessionProperties(SmtpDatasourceConfig config) {
             Properties prop = new Properties();
             prop.put(PROTOCOL_PROPERTY, SMTP_PROTOCOL);
@@ -118,6 +128,9 @@ public class SmtpPlugin extends Plugin {
                     prop.put(SSL_ENABLE_PROPERTY, ENABLED);
                     prop.put(STARTTLS_ENABLE_PROPERTY, DISABLED);
                 }
+            }
+            if (config.trustsAllCertificates()) {
+                prop.put(SSL_TRUST_PROPERTY, TRUST_ALL_HOSTS);
             }
             return prop;
         }

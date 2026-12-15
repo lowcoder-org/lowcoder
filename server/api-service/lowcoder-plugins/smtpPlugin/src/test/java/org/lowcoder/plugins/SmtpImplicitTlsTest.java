@@ -25,6 +25,7 @@ import javax.net.ssl.TrustManagerFactory;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.lowcoder.plugins.SmtpPlugin.SmtpEngine;
 import org.lowcoder.sdk.models.QueryExecutionResult;
@@ -54,6 +55,7 @@ public class SmtpImplicitTlsTest {
     private static final String TIMEOUT_MILLIS = "3000";
     private static final Duration BLOCK_TIMEOUT = Duration.ofSeconds(20);
     private static final String SUBJECT = "implicit tls";
+    private static final String TRUST_ALL_SUBJECT = "implicit tls, trust all";
     private static final String RECIPIENT = "to@example.com";
 
     private static GreenMail server;
@@ -67,6 +69,12 @@ public class SmtpImplicitTlsTest {
     @AfterAll
     static void stop() {
         server.stop();
+    }
+
+    /** Each test counts the mails it sent itself. */
+    @BeforeEach
+    void emptyTheMailboxes() throws Exception {
+        server.purgeEmailFromAllMailboxes();
     }
 
     private SmtpDatasourceConfig config(String tlsMode) {
@@ -151,6 +159,32 @@ public class SmtpImplicitTlsTest {
         MimeMessage[] received = server.getReceivedMessages();
         assertEquals(1, received.length);
         assertEquals(SUBJECT, received[0].getSubject());
+    }
+
+    /**
+     * The same server and certificate as {@link #aCertificateTheJvmDoesNotTrustIsRefused}, with the data source's option on and the
+     * engine's own session (no test trust is added): {@code createConnection} and {@code executeQuery} only.
+     */
+    @Test
+    public void withTheFlagTheEngineDeliversOverImplicitTlsWithoutATestTrust() throws Exception {
+        Map<String, Object> values = new HashMap<>();
+        values.put("host", SmtpGreenMailSupport.LOOPBACK);
+        values.put("port", server.getSmtps().getPort());
+        values.put("tlsMode", "SSL_TLS");
+        values.put("trustAllCertificates", true);
+        SmtpDatasourceConfig datasource = engine.resolveConfig(values);
+        Session session = engine.createConnection(datasource).block(BLOCK_TIMEOUT);
+        var context = engine.buildQueryExecutionContext(datasource,
+                new HashMap<>(Map.of("from", "from@example.com", "to", RECIPIENT, "subject", TRUST_ALL_SUBJECT, "content", "body")),
+                Map.of(), null);
+
+        QueryExecutionResult result = engine.executeQuery(session, context).block(BLOCK_TIMEOUT);
+
+        System.out.println("[SmtpImplicitTlsTest] sent with the option on: " + result.getQueryCode() + " " + result.getMessageKey());
+        assertTrue(result.isSuccess());
+        MimeMessage[] received = server.getReceivedMessages();
+        assertEquals(1, received.length);
+        assertEquals(TRUST_ALL_SUBJECT, received[0].getSubject());
     }
 
     @Test

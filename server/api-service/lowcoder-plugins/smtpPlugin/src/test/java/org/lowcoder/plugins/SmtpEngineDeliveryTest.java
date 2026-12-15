@@ -44,7 +44,9 @@ import static org.lowcoder.plugins.SmtpGreenMailSupport.inboxOf;
  * bound by {@code resolveConfig}, the query config rendered by {@code buildQueryExecutionContext}, the mail sent by
  * {@code createConnection} + {@code executeQuery}, and the delivered message is read back from the recipients' mailboxes.
  *
- * <p>Limits: plain SMTP only (no STARTTLS or SSL); the server stores what it receives and does not relay.
+ * <p>Limits: plain SMTP, upgraded with STARTTLS where the server offers it (GreenMail 2.1.17 does, with its own certificate, which the
+ * config of {@link SmtpGreenMailSupport#configMap} accepts through the data source's {@code trustAllCertificates} option); no implicit
+ * TLS (see {@code SmtpImplicitTlsTest}); the server stores what it receives and does not relay.
  */
 public class SmtpEngineDeliveryTest {
 
@@ -54,6 +56,8 @@ public class SmtpEngineDeliveryTest {
     static final String QUERY_CODE_OK = "OK";
     static final String FROM = "sender@example.com";
     static final String TO_1 = "to1@example.com";
+    /** The start of GreenMail's refusal of a login (reply 535 5.7.8, authentication credentials invalid): a refusal by the server, not by TLS or the network (a bare 535 could be part of a port number). */
+    static final String AUTH_REFUSED_REPLY = "535 5.7.8";
     static final String TO_2 = "to2@example.com";
     static final String CC = "cc@example.com";
     static final String BCC = "bcc@example.com";
@@ -322,8 +326,12 @@ public class SmtpEngineDeliveryTest {
         assertEquals("QUERY_EXECUTION_ERROR", wrong.getQueryCode());
         assertEquals("QUERY_EXECUTION_ERROR", wrong.getMessageKey());
         System.out.println(TAG + "wrong password message: " + wrong.getMessageArgs()[0]);
+        assertTrue(String.valueOf(wrong.getMessageArgs()[0]).contains(AUTH_REFUSED_REPLY),
+                "the server refuses the login (" + AUTH_REFUSED_REPLY + "), TLS did not fail: " + wrong.getMessageArgs()[0]);
         QueryExecutionResult unknown = send(configMap(server, "nobody", PASSWORD), query("[\"" + TO_1 + "\"]", "bad user", "x"));
         assertEquals("QUERY_EXECUTION_ERROR", unknown.getQueryCode());
+        assertTrue(String.valueOf(unknown.getMessageArgs()[0]).contains(AUTH_REFUSED_REPLY),
+                "the server refuses the unknown user (" + AUTH_REFUSED_REPLY + "), TLS did not fail: " + unknown.getMessageArgs()[0]);
         assertEquals(0, server.getReceivedMessages().length);
     }
 

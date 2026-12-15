@@ -1,5 +1,7 @@
 import React from "react";
-import { DatasourceForm, FormSection, FormSelectItem } from "lowcoder-design";
+import { default as Alert } from "antd/es/alert";
+import { default as Form } from "antd/es/form";
+import { DatasourceForm, FormCheckboxItem, FormSection, FormSelectItem } from "lowcoder-design";
 import { trans } from "i18n";
 import { SmtpConfig, SmtpTlsMode } from "../../../api/datasourceApi";
 import { DatasourceFormProps } from "./datasourceFormRegistry";
@@ -14,6 +16,8 @@ import {
 
 /** The mode of a data source that names none (the server's default). */
 const DEFAULT_TLS_MODE: SmtpTlsMode = "STARTTLS";
+/** The server's certificate is verified unless the data source says otherwise. */
+const DEFAULT_TRUST_ALL_CERTIFICATES = false;
 
 const smtpTlsModeOptions = () =>
   [
@@ -25,6 +29,8 @@ const smtpTlsModeOptions = () =>
 export const SMTPDatasourceForm = (props: DatasourceFormProps) => {
   const { form, datasource } = props;
   const datasourceConfig = datasource?.datasourceConfig as SmtpConfig;
+  // read from the form store, so the notice follows the checkbox at once and is there when a saved data source with the option on is opened
+  const trustAllCertificates = Form.useWatch("trustAllCertificates", form);
 
   return (
     <DatasourceForm form={form} preserve={false}>
@@ -42,6 +48,20 @@ export const SMTPDatasourceForm = (props: DatasourceFormProps) => {
           options={smtpTlsModeOptions()}
           initialValue={datasourceConfig?.tlsMode ?? DEFAULT_TLS_MODE}
         />
+        <FormCheckboxItem
+          name={"trustAllCertificates"}
+          label={trans("query.smtpTrustAllCertificates")}
+          tooltip={trans("query.smtpTrustAllCertificatesTooltip")}
+          initialValue={datasourceConfig?.trustAllCertificates ?? DEFAULT_TRUST_ALL_CERTIFICATES}
+        />
+        {trustAllCertificates === true && (
+          <Alert
+            type="warning"
+            showIcon
+            message={trans("query.smtpTrustAllCertificatesWarningTitle")}
+            description={trans("query.smtpTrustAllCertificatesWarning")}
+          />
+        )}
 
         <UserNameFormInputItem initialValue={datasourceConfig?.username} />
         <PasswordFormInputItem datasource={datasource} />

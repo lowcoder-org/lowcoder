@@ -1101,6 +1101,10 @@ export const es = {
 },
 "query": {
   ...en.query,
+  "smtpTrustAllCertificates": "Confiar en cualquier certificado del servidor (sin verificación)",
+  "smtpTrustAllCertificatesTooltip": "Desactiva la comprobación del certificado del servidor de correo: se acepta cualquier certificado, autofirmado, caducado, de un emisor desconocido o de otro host.",
+  "smtpTrustAllCertificatesWarningTitle": "La verificación del certificado está desactivada",
+  "smtpTrustAllCertificatesWarning": "Este origen de datos acepta CUALQUIER certificado del servidor. Quien pueda interceptar la conexión puede leer las credenciales y todos los correos enviados a través de ella. Úsalo solo con un servidor de correo en una red de confianza.",
 
 "noQueries": "No hay consultas de datos disponibles.",
 "queryTutorialButton": "Ver los documentos de {value}.",

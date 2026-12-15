@@ -1107,6 +1107,10 @@ export const zh = {
     "smtpTlsModeStartTls": "STARTTLS（服务器支持时）",
     "smtpTlsModeStartTlsRequired": "STARTTLS（必须）",
     "smtpTlsModeSslTls": "SSL/TLS（隐式）",
+    "smtpTrustAllCertificates": "信任任意服务器证书（不验证）",
+    "smtpTrustAllCertificatesTooltip": "关闭对邮件服务器证书的检查：接受任何证书，无论是自签名、已过期、来自未知颁发者还是属于其他主机。",
+    "smtpTrustAllCertificatesWarningTitle": "证书验证已关闭",
+    "smtpTrustAllCertificatesWarning": "此数据源接受任何服务器证书。能够拦截该连接的人可以读取登录凭据以及通过它发送的每封邮件。请仅用于您信任的网络中的邮件服务器。",
     "streamInvalidMessage": "流消息不是有效的 JSON：{error}",
     "streamBinaryTooLarge": "二进制流消息有 {size} 字节，超过了 {limit} 字节的上限",
 

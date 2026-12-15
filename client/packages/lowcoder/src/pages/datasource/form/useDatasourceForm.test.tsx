@@ -230,6 +230,21 @@ describe("genRequest and blank passwords", () => {
     expect(config.authConfig.password).toBe(TYPED_PASSWORD);
   });
 
+  test("an SMTP request carries trustAllCertificates as the form boolean", () => {
+    // a creation (no id) and an edit (an id) take different paths in genRequest
+    const smtpRequest = (trustAll: boolean, datasourceId?: string): Record<string, any> => {
+      const { unmount } = render(<FieldsHarness values={{ name: "d", host: "smtp.example.com", trustAllCertificates: trustAll }} />);
+      const config = form.genRequest({ datasourceId, datasourceType: "smtp" }).datasourceConfig as Record<string, any>;
+      console.log("[useDatasourceForm] smtp config with trustAllCertificates=" + trustAll + " for " + (datasourceId ? "an edit" : "a creation"), JSON.stringify(config));
+      unmount();
+      return config;
+    };
+    for (const datasourceId of [undefined, EXISTING_ID]) {
+      expect(smtpRequest(false, datasourceId).trustAllCertificates).toBe(false);
+      expect(smtpRequest(true, datasourceId).trustAllCertificates).toBe(true);
+    }
+  });
+
   test("a creation keeps the blank password entries", () => {
     render(<FieldsHarness values={{ name: "d", authConfigType: "BASIC_AUTH", username: "u", password: "" }} />);
     const config = request().datasourceConfig as Record<string, any>;

@@ -29,7 +29,8 @@ import static org.lowcoder.plugins.SmtpGreenMailSupport.configMap;
  * real SMTP server (GreenMail, {@link SmtpGreenMailSupport}): good and bad credentials, the no-user branch, an unreachable port,
  * the session's port setting, and closing the transport.
  *
- * <p>Limits: plain SMTP only; the unreachable port is one that was free a moment ago (a closed server socket), so another
+ * <p>Limits: plain SMTP, upgraded with STARTTLS where the server offers it (GreenMail 2.1.17 does, with its own certificate, which the
+ * config of {@link SmtpGreenMailSupport#configMap} accepts through the data source's {@code trustAllCertificates} option); the unreachable port is one that was free a moment ago (a closed server socket), so another
  * process could in theory be listening on it; the test would then report a connection that succeeds.
  */
 public class SmtpEngineConnectionTest {
@@ -38,6 +39,8 @@ public class SmtpEngineConnectionTest {
     static final Duration BLOCK_TIMEOUT = Duration.ofSeconds(30);
     static final int DEFAULT_SMTP_PORT = 25;
     static final long WAIT_MILLIS = 10_000;
+    /** The start of GreenMail's refusal of a login (reply 535 5.7.8, authentication credentials invalid): a refusal by the server, not by TLS or the network (a bare 535 could be part of a port number). */
+    static final String AUTH_REFUSED_REPLY = "535 5.7.8";
 
     private static GreenMail server;
     private final SmtpEngine engine = new SmtpEngine();
@@ -58,11 +61,19 @@ public class SmtpEngineConnectionTest {
         return result;
     }
 
+    /** A failed test whose message carries the server's refusal of the login, so a TLS or connection failure cannot pass for it. */
+    private void assertLoginRefused(String label, Map<String, Object> config) {
+        DatasourceTestResult result = test(label, config);
+        assertFalse(result.isSuccess(), label + " must fail");
+        String message = result.getInvalidMessage(Locale.ENGLISH);
+        assertTrue(message.contains(AUTH_REFUSED_REPLY), label + ": the server refuses the login (" + AUTH_REFUSED_REPLY + "): " + message);
+    }
+
     @Test
     public void correctCredentialsSucceedAndWrongOnesFail() {
         assertTrue(test("good credentials", configMap(server, LOGIN, PASSWORD)).isSuccess());
-        assertFalse(test("wrong password", configMap(server, LOGIN, "wrong")).isSuccess());
-        assertFalse(test("unknown user", configMap(server, "nobody", PASSWORD)).isSuccess());
+        assertLoginRefused("wrong password", configMap(server, LOGIN, "wrong"));
+        assertLoginRefused("unknown user", configMap(server, "nobody", PASSWORD));
     }
 
     /**
@@ -72,7 +83,7 @@ public class SmtpEngineConnectionTest {
      */
     @Test
     public void emptyUserNameAgainstAnAuthenticatingServerFails() {
-        assertFalse(test("empty user", configMap(server, "", "")).isSuccess());
+        assertLoginRefused("empty user", configMap(server, "", ""));
     }
 
     /**

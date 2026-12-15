@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import java.util.Map;
 import java.util.Set;
 
+import com.google.api.client.http.HttpRequestInitializer;
 import org.junit.jupiter.api.Test;
 import org.lowcoder.plugin.googlesheets.model.GoogleSheetsAppendDataRequest;
 import org.lowcoder.plugin.googlesheets.model.GoogleSheetsClearDataRequst;
@@ -95,10 +96,34 @@ public class GoogleSheetsHandlerFactoryTest {
 
         Sheets sheets = GoogleSheetsGetPreParameters.GetSheetsService(context);
 
+        HttpRequestInitializer initializer = sheets.getRequestFactory().getInitializer();
         System.out.println("[GoogleSheetsHandlerFactoryTest] root " + sheets.getRootUrl() + " base " + sheets.getBaseUrl() + " initializer "
-                + sheets.getRequestFactory().getInitializer().getClass().getSimpleName());
+                + initializer.getClass().getSimpleName() + " delegate " + credentialsInitializerOf(initializer).getClass().getSimpleName());
         assertEquals("https://sheets.googleapis.com/", sheets.getRootUrl());
         assertEquals("https://sheets.googleapis.com/", sheets.getBaseUrl());
-        assertInstanceOf(com.google.auth.http.HttpCredentialsAdapter.class, sheets.getRequestFactory().getInitializer());
+        assertInstanceOf(com.google.auth.http.HttpCredentialsAdapter.class, credentialsInitializerOf(initializer));
+    }
+
+    /**
+     * The initializer that carries the credentials. google-api-client 2.9.3 and later wrap the initializer given to the builder in one of
+     * their own (it switches redirects off, then calls the original), so the client's initializer is no longer the credentials adapter
+     * itself. Initializing a request is not an option here: the adapter fetches an OAuth token for a service account on the spot. The
+     * wrapper's field is found by its type, not by its (compiler generated) name; an initializer that is not a wrapper is returned as is.
+     */
+    private static HttpRequestInitializer credentialsInitializerOf(HttpRequestInitializer initializer) {
+        if (initializer instanceof com.google.auth.http.HttpCredentialsAdapter) {
+            return initializer;
+        }
+        try {
+            for (java.lang.reflect.Field field : initializer.getClass().getDeclaredFields()) {
+                if (HttpRequestInitializer.class.isAssignableFrom(field.getType())) {
+                    field.setAccessible(true);
+                    return (HttpRequestInitializer) field.get(initializer);
+                }
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("the client's request initializer cannot be unwrapped", e);
+        }
+        return initializer;
     }
 }

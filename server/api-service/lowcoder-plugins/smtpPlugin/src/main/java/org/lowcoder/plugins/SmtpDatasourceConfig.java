@@ -30,6 +30,18 @@ public class SmtpDatasourceConfig implements DatasourceConnectionConfig {
     /** A {@link SmtpTlsMode} name, or nothing. A string, so an unknown value reaches {@code validateConfig}. */
     @Nullable
     private final String tlsMode;
+    /**
+     * When true, the server's certificate is not verified at all: any certificate is accepted (self-signed, expired, issued by an
+     * unknown authority, issued for another host), in every {@link SmtpTlsMode}. Whoever can intercept the connection then reads the
+     * login and the mails. Null and absent (every data source saved before the option existed) mean off, as does false.
+     */
+    @Nullable
+    private final Boolean trustAllCertificates;
+
+    /** Whether the server's certificate is accepted whatever it is: only an explicit true turns it on. */
+    public boolean trustsAllCertificates() {
+        return Boolean.TRUE.equals(trustAllCertificates);
+    }
 
     /** The mode to connect with; a value that names no mode, which validation refuses, counts as the default. */
     @JsonIgnore
@@ -49,6 +61,8 @@ public class SmtpDatasourceConfig implements DatasourceConnectionConfig {
                 .username(updateConfig.getUsername())
                 .password(firstNonNull(updateConfig.getPassword(), this.getPassword()))
                 .tlsMode(updateConfig.getTlsMode())
+                // an update without the option keeps the stored one (an API caller or an old browser bundle does not send it); false turns it off
+                .trustAllCertificates(firstNonNull(updateConfig.getTrustAllCertificates(), this.getTrustAllCertificates()))
                 .build();
     }
 

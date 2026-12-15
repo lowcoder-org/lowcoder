@@ -32,8 +32,11 @@ import static org.lowcoder.plugins.Smtp4DevContainerSupport.STARTTLS_CAPABILITY;
  * message. The control is the same engine against a server that offers no STARTTLS ({@link Smtp4DevContainerSupport#PLAIN}):
  * test-connection succeeds and the mail is stored, so the failure is the certificate's, not the engine's or the image's.
  *
- * <p>Limits: only the refusal of an untrusted certificate is shown; there is no setting for trusting one, so a successful
- * STARTTLS session with a trusted certificate is not tested; the TLS version is the engine's TLSv1.2.
+ * <p>With the data source's {@code trustAllCertificates} option on, the same server is reached and the mail is stored
+ * ({@link #withTheFlagTheUntrustedStarttlsCertificateIsAcceptedAndTheMailStored}).
+ *
+ * <p>Limits: a successful STARTTLS session with a certificate the JDK trusts is not tested (the option is the only way to trust
+ * one); the TLS version is the engine's TLSv1.2.
  */
 public class SmtpStartTlsContainerTest {
 
@@ -95,6 +98,42 @@ public class SmtpStartTlsContainerTest {
         assertTrue(detail.contains(CONNECT_FAILURE_TEXT) || detail.contains(HANDSHAKE_TEXT) || detail.contains(PKIX_TEXT),
                 "the error names the TLS failure: " + detail);
         assertFalse(STARTTLS.subjects().contains(subject), "the refused send stored no message: " + STARTTLS.subjects());
+    }
+
+    /** The same server and certificate as the refusals above, with the option on: the test passes and the send is stored. */
+    @Test
+    public void withTheFlagTheUntrustedStarttlsCertificateIsAcceptedAndTheMailStored() {
+        Map<String, Object> values = new HashMap<>(STARTTLS.configMap());
+        values.put("trustAllCertificates", true);
+        var datasource = engine.resolveConfig(values);
+        DatasourceTestResult tested = engine.testConnection(datasource).block(BLOCK_TIMEOUT);
+        assertNotNull(tested);
+        System.out.println(TAG + "test connection against " + STARTTLS + " with the option on: success=" + tested.isSuccess());
+        assertTrue(tested.isSuccess(), "with the option on the untrusted certificate passes the test");
+
+        Session session = engine.createConnection(datasource).block(BLOCK_TIMEOUT);
+        String subject = "starttls-trust-all";
+        var context = engine.buildQueryExecutionContext(datasource, query(subject), Map.of(), null);
+        QueryExecutionResult sent = engine.executeQuery(session, context).block(BLOCK_TIMEOUT);
+        assertNotNull(sent);
+        System.out.println(TAG + "send against " + STARTTLS + " with the option on -> " + sent.getQueryCode() + "; stored subjects " + STARTTLS.subjects());
+        assertEquals(QUERY_CODE_OK, sent.getQueryCode());
+        assertTrue(STARTTLS.subjects().contains(subject), "the server stored the message: " + STARTTLS.subjects());
+    }
+
+    /** The required mode against the same untrusted certificate: refused without the option, reached with it. */
+    @Test
+    public void inStarttlsRequiredModeTheUntrustedCertificateIsRefusedWithoutTheFlagAndAcceptedWithIt() {
+        Map<String, Object> values = new HashMap<>(STARTTLS.configMap());
+        values.put("tlsMode", "STARTTLS_REQUIRED");
+        DatasourceTestResult off = engine.testConnection(engine.resolveConfig(values)).block(BLOCK_TIMEOUT);
+        values.put("trustAllCertificates", true);
+        DatasourceTestResult on = engine.testConnection(engine.resolveConfig(values)).block(BLOCK_TIMEOUT);
+        assertNotNull(off);
+        assertNotNull(on);
+        System.out.println(TAG + "STARTTLS_REQUIRED against " + STARTTLS + ": option off success=" + off.isSuccess() + ", option on success=" + on.isSuccess());
+        assertFalse(off.isSuccess(), "the required mode refuses an untrusted certificate by default");
+        assertTrue(on.isSuccess(), "with the option on the same server is reached");
     }
 
     @Test

@@ -29,6 +29,8 @@ public class SmtpEngineOpenRelayTest {
     static final String TAG = "[SmtpEngineOpenRelayTest] ";
     static final Duration BLOCK_TIMEOUT = Duration.ofSeconds(30);
     static final long WAIT_MILLIS = 10_000;
+    /** The start of GreenMail's refusal of a login (reply 535 5.7.8, authentication credentials invalid): a refusal by the server, not by TLS or the network (a bare 535 could be part of a port number). */
+    static final String AUTH_REFUSED_REPLY = "535 5.7.8";
 
     private static GreenMail server;
     private final SmtpEngine engine = new SmtpEngine();
@@ -82,16 +84,24 @@ public class SmtpEngineOpenRelayTest {
         assertTrue(server.waitForIncomingEmail(WAIT_MILLIS, before + 1));
     }
 
-    /** Observation: with an empty user name the connection is built (auth on) and a send through the open relay works. */
+    /**
+     * Observation: with an empty user name the connection is built with auth on, so the client sends AUTH with an empty login. GreenMail
+     * 2.1.15 let that through its open relay; 2.1.17 refuses an empty login even with authentication disabled ({@code 535}), while a
+     * non-empty one still passes ({@link #configWithAUserAlsoWorksAgainstTheOpenRelay}). The engine's behaviour is the same on both: this
+     * test records the test server's, and that nothing is stored.
+     */
     @Test
-    public void emptyUserNameSendsThroughTheOpenRelay() throws Exception {
+    public void emptyUserNameSendsAuthAndTheOpenRelayRefusesTheEmptyLogin() throws Exception {
         Map<String, Object> config = configMap(server, "", "");
         Session session = engine.createConnection(engine.resolveConfig(config)).block(BLOCK_TIMEOUT);
         assertEquals(true, session.getProperties().get("mail.smtp.auth"));
+        int before = server.getReceivedMessages().length;
         QueryExecutionResult result = send(config);
         System.out.println(TAG + "empty user: " + result.getQueryCode());
-        assertEquals("OK", result.getQueryCode());
-        assertTrue(server.waitForIncomingEmail(WAIT_MILLIS, 1));
+        assertEquals("QUERY_EXECUTION_ERROR", result.getQueryCode());
+        assertTrue(String.valueOf(result.getMessageArgs()[0]).contains(AUTH_REFUSED_REPLY),
+                "the open relay refuses the empty login (" + AUTH_REFUSED_REPLY + "), TLS did not fail: " + result.getMessageArgs()[0]);
+        assertEquals(before, server.getReceivedMessages().length, "nothing was stored");
     }
 
     @Test

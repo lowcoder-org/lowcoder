@@ -105,4 +105,23 @@ test.describe("DatasourcePage forms", () => {
     await expect.poll(() => capture.includes(hidden), "after: the secret inside the circular object is found").toBe(true);
     expect(await capture.includes("Request failed with status code 502"), "and so is the message").toBe(true);
   });
+
+  test("checkboxByLabel is the checkbox of the labelled field only, found by its accessible name", async ({ page }) => {
+    await page.setContent(
+      '<label><input type="checkbox" id="one"><span>Another option</span></label><label><input type="checkbox" id="two" checked><span>Trust any server certificate (no verification)</span></label>',
+    );
+    const datasources = new DatasourcePage(page);
+
+    await expect(datasources.checkboxByLabel("Trust any server certificate (no verification)"), "one checkbox").toHaveCount(1);
+    await expect(datasources.checkboxByLabel("Trust any server certificate (no verification)"), "the labelled one, and it is checked").toBeChecked();
+    await expect(datasources.checkboxByLabel("Another option"), "the other one is not").not.toBeChecked();
+  });
+
+  test("notice is the alert with the title only, not the other alerts of the form", async ({ page }) => {
+    await page.setContent('<div role="alert">Certificate verification is off. Any certificate is accepted.</div><div role="alert">host is required</div><div>Certificate verification is off (not an alert)</div>');
+    const datasources = new DatasourcePage(page);
+
+    await expect(datasources.notice("Certificate verification is off"), "one alert with that title").toHaveCount(1);
+    await expect(datasources.notice("no such title"), "an absent notice").toHaveCount(0);
+  });
 });
