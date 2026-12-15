@@ -11,9 +11,18 @@ grammar, every `SF:` path must name a regular, non-link source file of the analy
 and only the lines the scanner needs are written to the canonical copy that the scanner
 gets (never the artifact file). The report is checked before anything is placed.
 
+The JaCoCo report (jacoco.xml) is untrusted data as well. It is parsed with the standard
+library only, after its prolog was matched against the exact prolog JaCoCo writes, so the
+parser never sees a DOCTYPE (an entity reference inside the root is an expat error unless it
+is one of the five predefined ones). Every element, its parent and its attributes are
+checked against a fixed shape, every named source file must be a regular, non-link file of the
+trusted workspace, and only the groups, packages, source files and lines the scanner needs are
+written to the canonical copy. It is checked after the compiled classes are placed, because
+the generated `Q*.java` sources exist only in the artifact's own `target/` directories.
+
 Every CLI path is canonicalised and confined before use: --properties, --archive,
---staging, --lcov and --lcov-out must resolve inside $RUNNER_TEMP, --workspace inside
-$GITHUB_WORKSPACE.
+--staging, --lcov, --lcov-out, --jacoco and --jacoco-out must resolve inside $RUNNER_TEMP,
+--workspace inside $GITHUB_WORKSPACE.
 
 Limits: this guarantees that only regular files and directories under the allowed
 `target/` dirs are placed. It says nothing about whether the class files themselves
@@ -28,6 +37,14 @@ Linux runner; membership in the commit is not checked separately. The guarantee 
 while nothing else writes below `client/` during the scan. It does not prove the hit counts
 are true: the build job runs PR code and can write any numbers, as it can for jacoco.xml.
 Coverage of a pull request is therefore as trustworthy as the pull request's own build.
+
+Limits of the JaCoCo check: it proves shape and bounds, and that every named source file is a
+regular, non-link file in the trusted workspace at the moment of the check. For files under
+`src/main/java` that is the analysed commit's checkout; the generated `Q*.java` files come
+from the artifact's own `target/` directories, placed just before, so their presence proves
+nothing about the commit. It does not prove the hit counts. Memory is bounded by the file
+limit (MAX_JACOCO_BYTES) and not by a per-token limit: expat reads one start tag whole before
+the attribute limits are applied.
 """
 
 import argparse
@@ -37,7 +54,9 @@ import stat
 import sys
 import tarfile
 import tempfile
-from typing import List, Optional, Sequence, Set, TextIO
+from typing import Callable, Dict, List, Optional, Sequence, Set, TextIO
+from xml.parsers import expat
+from xml.sax.saxutils import quoteattr
 
 BINARIES_KEY = "sonar.java.binaries"
 ALLOWED_DIR_RE = re.compile(r"^server/api-service/[A-Za-z0-9._/-]+/target$")
@@ -81,6 +100,45 @@ _LCOV_SF_PREFIX = "SF:"
 _LCOV_END = "end_of_record"
 _LCOV_TN = "TN:"
 
+# JaCoCo report limits, with headroom over the real aggregate report (3,635,336 bytes, 65,066
+# elements, depth 6, at most 5 attributes, longest value 409 characters; per line at most
+# mi 30, ci 48, mb 4, cb 35).
+MAX_JACOCO_BYTES = 64 * 1024 ** 2
+MAX_JACOCO_ELEMENTS = 1_000_000
+MAX_JACOCO_DEPTH = 8
+MAX_JACOCO_ATTRS = 8
+MAX_JACOCO_VALUE = 4096
+MAX_LINE_INSTRUCTIONS = 1_000_000
+MAX_LINE_BRANCHES = 10_000
+JACOCO_CHUNK_BYTES = 64 * 1024
+JACOCO_PROLOG_BYTES = 1024
+JACOCO_TARGET_SUFFIX = "/target"
+# The exact prolog JaCoCo writes: the declaration, then the DOCTYPE with its public identifier.
+JACOCO_DECLARATION = b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+JACOCO_DOCTYPE = b'<!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd">'
+_XML_SPACE = b" \t\r\n"
+# Every element the report may hold, with the parents each may have (None: the document root).
+JACOCO_PARENTS = {
+    "report": (None,),
+    "sessioninfo": ("report",),
+    "group": ("report",),
+    "package": ("group",),
+    "class": ("package",),
+    "sourcefile": ("package",),
+    "method": ("class",),
+    "line": ("sourcefile",),
+    "counter": ("report", "group", "package", "class", "method", "sourcefile"),
+}
+JACOCO_TAGS = frozenset(JACOCO_PARENTS)
+_JACOCO_PACKAGE_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*(?:/[A-Za-z_$][A-Za-z0-9_$]*)*")
+_JACOCO_SOURCEFILE_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*\.java")
+_JACOCO_LINE_ATTRS = ("nr", "mi", "ci", "mb", "cb")
+_JACOCO_NUMBER_RE = re.compile(r"[0-9]{1,9}")
+_JACOCO_XML_WHITESPACE = " \t\r\n"
+_JACOCO_GENERATED_DIR = "target/generated-sources"
+_JACOCO_JAVA_DIR = "src/main/java"
+JACOCO_OUTPUT_NAME = "lowcoder"
+
 EXIT_OK = 0
 EXIT_FAILURE = 1
 
@@ -111,6 +169,10 @@ class PathConfinementError(ExtractError):
 
 class CoverageReportError(ExtractError):
     """Every refusal about the lcov coverage report."""
+
+
+class JacocoReportError(ExtractError):
+    """Every refusal about the JaCoCo coverage report."""
 
 
 def confine_path(path: str, root: str, what: str) -> str:
@@ -243,12 +305,14 @@ def _quote(text: str) -> str:
     an escape) is written as a backslash escape, so it cannot start a line of its own in the
     Actions log, and the workflow-command markers `::` and `##[` are broken up.
     """
+    # Only the part that can be shown is escaped: the text may be as long as the report.
     shown = "".join(
-        char if char.isprintable() else char.encode("unicode_escape").decode("ascii") for char in text
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+        for char in text[: MAX_ECHO + 1]
     )
     # The runner also recognises `::command::` and `##[command]` in the middle of a line.
     shown = re.sub(r":(?=:)", ":\\\\", shown).replace("##[", "#\\#[")
-    return shown if len(shown) <= MAX_ECHO else shown[:MAX_ECHO] + "..."
+    return shown if len(shown) <= MAX_ECHO and len(text) <= MAX_ECHO else shown[:MAX_ECHO] + "..."
 
 
 def _count_lines(path: str, error_cls=CoverageReportError) -> int:
@@ -424,6 +488,40 @@ def _validate_one_report(
     return records
 
 
+def _publish_exclusive(
+    output_path: str,
+    prefix: str,
+    write: Callable[[TextIO], None],
+    error_cls,
+    failure: str,
+) -> None:
+    """Write through `write` into a temporary file next to `output_path`, then link it into place.
+
+    Nothing is published unless `write` finished: os.link fails if `output_path` exists, so an
+    existing file keeps its bytes. The temporary file is removed in every case. An OSError from
+    `write` (a read or a write) is raised as `error_cls` with `failure` in front of it.
+    """
+    try:
+        descriptor, temporary = tempfile.mkstemp(prefix=prefix, dir=os.path.dirname(output_path) or ".")
+    except OSError as exc:
+        raise error_cls(f"cannot write {_quote(output_path)}: {_quote(str(exc))}") from exc
+    try:
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as out:
+                write(out)
+        except OSError as exc:
+            raise error_cls(f"{failure}: {_quote(str(exc))}") from exc
+        try:
+            os.link(temporary, output_path)
+        except OSError as exc:
+            raise error_cls(f"cannot write {_quote(output_path)}: {_quote(str(exc))}") from exc
+    finally:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+
+
 def validate_lcov(
     lcov_paths: Sequence[str],
     workspace: str,
@@ -441,32 +539,277 @@ def validate_lcov(
     """
     _check_report_files(lcov_paths, max_bytes, max_total_bytes)
     seen: Set[str] = set()
-    records = 0
-    try:
-        descriptor, temporary = tempfile.mkstemp(
-            prefix=".lcov-", dir=os.path.dirname(output_path) or "."
+    counts = [0]
+
+    def write(out: TextIO) -> None:
+        for path in lcov_paths:
+            counts[0] += _validate_one_report(
+                path, workspace, seen, out, max_records, max_lines, counts[0]
+            )
+
+    _publish_exclusive(output_path, ".lcov-", write, CoverageReportError, "cannot read or write the reports")
+    return counts[0]
+
+
+def _skip_xml_space(data: bytes, position: int) -> int:
+    while position < len(data) and data[position] in _XML_SPACE:
+        position += 1
+    return position
+
+
+def _jacoco_prolog_length(head: bytes) -> int:
+    """Length of the accepted prolog in `head`, which must end at `<report`; else JacocoReportError.
+
+    Only the exact declaration and DOCTYPE JaCoCo writes are accepted, each optional and
+    directly one after the other, then optional whitespace; the whole prolog must fit in
+    JACOCO_PROLOG_BYTES. A byte-order mark, another encoding, an internal subset, another
+    external identifier, an entity declaration or a processing instruction stops the match.
+    """
+    position = 0
+    if head.startswith(JACOCO_DECLARATION):
+        position = len(JACOCO_DECLARATION)
+    if head.startswith(JACOCO_DOCTYPE, position):
+        position += len(JACOCO_DOCTYPE)
+    position = _skip_xml_space(head, position)
+    if not head.startswith(b"<report", position) or head[position + 7:position + 8] not in (
+        b" ", b">", b"/", b"\t", b"\r", b"\n"
+    ):
+        raise JacocoReportError("the report does not start with the JaCoCo prolog and a <report> element")
+    return position
+
+
+class _JacocoChecker:
+    """The expat handlers of one report: checks every element and streams the canonical copy."""
+
+    def __init__(self, workspace, modules, out, limits):
+        self.workspace = workspace
+        self.modules = modules
+        self.out = out
+        self.limits = limits
+        self.stack: List[str] = []
+        self.elements = 0
+        self.groups: Set[str] = set()
+        self.sourcefiles: Set[tuple] = set()
+        self.group_name = ""
+        self.package_name = ""
+        self.source_path = ""
+        self.source_name = ""
+        self.source_from_java = False
+        self.source_lines: Optional[int] = None
+        self.line_numbers: Set[int] = set()
+        self.source_file_count = 0
+        self.java_line_count = 0
+
+    def refuse(self, message: str):
+        raise JacocoReportError(message)
+
+    def start(self, tag: str, attrs: Dict[str, str]) -> None:
+        limits = self.limits
+        self.elements += 1
+        if self.elements > limits["max_elements"]:
+            self.refuse(f"more than {limits['max_elements']} elements")
+        if len(self.stack) + 1 > limits["max_depth"]:
+            self.refuse(f"elements nested deeper than {limits['max_depth']}")
+        if len(attrs) > limits["max_attrs"]:
+            self.refuse(f"<{_quote(tag)}> has more than {limits['max_attrs']} attributes")
+        for key, value in attrs.items():
+            if ":" in key or key.startswith("xmlns"):
+                self.refuse(f"namespace declaration or prefixed attribute {_quote(key)}")
+            if len(value) > limits["max_value"]:
+                self.refuse(f"attribute {_quote(key)} is longer than {limits['max_value']} characters")
+        if tag not in JACOCO_PARENTS:
+            self.refuse(f"unknown element <{_quote(tag)}>")
+        parent = self.stack[-1] if self.stack else None
+        if parent not in JACOCO_PARENTS[tag]:
+            self.refuse(f"<{tag}> is not allowed inside <{parent}>" if parent else f"<{tag}> is not the root")
+        self.stack.append(tag)
+        handler = getattr(self, "start_" + tag, None)
+        if handler is not None:
+            handler(attrs)
+
+    def end(self, tag: str) -> None:
+        self.stack.pop()
+        if tag == "report":
+            self.out.write("</report>\n")
+        elif tag in ("group", "package", "sourcefile"):
+            self.out.write(f"</{tag}>\n")
+
+    def start_report(self, attrs):
+        self.out.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+        self.out.write(f"<report name={quoteattr(JACOCO_OUTPUT_NAME)}>\n")
+
+    def start_group(self, attrs):
+        name = attrs.get("name", "")
+        if name not in self.modules:
+            self.refuse(f"group is not the module of a sonar.java.binaries directory: {_quote(name)}")
+        if name in self.groups:
+            self.refuse(f"group appears twice: {_quote(name)}")
+        self.groups.add(name)
+        self.group_name = name
+        self.out.write(f"<group name={quoteattr(name)}>\n")
+
+    def start_package(self, attrs):
+        name = attrs.get("name", "")
+        if not _JACOCO_PACKAGE_RE.fullmatch(name):
+            self.refuse(f"not a package name: {_quote(name)}")
+        self.package_name = name
+        self.out.write(f"<package name={quoteattr(name)}>\n")
+
+    def start_sourcefile(self, attrs):
+        name = attrs.get("name", "")
+        if not _JACOCO_SOURCEFILE_RE.fullmatch(name):
+            self.refuse(f"not a Java source file name: {_quote(name)}")
+        key = (self.group_name, self.package_name, name)
+        if key in self.sourcefiles:
+            self.refuse(f"source file appears twice: {_quote(self.package_name + '/' + name)}")
+        self.sourcefiles.add(key)
+        module = self.modules[self.group_name]
+        candidates = [(f"{module}/{_JACOCO_JAVA_DIR}/{self.package_name}/{name}", True)]
+        if name.startswith("Q"):
+            candidates.append((f"{module}/{_JACOCO_GENERATED_DIR}/{self.package_name}/{name}", False))
+        for relative, _ in candidates:
+            if LCOV_TEST_PATH_RE.search(relative):
+                self.refuse(f"source file is excluded from the analysis: {_quote(relative)}")
+        for relative, from_java in candidates:
+            path = self._regular_file(relative)
+            if path is not None:
+                self.source_path, self.source_from_java = path, from_java
+                break
+        else:
+            self.refuse(f"source file resolves to no file in the workspace: {_quote(candidates[0][0])}")
+        self.source_name = f"{self.package_name}/{name}"
+        self.source_lines = None
+        self.line_numbers = set()
+        self.source_file_count += 1
+        self.out.write(f"<sourcefile name={quoteattr(name)}>\n")
+
+    def _regular_file(self, relative: str) -> Optional[str]:
+        segments = relative.split("/")
+        current = self.workspace
+        for segment in segments[:-1]:
+            current = os.path.join(current, segment)
+            if not _is_real_dir(current):
+                return None
+        target = os.path.join(current, segments[-1])
+        return target if _is_regular_file(target) else None
+
+    def start_line(self, attrs):
+        limits = self.limits
+        if sorted(attrs) != sorted(_JACOCO_LINE_ATTRS):
+            self.refuse(f"<line> must have exactly the attributes {', '.join(_JACOCO_LINE_ATTRS)}")
+        numbers = {}
+        for key in _JACOCO_LINE_ATTRS:
+            if not _JACOCO_NUMBER_RE.fullmatch(attrs[key]):
+                self.refuse(f"<line> {key} is not 1 to 9 ASCII digits: {_quote(attrs[key])}")
+            numbers[key] = int(attrs[key])
+        if numbers["mi"] > limits["max_line_instructions"] or numbers["ci"] > limits["max_line_instructions"]:
+            self.refuse(f"<line> has more than {limits['max_line_instructions']} instructions")
+        if numbers["mb"] > limits["max_line_branches"] or numbers["cb"] > limits["max_line_branches"]:
+            self.refuse(f"<line> has more than {limits['max_line_branches']} branches")
+        if self.source_lines is None:
+            self.source_lines = _count_lines(self.source_path, JacocoReportError)
+        if numbers["nr"] < 1 or numbers["nr"] > self.source_lines:
+            self.refuse(
+                f"line {numbers['nr']} is beyond the end of {_quote(self.source_name)} ({self.source_lines} lines)"
+            )
+        if numbers["nr"] in self.line_numbers:
+            self.refuse(f"line {numbers['nr']} appears twice in one source file")
+        self.line_numbers.add(numbers["nr"])
+        if self.source_from_java:
+            self.java_line_count += 1
+        self.out.write(
+            "<line " + " ".join(f'{key}="{numbers[key]}"' for key in _JACOCO_LINE_ATTRS) + "/>\n"
         )
-    except OSError as exc:
-        raise CoverageReportError(f"cannot write {_quote(output_path)}: {_quote(str(exc))}") from exc
+
+    def text(self, data: str) -> None:
+        if data.strip(_JACOCO_XML_WHITESPACE):
+            self.refuse(f"text inside the report: {_quote(data)}")
+
+    def forbidden(self, *args) -> None:
+        self.refuse("processing instruction or comment inside the report")
+
+
+def _jacoco_modules(allowed_dirs: Sequence[str]) -> Dict[str, str]:
+    """Module name (the folder above `target`) to module directory, for every allowed `target`."""
+    modules: Dict[str, str] = {}
+    for entry in allowed_dirs:
+        if not entry.endswith(JACOCO_TARGET_SUFFIX):
+            raise JacocoReportError(f"not a target directory: {_quote(entry)}")
+        module = entry[: -len(JACOCO_TARGET_SUFFIX)]
+        name = module.rsplit("/", 1)[-1]
+        if name in modules:
+            raise JacocoReportError(f"two sonar.java.binaries modules are called {_quote(name)}")
+        modules[name] = module
+    return modules
+
+
+def validate_jacoco(
+    report: str,
+    workspace: str,
+    allowed_dirs: Sequence[str],
+    output_path: str,
+    *,
+    max_bytes: int = MAX_JACOCO_BYTES,
+    max_elements: int = MAX_JACOCO_ELEMENTS,
+    max_depth: int = MAX_JACOCO_DEPTH,
+    max_attrs: int = MAX_JACOCO_ATTRS,
+    max_value: int = MAX_JACOCO_VALUE,
+    max_line_instructions: int = MAX_LINE_INSTRUCTIONS,
+    max_line_branches: int = MAX_LINE_BRANCHES,
+) -> int:
+    """Check the JaCoCo report and write the canonical copy; return the number of source files.
+
+    The report is untrusted: only its shape is accepted (rules in the module docstring and P5),
+    every named source must be a regular, non-link file of the workspace, and the copy holds only
+    group, package, sourcefile and line elements under a fixed report name. Published only when
+    the whole report passed, like validate_lcov.
+    """
     try:
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as out:
-                for path in lcov_paths:
-                    records += _validate_one_report(
-                        path, workspace, seen, out, max_records, max_lines, records
-                    )
-        except OSError as exc:
-            raise CoverageReportError(f"cannot read or write the reports: {_quote(str(exc))}") from exc
-        try:
-            os.link(temporary, output_path)
-        except OSError as exc:
-            raise CoverageReportError(f"cannot write {_quote(output_path)}: {_quote(str(exc))}") from exc
-    finally:
-        try:
-            os.unlink(temporary)
-        except OSError:
-            pass
-    return records
+        info = os.lstat(report)
+    except OSError as exc:
+        raise JacocoReportError(f"cannot read {_quote(report)}: {_quote(str(exc))}") from exc
+    if not stat.S_ISREG(info.st_mode):
+        raise JacocoReportError(f"cannot read {_quote(report)}: not a regular file")
+    if info.st_size == 0:
+        raise JacocoReportError(f"empty report {_quote(report)}")
+    if info.st_size > max_bytes:
+        raise JacocoReportError(f"report {_quote(report)} is {info.st_size} bytes, limit is {max_bytes}")
+    modules = _jacoco_modules(allowed_dirs)
+    limits = {
+        "max_elements": max_elements,
+        "max_depth": max_depth,
+        "max_attrs": max_attrs,
+        "max_value": max_value,
+        "max_line_instructions": max_line_instructions,
+        "max_line_branches": max_line_branches,
+    }
+    counted = [0]
+
+    def write(out: TextIO) -> None:
+        checker = _JacocoChecker(workspace, modules, out, limits)
+        parser = expat.ParserCreate(encoding="UTF-8")
+        parser.StartElementHandler = checker.start
+        parser.EndElementHandler = checker.end
+        parser.CharacterDataHandler = checker.text
+        parser.ProcessingInstructionHandler = checker.forbidden
+        parser.CommentHandler = checker.forbidden
+        with open(report, "rb") as handle:
+            head = handle.read(JACOCO_PROLOG_BYTES)
+            start = _jacoco_prolog_length(head)
+            chunk = head[start:]
+            try:
+                while chunk:
+                    parser.Parse(chunk, False)
+                    chunk = handle.read(JACOCO_CHUNK_BYTES)
+                parser.Parse(b"", True)
+            except expat.ExpatError as exc:
+                raise JacocoReportError(f"not well-formed XML: {_quote(str(exc))}") from exc
+        if checker.java_line_count == 0:
+            raise JacocoReportError("report has no line data")
+        counted[0] = checker.source_file_count
+
+    _publish_exclusive(output_path, ".jacoco-", write, JacocoReportError, "cannot read or write the report")
+    return counted[0]
 
 
 def extract_and_place(
@@ -503,6 +846,8 @@ def main(argv=None, env=None) -> int:
         "--lcov", required=True, action="append", help="UNTRUSTED lcov report; one per report"
     )
     parser.add_argument("--lcov-out", required=True, help="canonical copy, must not exist")
+    parser.add_argument("--jacoco", required=True, help="UNTRUSTED JaCoCo XML report")
+    parser.add_argument("--jacoco-out", required=True, help="canonical copy, must not exist")
     parser.add_argument("--staging", required=True, help="fresh directory, must not exist")
     parser.add_argument("--workspace", required=True)
     args = parser.parse_args(argv)
@@ -515,20 +860,29 @@ def main(argv=None, env=None) -> int:
         workspace = confine_path(args.workspace, workspace_root, "--workspace")
         lcov_paths = [confine_path(item, temp_root, "--lcov") for item in args.lcov]
         lcov_out = confine_path(args.lcov_out, temp_root, "--lcov-out")
+        jacoco = confine_path(args.jacoco, temp_root, "--jacoco")
+        jacoco_out = confine_path(args.jacoco_out, temp_root, "--jacoco-out")
         # Checked on the arguments as given: confine_path resolves a link to its target.
         for item in args.lcov:
             if not _is_regular_file(item):
                 raise CoverageReportError(f"--lcov {_quote(item)} is not a regular file")
         if os.path.lexists(args.lcov_out):
             raise CoverageReportError(f"--lcov-out {_quote(args.lcov_out)} exists")
+        if not _is_regular_file(args.jacoco):
+            raise JacocoReportError(f"--jacoco {_quote(args.jacoco)} is not a regular file")
+        if os.path.lexists(args.jacoco_out):
+            raise JacocoReportError(f"--jacoco-out {_quote(args.jacoco_out)} exists")
         # The report is checked first, so a bad report leaves the workspace untouched.
         source_files = validate_lcov(lcov_paths, workspace, lcov_out)
         print(f"validated client coverage report: {source_files} source files")
         extract_and_place(properties, archive, staging, workspace)
+        print("placed compiled classes into the workspace")
+        # After the placement: the generated Q*.java sources exist only in the artifact's target/.
+        jacoco_files = validate_jacoco(jacoco, workspace, parse_allowed_dirs(properties), jacoco_out)
+        print(f"validated JaCoCo report: {jacoco_files} source files")
     except ExtractError as exc:
         print(f"sonar_artifact_extract: {type(exc).__name__}: {exc}", file=sys.stderr)
         return EXIT_FAILURE
-    print("placed compiled classes into the workspace")
     return EXIT_OK
 
 
