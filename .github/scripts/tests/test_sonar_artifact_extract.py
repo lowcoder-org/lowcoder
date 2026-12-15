@@ -830,6 +830,38 @@ class LcovTest(Base):
             with self.subTest(path=bad):
                 self.refuse(self.rec(bad, "DA:1,1"), None)
 
+    def test_comps_and_sdk_paths(self):
+        """The comps package follows the client pattern; the SDK bundle has its own scripts/src pattern."""
+        sdk = "client/packages/lowcoder-sdk-webpack-bundle"
+        paths = [
+            "client/packages/lowcoder-comps/src/comps/chartComp/chartComp.tsx",
+            f"{sdk}/scripts/check-stable-release.cjs",
+            f"{sdk}/src/dev-utils/buildVars.cjs",
+            f"{sdk}/src/loader.js",
+        ]
+        for path in paths:
+            target = self.workspace / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("1\n", encoding="utf-8")
+        report = "".join(self.rec(path, "DA:1,1") for path in paths)
+        self.assertEqual(self.validate(report), len(paths))
+
+    def test_sdk_paths_outside_scripts_and_src(self):
+        sdk = "client/packages/lowcoder-sdk-webpack-bundle"
+        for bad in [
+            f"{sdk}/test/a.cjs",
+            f"{sdk}/node_modules/x/index.js",
+            f"{sdk}/scripts/a.ts",
+            f"{sdk}/src/a.mjs",
+            f"{sdk}/scripts/../a.cjs",
+            f"{sdk}/a.cjs",
+        ]:
+            target = self.workspace / bad
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("1\n", encoding="utf-8")
+            with self.subTest(path=bad):
+                self.refuse(self.rec(bad, "DA:1,1"), "not an allowed source path")
+
     def test_path_segments_below_src(self):
         long_component = "c" * 300
         for bad in [f"{SRC}/./a.ts", f"{SRC}/x/../a.ts", f"{SRC}//a.ts", f"{SRC}/{long_component}.ts"]:
