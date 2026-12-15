@@ -36,6 +36,13 @@ jest.mock("lowcoder-design", () => ({
 const antd = notificationInstance as unknown as Record<string, jest.Mock>;
 const KEY = "order-42";
 
+/**
+ * What loading `react-markdown` may take. `TacoMarkDown` imports it lazily (lowcoder-design `markdown.tsx:10`), so the
+ * first test that renders markdown would otherwise pay for transforming and evaluating it inside its own 1000 ms
+ * `findByText` limit, which a cold cache on a busy machine exceeds.
+ */
+const LAZY_MODULE_LOAD_TIMEOUT_MS = 60_000;
+
 /** What `fn` throws, or `undefined` when it returns. */
 function thrownBy(fn: () => unknown): unknown {
   try {
@@ -289,6 +296,10 @@ describe("showNotificationProgrammatic", () => {
 });
 
 describe("toastContent", () => {
+  beforeAll(async () => {
+    await import("react-markdown");
+  }, LAZY_MODULE_LOAD_TIMEOUT_MS);
+
   test("is the string itself in the text format", () => {
     const result = toastContent("a", TOAST_TEXT_FORMATS.TEXT);
     console.log("input", { text: "a", format: "text" }, "result", result);
