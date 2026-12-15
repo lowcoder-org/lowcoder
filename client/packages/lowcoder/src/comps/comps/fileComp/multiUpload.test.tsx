@@ -7,6 +7,17 @@ import { pendingUploads, Upload } from "./fileComp";
 // resolveParsedValue decodes the file with it, and jsdom has none (as in fileComp.test.tsx)
 global.TextDecoder = TextDecoder as typeof global.TextDecoder;
 
+/**
+ * What loading `xlsx` may take. `resolveParsedValue` imports it for every file (`fileComp.tsx:308`), so the first test
+ * that encodes a file would otherwise pay for transforming and evaluating about 1 MB of source inside jest's 5000 ms
+ * limit per test, which a cold cache on a busy machine exceeds.
+ */
+const LAZY_MODULE_LOAD_TIMEOUT_MS = 60_000;
+
+beforeAll(async () => {
+  await import("xlsx");
+}, LAZY_MODULE_LOAD_TIMEOUT_MS);
+
 // Issue #2220: "Upload Type = Multiple" kept only the last of the files selected together.
 
 const FILE_COUNT = 3;
