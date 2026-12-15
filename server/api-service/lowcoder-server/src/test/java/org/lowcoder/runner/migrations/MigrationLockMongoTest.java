@@ -43,6 +43,17 @@ class MigrationLockMongoTest {
     void createDatabase() {
         db = new MigrationTestDatabase();
         spiedTemplate = spy(db.template);
+        warmUpDriver();
+    }
+
+    /**
+     * The first lock operation of a fresh connection pool takes seconds with the MongoDB driver of Spring Boot 4.2 (the
+     * measured acquire was 1.7 to 2.7 s), longer than the one second lease of the test that times the retries. One
+     * acquire and release with a long lease takes that cold start out of the timed section.
+     */
+    private void warmUpDriver() {
+        new MigrationLock(db.template, MigrationLockSettings.of(Duration.ofSeconds(60), WAIT).withoutRenewal())
+                .acquire().close();
     }
 
     @AfterEach
