@@ -86,6 +86,8 @@ jobs:
 
   build:
     name: SonarCloud Build
+    needs: changes
+    if: needs.changes.outputs.java == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout analysed commit
@@ -112,14 +114,7 @@ jobs:
           # falls below its floor. The SDK's shared test-helper JAR is attached on the way.
           mvn --batch-mode --no-transfer-progress clean verify -f ./server/api-service/pom.xml
 
-      - name: Package binaries and metadata
-        env:
-          # Event values go through env, never straight into the script.
-          EVENT_NAME: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
+      - name: Package binaries
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/sonar-upload"
@@ -133,14 +128,6 @@ jobs:
           report=server/api-service/lowcoder-coverage-report/target/site/jacoco-aggregate/jacoco.xml
           [ -f "$report" ] || { echo "$report not found" >&2; exit 1; }
           cp -- "$report" "$out/jacoco.xml"
-          jq -n \
-            --arg event "$EVENT_NAME" \
-            --arg pr_number "$PR_NUMBER" \
-            --arg head_sha "$HEAD_SHA" \
-            --arg base_ref "$BASE_REF" \
-            --arg head_ref "$HEAD_REF" \
-            '{event: $event, pr_number: $pr_number, head_sha: $head_sha, base_ref: $base_ref, head_ref: $head_ref}' \
-            > "$out/metadata.json"
           ls -l "$out"
 
       - name: Upload build output
@@ -153,6 +140,8 @@ jobs:
 
   client-coverage:
     name: SonarCloud Client Coverage
+    needs: changes
+    if: needs.changes.outputs.client == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout analysed commit
@@ -216,6 +205,8 @@ jobs:
 
   node-service-coverage:
     name: SonarCloud Node Service Coverage
+    needs: changes
+    if: needs.changes.outputs.node_service == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout analysed commit
