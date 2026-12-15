@@ -11,7 +11,7 @@
   "devDependencies": {
     "@hocuspocus/provider": "3.4.4",
     "@hocuspocus/server": "4.3.0",
-    "ws": "8.18.3",
+    "ws": "8.23.2",
     "yjs": "13.6.27"
   }
 }
