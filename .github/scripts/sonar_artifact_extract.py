@@ -78,9 +78,12 @@ MAX_PATH_COMPONENT_BYTES = 255
 # Longest piece of a path or line a message may quote.
 MAX_ECHO = 200
 
-# Allowed `SF:` paths, one pattern per measured area (later phases add one each).
+# Allowed `SF:` paths, one pattern per measured area (later phases add one each). The first covers
+# the client packages (lowcoder, lowcoder-core, lowcoder-design, lowcoder-comps), the second the two
+# folders of the SDK bundle that Node's test runner reports.
 LCOV_SOURCE_RES = (
     re.compile(r"client/packages/[A-Za-z0-9._-]+/src/[A-Za-z0-9._@/-]+\.(?:js|jsx|ts|tsx)"),
+    re.compile(r"client/packages/lowcoder-sdk-webpack-bundle/(?:scripts|src)/[A-Za-z0-9._@/-]+\.(?:js|cjs)"),
 )
 # The test patterns of `sonar.exclusions` (sonar-project.properties), hard-coded: Sonar does not
 # analyse these files, so they must not supply the line data a report needs.
