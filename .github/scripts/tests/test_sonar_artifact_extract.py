@@ -19,6 +19,10 @@ ALLOWED = [DIR_A, DIR_B]
 SRC = "client/packages/lowcoder/src"
 A_TS = f"{SRC}/a.ts"
 B_TS = f"{SRC}/b.ts"
+NODE_SRC = "server/node-service/src"
+NODE_TS = f"{NODE_SRC}/a.ts"
+NODE_DTS = f"{NODE_SRC}/global.d.ts"
+SDK_CJS = "client/packages/lowcoder-sdk-webpack-bundle/scripts/x.cjs"
 # jest's shape: a TN line before every record, function lines, DA and BRDA lines, totals.
 GOOD_LCOV = (
     f"TN:\nSF:{A_TS}\nFN:1,f\nFNF:1\nFNH:1\nFNDA:1,f\nDA:1,1\nDA:2,0\nLF:2\nLH:1\n"
@@ -140,6 +144,14 @@ class Base(unittest.TestCase):
         folder = self.tmp / "jacoco-out"
         folder.mkdir(exist_ok=True)
         return str(folder / "canonical.xml")
+
+    def make_node_sources(self, **files):
+        """Source files of node-service below the workspace; default: a.ts with 3 lines."""
+        files = files or {"a.ts": "1\n2\n3\n"}
+        directory = self.workspace / NODE_SRC
+        directory.mkdir(parents=True, exist_ok=True)
+        for name, text in files.items():
+            (directory / name).write_text(text, encoding="utf-8")
 
     def make_java(self, directory=JAVA_DIR, name="A.java", text="1\n2\n3\n"):
         """A Java source file below the workspace; default: A.java with 3 lines in the domain module."""
@@ -406,7 +418,8 @@ class ExtractTest(Base):
         self.addCleanup(outside.cleanup)
         elsewhere = os.path.join(outside.name, "x")
         for flag in [
-            "--properties", "--archive", "--staging", "--workspace", "--lcov", "--lcov-out", "--jacoco", "--jacoco-out"
+            "--properties", "--archive", "--staging", "--workspace", "--lcov", "--node-service-lcov",
+            "--lcov-out", "--jacoco", "--jacoco-out"
         ]:
             with self.subTest(flag=flag):
                 code, err, _ = self.run_main(self.cli_args(**{flag: elsewhere}), self.cli_env())
@@ -477,6 +490,44 @@ class ExtractTest(Base):
         self.assertEqual(code, ex.EXIT_FAILURE)
         self.assertIn("not a regular file", err)
         self.assertFalse((self.workspace / DIR_A).exists())
+
+    def test_main_node_service_report_is_merged_after_the_client_records(self):
+        self.build_tar(self.good_entries())
+        self.make_node_sources()
+        node = self.write_lcov(f"TN:\nSF:{NODE_TS}\nDA:1,2\nend_of_record\n", "node")
+        args = self.cli_args(**{"--node-service-lcov": [node]})
+        code, err, out = self.run_main(args, self.cli_env())
+        self.assertEqual(code, ex.EXIT_OK, err)
+        self.assertIn("validated client coverage report: 3 source files", out)
+        written = Path(args[args.index("--lcov-out") + 1]).read_text(encoding="utf-8")
+        self.assertEqual(written, CANONICAL + f"SF:{NODE_TS}\nDA:1,2\nend_of_record\n")
+
+    def test_main_refuses_node_service_lcov_link(self):
+        self.build_tar(self.good_entries())
+        self.make_node_sources()
+        real = Path(self.write_lcov(f"TN:\nSF:{NODE_TS}\nDA:1,2\nend_of_record\n", "node"))
+        link = real.with_name("link.info")
+        link.symlink_to(real)
+        code, err, _ = self.run_main(self.cli_args(**{"--node-service-lcov": [link]}), self.cli_env())
+        self.assertEqual(code, ex.EXIT_FAILURE)
+        self.assertIn("--node-service-lcov", err)
+        self.assertIn("not a regular file", err)
+        self.assertFalse((self.workspace / DIR_A).exists())
+
+    def test_main_refuses_report_filed_under_the_wrong_flag(self):
+        self.build_tar(self.good_entries())
+        self.make_node_sources()
+        node = self.write_lcov(f"TN:\nSF:{NODE_TS}\nDA:1,2\nend_of_record\n", "node")
+        for overrides in (
+            {"--node-service-lcov": [self.write_lcov(GOOD_LCOV, "client")]},
+            {"--lcov": [node]},
+        ):
+            with self.subTest(flags=list(overrides)):
+                code, err, out = self.run_main(self.cli_args(**overrides), self.cli_env())
+                self.assertEqual(code, ex.EXIT_FAILURE)
+                self.assertIn("not an allowed source path", err)
+                self.assertEqual(out, "")
+                self.assertFalse((self.workspace / DIR_A).exists())
 
     def test_main_refuses_dangling_lcov_out_link(self):
         self.build_tar(self.good_entries())
@@ -604,6 +655,95 @@ class LcovTest(Base):
         (directory / "baseComps" / "comp.tsx").write_text("\n" * 100, encoding="utf-8")
         (directory / "eval" / "types" / "valueAndMsg.tsx").write_text("\n" * 30, encoding="utf-8")
         self.assertEqual(self.validate(sample), 3)
+
+    # -- the client and the node-service allowlists
+    def validate_filed(self, client_text, node_text):
+        paths = [self.write_lcov(client_text, "client")]
+        node = [self.write_lcov(node_text, "node")]
+        return ex.validate_lcov(paths, str(self.workspace), self.out, node_service_paths=node)
+
+    def test_node_service_report_is_merged_after_the_client_records(self):
+        self.make_node_sources()
+        node_text = self.rec(NODE_TS, "DA:1,2")
+        self.assertEqual(self.validate_filed(GOOD_LCOV, node_text), 3)
+        self.assertEqual(
+            Path(self.out).read_text(encoding="utf-8"), CANONICAL + f"SF:{NODE_TS}\nDA:1,2\nend_of_record\n"
+        )
+
+    def test_client_report_filed_as_node_service_is_refused(self):
+        # A valid client report first, so the refusal can only come from the node-service list.
+        self.make_node_sources()
+        self.make_sources(**{"c.ts": "1\n"})
+        with self.assertRaises(ex.CoverageReportError) as raised:
+            self.validate_filed(self.rec(f"{SRC}/c.ts", "DA:1,1"), GOOD_LCOV)
+        self.assertIn("not an allowed source path", str(raised.exception))
+        self.assertIn(A_TS, str(raised.exception))
+        self.assertEqual(os.listdir(os.path.dirname(self.out)), [])
+
+    def test_node_service_report_filed_as_client_is_refused(self):
+        self.make_node_sources()
+        self.refuse(self.rec(NODE_TS, "DA:1,1"), "not an allowed source path")
+
+    def test_node_service_declaration_file_is_refused(self):
+        self.make_node_sources(**{"global.d.ts": "1\n2\n"})
+        with self.assertRaises(ex.CoverageReportError) as raised:
+            self.validate_filed(GOOD_LCOV, self.rec(NODE_DTS, "DA:1,1"))
+        self.assertIn("not an allowed source path", str(raised.exception))
+        self.assertEqual(os.listdir(os.path.dirname(self.out)), [])
+
+    def test_duplicate_sf_across_client_and_node_service_is_refused(self):
+        # The node-service patterns are widened to accept the client source, so the duplicate
+        # check (not the pattern check) is what refuses the second filing: one shared tracker.
+        from unittest import mock
+
+        self.make_sources()
+        widened = ex.LCOV_SOURCE_RES + ex.NODE_SERVICE_SOURCE_RES
+        with mock.patch.object(ex, "NODE_SERVICE_SOURCE_RES", widened):
+            with self.assertRaises(ex.CoverageReportError) as raised:
+                self.validate_filed(self.rec(A_TS, "DA:1,1"), self.rec(A_TS, "DA:1,1"))
+        self.assertIn("SF path appears twice", str(raised.exception))
+        self.assertEqual(os.listdir(os.path.dirname(self.out)), [])
+
+    def test_node_service_report_gets_the_file_checks(self):
+        """Rule 1 spans both lists: an empty, oversized or crowded node-service report is refused."""
+        self.make_node_sources(**{"a_long_named_source_file.ts": "1\n"})
+        good = self.rec(f"{NODE_SRC}/a_long_named_source_file.ts", "DA:1,1")
+        self.make_sources(**{"c.ts": "1\n"})
+        small_client = self.rec(f"{SRC}/c.ts", "DA:1,1")
+        self.assertLess(len(small_client), len(good))
+        client = [self.write_lcov(small_client, "client")]
+
+        def validate(node, **limits):
+            return ex.validate_lcov(client, str(self.workspace), self.out, node_service_paths=node, **limits)
+
+        cases = {
+            "empty": ([self.write_lcov("", "node-empty")], {}, "empty report"),
+            # Only the node-service report is over the per-file limit: the client one passes it.
+            "over the size limit": ([self.write_lcov(good, "node-big")], {"max_bytes": len(good) - 1}, "node-big"),
+            "over the total budget": (
+                [self.write_lcov(good, "node-total")],
+                {"max_total_bytes": len(small_client) + len(good) - 1},
+                "together",
+            ),
+        }
+        for label, (node, limits, expect) in cases.items():
+            with self.subTest(case=label):
+                with self.assertRaises(ex.CoverageReportError) as raised:
+                    validate(node, **limits)
+                self.assertIn(expect, str(raised.exception))
+                self.assertFalse(os.path.lexists(self.out))
+        crowded = self.write_lcov(good, "node-crowded")
+        Path(crowded).with_name("extra.txt").write_text("x", encoding="utf-8")
+        with self.subTest(case="unlisted entry beside the report"):
+            with self.assertRaises(ex.CoverageReportError) as raised:
+                validate([crowded])
+            self.assertIn("unexpected entry", str(raised.exception))
+
+    def test_sdk_bundle_script_is_a_client_source(self):
+        directory = self.workspace / "client/packages/lowcoder-sdk-webpack-bundle/scripts"
+        directory.mkdir(parents=True)
+        (directory / "x.cjs").write_text("1\n2\n", encoding="utf-8")
+        self.assertEqual(self.validate(self.rec(SDK_CJS, "DA:1,1")), 1)
 
     # -- messages carry no raw control characters from the artifact
     def test_message_escapes_control_characters(self):
