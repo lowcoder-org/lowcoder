@@ -14,6 +14,76 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: SonarCloud Changed Areas
+    runs-on: ubuntu-latest
+    outputs:
+      java: ${{ steps.areas.outputs.java }}
+      client: ${{ steps.areas.outputs.client }}
+      node_service: ${{ steps.areas.outputs.node_service }}
+    steps:
+      - name: Checkout helper scripts and history
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          # No ref: the PR merge commit (push: the pushed commit). It holds this workflow's own
+          # helper scripts even when the PR head predates them. Full history without file
+          # contents; the cone-mode sparse checkout keeps .github/scripts and the files directly
+          # in the repository root and in .github (the self-test reads sonar-project.properties).
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: .github/scripts
+          # This job runs the PR's own tests below.
+          persist-credentials: false
+
+      - name: Self-test sonar helper scripts
+        run: python3 -I -m unittest discover -s .github/scripts/tests -v
+
+      - name: Changed areas
+        id: areas
+        env:
+          # Event values go through env, never straight into the script.
+          EVENT_NAME: ${{ github.event_name }}
+          # A PR from a fork has no trusted base: every area.
+          BASE_SHA: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.base.sha || '' }}
+          # The diff ends at the analysed head, never at the checked-out merge commit.
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = pull_request ]; then
+            python3 -I .github/scripts/sonar_changed_areas.py areas --mode pr --base "$BASE_SHA" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+          else
+            python3 -I .github/scripts/sonar_changed_areas.py areas --mode push >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Write build metadata
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/sonar-metadata-upload"
+          mkdir -p "$out"
+          jq -n \
+            --arg event "$EVENT_NAME" \
+            --arg pr_number "$PR_NUMBER" \
+            --arg head_sha "$HEAD_SHA" \
+            --arg base_ref "$BASE_REF" \
+            --arg head_ref "$HEAD_REF" \
+            '{event: $event, pr_number: $pr_number, head_sha: $head_sha, base_ref: $base_ref, head_ref: $head_ref}' \
+            > "$out/metadata.json"
+          ls -l "$out"
+
+      - name: Upload build metadata
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sonar-build-metadata
+          path: ${{ runner.temp }}/sonar-metadata-upload/
+          if-no-files-found: error
+          retention-days: 1
+
   build:
     name: SonarCloud Build
     runs-on: ubuntu-latest
@@ -32,9 +102,6 @@ jobs:
         with:
           distribution: zulu
           java-version: "25"
-
-      - name: Self-test sonar helper scripts
-        run: python3 -I -m unittest discover -s .github/scripts/tests -v
 
       - name: Build Java
         run: |
