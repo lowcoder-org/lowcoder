@@ -5,7 +5,9 @@ import sys
 import tarfile
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -27,6 +29,32 @@ CANONICAL = (
     f"SF:{A_TS}\nDA:1,1\nDA:2,0\nBRDA:1,0,0,1\nBRDA:1,0,1,-\nend_of_record\n"
     f"SF:{B_TS}\nDA:1,5\nend_of_record\n"
 )
+
+
+MODULE = "server/api-service/lowcoder-domain"
+JAVA_DIR = f"{MODULE}/src/main/java/org/lowcoder"
+JACOCO_PROLOG = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    '<!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd">'
+)
+# JaCoCo's shape: session, group, package, class with method and counters, source file with lines.
+JACOCO_GROUP = (
+    '<group name="lowcoder-domain"><package name="org/lowcoder">'
+    '<class name="org/lowcoder/A" sourcefilename="A.java">'
+    '<method name="m" desc="()V" line="1"><counter type="LINE" missed="0" covered="1"/></method>'
+    '<counter type="LINE" missed="0" covered="1"/></class>'
+    '<sourcefile name="A.java"><line nr="1" mi="0" ci="3" mb="0" cb="0"/>'
+    '<line nr="2" mi="1" ci="2" mb="1" cb="1"/><counter type="LINE" missed="1" covered="1"/></sourcefile>'
+    '<counter type="LINE" missed="1" covered="1"/></package><counter type="LINE" missed="1" covered="1"/></group>'
+)
+
+
+def jacoco_xml(inner=JACOCO_GROUP, prolog=JACOCO_PROLOG, name="lowcoder-test"):
+    """A JaCoCo report: the real prolog, a session and `inner`, as bytes."""
+    return (
+        f'{prolog}<report name="{name}"><sessioninfo id="s" start="1" dump="2"/>{inner}'
+        '<counter type="LINE" missed="1" covered="1"/></report>'
+    ).encode("utf-8")
 
 
 class Base(unittest.TestCase):
@@ -99,6 +127,25 @@ class Base(unittest.TestCase):
         folder = self.tmp / "out"
         folder.mkdir(exist_ok=True)
         return str(folder / "canonical.info")
+
+    def write_jacoco(self, data, directory="jacoco"):
+        """A report `jacoco.xml` in its own directory below the temp root; returns its path."""
+        folder = self.tmp / directory
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "jacoco.xml"
+        path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+        return str(path)
+
+    def jacoco_output_path(self):
+        folder = self.tmp / "jacoco-out"
+        folder.mkdir(exist_ok=True)
+        return str(folder / "canonical.xml")
+
+    def make_java(self, directory=JAVA_DIR, name="A.java", text="1\n2\n3\n"):
+        """A Java source file below the workspace; default: A.java with 3 lines in the domain module."""
+        folder = self.workspace / directory
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text, encoding="utf-8")
 
     def run_extract(self, **kwargs):
         return ex.extract_and_place(
@@ -296,11 +343,15 @@ class ExtractTest(Base):
     def cli_args(self, **overrides):
         """The CLI arguments. A value that is a list repeats its flag; None leaves the flag out."""
         self.make_sources()
+        if "--jacoco" not in overrides:
+            self.make_java()
         values = {
             "--properties": str(self.props),
             "--archive": str(self.archive),
             "--lcov": [] if "--lcov" in overrides else [self.write_lcov(GOOD_LCOV)],
             "--lcov-out": self.output_path(),
+            "--jacoco": self.write_jacoco(jacoco_xml()),
+            "--jacoco-out": self.jacoco_output_path(),
             "--staging": str(self.staging),
             "--workspace": str(self.workspace),
         }
@@ -335,7 +386,11 @@ class ExtractTest(Base):
         self.assertTrue((self.workspace / DIR_A / "classes" / "A.class").is_file())
         self.assertEqual(
             out.splitlines(),
-            ["validated client coverage report: 2 source files", "placed compiled classes into the workspace"],
+            [
+                "validated client coverage report: 2 source files",
+                "placed compiled classes into the workspace",
+                "validated JaCoCo report: 1 source files",
+            ],
         )
         self.assertEqual(Path(args[args.index("--lcov-out") + 1]).read_text(encoding="utf-8"), CANONICAL)
 
@@ -350,7 +405,9 @@ class ExtractTest(Base):
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         elsewhere = os.path.join(outside.name, "x")
-        for flag in ["--properties", "--archive", "--staging", "--workspace", "--lcov", "--lcov-out"]:
+        for flag in [
+            "--properties", "--archive", "--staging", "--workspace", "--lcov", "--lcov-out", "--jacoco", "--jacoco-out"
+        ]:
             with self.subTest(flag=flag):
                 code, err, _ = self.run_main(self.cli_args(**{flag: elsewhere}), self.cli_env())
                 self.assertEqual(code, ex.EXIT_FAILURE)
@@ -379,7 +436,7 @@ class ExtractTest(Base):
 
     def test_main_requires_lcov_args(self):
         self.build_tar(self.good_entries())
-        for flag in ["--lcov", "--lcov-out"]:
+        for flag in ["--lcov", "--lcov-out", "--jacoco", "--jacoco-out"]:
             with self.subTest(flag=flag):
                 with self.assertRaises(SystemExit) as raised, contextlib.redirect_stderr(io.StringIO()):
                     ex.main(self.cli_args(**{flag: None}), self.cli_env())
@@ -432,6 +489,62 @@ class ExtractTest(Base):
         self.assertIn("exists", err)
         self.assertFalse(victim.exists())
 
+
+
+    def test_main_refuses_jacoco_link(self):
+        self.build_tar(self.good_entries())
+        args = self.cli_args()
+        target = Path(args[args.index("--jacoco") + 1])
+        link = target.with_name("link.xml")
+        link.symlink_to(target)
+        args[args.index("--jacoco") + 1] = str(link)
+        code, err, _ = self.run_main(args, self.cli_env())
+        self.assertEqual(code, ex.EXIT_FAILURE)
+        self.assertIn("JacocoReportError", err)
+        self.assertIn("not a regular file", err)
+        self.assertFalse((self.workspace / DIR_A).exists())
+
+    def test_main_refuses_dangling_jacoco_out_link(self):
+        self.build_tar(self.good_entries())
+        args = self.cli_args()
+        out = Path(args[args.index("--jacoco-out") + 1])
+        victim = out.with_name("victim.xml")
+        out.symlink_to(victim)
+        code, err, _ = self.run_main(args, self.cli_env())
+        self.assertEqual(code, ex.EXIT_FAILURE)
+        self.assertIn("exists", err)
+        self.assertFalse(victim.exists())
+        self.assertFalse((self.workspace / DIR_A).exists())
+
+    def qb_report(self, package):
+        inner = JACOCO_GROUP.replace(
+            "</package>",
+            '<sourcefile name="QB.java"><line nr="2" mi="0" ci="1" mb="0" cb="0"/></sourcefile></package>',
+            1,
+        )
+        return self.write_jacoco(jacoco_xml(inner), f"jacoco-{package}")
+
+    def test_main_order_generated_source_needs_the_placed_tar(self):
+        """The generated Q*.java exists only in the tar, so the report is checked after placement."""
+        self.build_tar(self.good_entries() + [(f"{DIR_A}/generated-sources/org/lowcoder/QB.java", "file", b"1\n2\n")])
+        args = self.cli_args(**{"--jacoco": self.qb_report("org")})
+        self.make_java()
+        code, err, out = self.run_main(args, self.cli_env())
+        self.assertEqual(code, ex.EXIT_OK, err)
+        self.assertEqual(out.splitlines()[-1], "validated JaCoCo report: 2 source files")
+        written = Path(args[args.index("--jacoco-out") + 1]).read_text(encoding="utf-8")
+        self.assertIn('<sourcefile name="QB.java">', written)
+
+    def test_main_bad_jacoco_report_is_refused_without_output(self):
+        self.build_tar(self.good_entries() + [(f"{DIR_A}/generated-sources/other/QB.java", "file", b"1\n2\n")])
+        args = self.cli_args(**{"--jacoco": self.qb_report("org")})
+        self.make_java()
+        code, err, out = self.run_main(args, self.cli_env())
+        self.assertEqual(code, ex.EXIT_FAILURE)
+        self.assertIn("JacocoReportError", err)
+        self.assertIn("QB.java", err)
+        self.assertFalse(Path(args[args.index("--jacoco-out") + 1]).exists())
+        self.assertNotIn("validated JaCoCo", out)
 
 
 class LcovTest(Base):
@@ -760,6 +873,283 @@ class LcovTest(Base):
         self.out = str(self.tmp / "no-such-dir" / "out.info")
         with self.assertRaises(ex.CoverageReportError):
             self.validate(GOOD_LCOV)
+
+
+class JacocoTest(Base):
+    """validate_jacoco: the report is untrusted data; every refusal is a JacocoReportError."""
+
+    GENERATED = f"{MODULE}/target/generated-sources/org/lowcoder"
+
+    def setUp(self):
+        super().setUp()
+        self.make_java()
+        self.out = self.jacoco_output_path()
+
+    def validate(self, data=None, report=None, **limits):
+        report = report or self.write_jacoco(jacoco_xml() if data is None else data)
+        return ex.validate_jacoco(report, str(self.workspace), ALLOWED, self.out, **limits)
+
+    def refuse(self, data=None, expect=None, report=None, **limits):
+        """The report is refused, with `expect` in the message; one bounded line; nothing is left."""
+        with self.assertRaises(ex.JacocoReportError) as raised:
+            self.validate(data, report, **limits)
+        message = str(raised.exception)
+        if expect is not None:
+            self.assertIn(expect, message)
+        self.assertNotIn("\n", message)
+        self.assertLessEqual(len(message), 2 * ex.MAX_ECHO + 100)
+        self.assertFalse(os.path.lexists(self.out), "output left")
+        self.assertEqual(os.listdir(os.path.dirname(self.out)), [], "temporary file left")
+        return message
+
+    @staticmethod
+    def package(body, name="org/lowcoder"):
+        return f'<group name="lowcoder-domain"><package name="{name}">{body}</package></group>'
+
+    def lines_in(self, name="A.java", package="org/lowcoder", lines='<line nr="1" mi="0" ci="1" mb="0" cb="0"/>'):
+        return self.package(f'<sourcefile name="{name}">{lines}</sourcefile>', package)
+
+    # -- the happy path and the canonical copy
+    def test_happy_path_writes_canonical_copy(self):
+        self.make_java(self.GENERATED, "QB.java", "1\n2\n")
+        inner = JACOCO_GROUP.replace(
+            "</package>",
+            '<sourcefile name="QB.java"><line nr="2" mi="0" ci="1" mb="0" cb="0"/></sourcefile></package>',
+            1,
+        )
+        self.assertEqual(self.validate(jacoco_xml(inner)), 2)
+        root = ET.parse(self.out).getroot()
+        self.assertEqual((root.tag, root.get("name")), ("report", ex.JACOCO_OUTPUT_NAME))
+        self.assertEqual({e.tag for e in root.iter()}, {"report", "group", "package", "sourcefile", "line"})
+        files = {s.get("name"): [dict(line.attrib) for line in s] for s in root.iter("sourcefile")}
+        self.assertEqual(list(files), ["A.java", "QB.java"])
+        self.assertEqual(files["A.java"][1], {"nr": "2", "mi": "1", "ci": "2", "mb": "1", "cb": "1"})
+        self.assertEqual(root.find("group").get("name"), "lowcoder-domain")
+        self.assertEqual(root.find("group/package").get("name"), "org/lowcoder")
+        self.assertNotIn("lowcoder-test", Path(self.out).read_text(encoding="utf-8"))
+
+    # -- rule 1
+    def test_missing(self):
+        self.refuse(report=str(self.tmp / "none.xml"))
+
+    def test_empty(self):
+        self.refuse(b"", "empty report")
+
+    def test_size_limit(self):
+        self.refuse(None, "limit is 10", max_bytes=10)
+
+    def test_report_is_link(self):
+        real = self.write_jacoco(jacoco_xml(), "real")
+        link = self.tmp / "link.xml"
+        link.symlink_to(real)
+        self.refuse(report=str(link), expect="not a regular file")
+
+    # -- rules 2 and 3: the prolog, and what may appear in the document
+    def test_prolog(self):
+        self.assertEqual(self.validate(jacoco_xml(prolog="")), 1)
+        os.unlink(self.out)
+        self.assertEqual(self.validate(jacoco_xml(prolog=ex.JACOCO_DECLARATION.decode() + "\n")), 1)
+        os.unlink(self.out)
+        self.assertEqual(self.validate(jacoco_xml(prolog=JACOCO_PROLOG + "\n")), 1)
+        os.unlink(self.out)
+        cases = {
+            "bom": b"\xef\xbb\xbf" + jacoco_xml(),
+            "latin1": jacoco_xml(prolog='<?xml version="1.0" encoding="ISO-8859-1"?>'),
+            "internal subset": jacoco_xml(
+                prolog=JACOCO_PROLOG.replace('"report.dtd">', '"report.dtd" [<!ENTITY a "b">]>')
+            ),
+            "system": jacoco_xml(prolog='<!DOCTYPE report SYSTEM "x.dtd">'),
+            "entity": jacoco_xml(prolog='<!ENTITY a "b">'),
+            "pi": jacoco_xml(prolog=JACOCO_PROLOG + "<?x y?>"),
+            "comment": jacoco_xml(prolog=JACOCO_PROLOG + "<!-- c -->"),
+            "other root": b"<other/>",
+            "no root": ex.JACOCO_DECLARATION,
+            "space before doctype": jacoco_xml(prolog=JACOCO_PROLOG.replace("?><!DOCTYPE", "?>\n<!DOCTYPE")),
+            "doctype twice": jacoco_xml(prolog=JACOCO_PROLOG + ex.JACOCO_DOCTYPE.decode()),
+        }
+        for label, data in cases.items():
+            with self.subTest(label=label):
+                self.refuse(data)
+
+    def test_inside_root(self):
+        group = JACOCO_GROUP
+        cases = {
+            "pi": jacoco_xml("<?x y?>" + group),
+            "comment": jacoco_xml("<!-- c -->" + group),
+            "text": jacoco_xml("text" + group),
+            "entity reference": jacoco_xml("&a;" + group),
+            "doctype": jacoco_xml("<!DOCTYPE x>" + group),
+            "default namespace": jacoco_xml(group).replace(b"<report ", b'<report xmlns="x" ', 1),
+            "prefixed namespace": jacoco_xml(group).replace(b"<report ", b'<report xmlns:j="x" ', 1),
+            "prefixed attribute": jacoco_xml(group.replace("<group ", '<group j:x="1" ', 1)),
+            "prefixed tag": jacoco_xml("<j:group/>"),
+        }
+        for label, data in cases.items():
+            with self.subTest(label=label):
+                self.refuse(data)
+
+    def test_limits(self):
+        root = ET.fromstring(jacoco_xml(prolog=""))
+        elements = sum(1 for _ in root.iter())
+        longest = max(len(v) for e in root.iter() for v in e.attrib.values())
+        attrs = max(len(e.attrib) for e in root.iter())
+        cases = [
+            ("max_elements", elements, "elements"),
+            ("max_depth", 6, "nested deeper"),
+            ("max_attrs", attrs, "attributes"),
+            ("max_value", longest, "longer than"),
+            ("max_line_instructions", 3, "instructions"),
+            ("max_line_branches", 1, "branches"),
+        ]
+        for name, at_limit, message in cases:
+            with self.subTest(limit=name, at="limit"):
+                self.validate(**{name: at_limit})
+                os.unlink(self.out)
+            with self.subTest(limit=name, at="one past"):
+                self.refuse(None, message, **{name: at_limit - 1})
+
+    def test_not_xml(self):
+        self.refuse(b"not xml")
+
+    def test_truncated(self):
+        data = jacoco_xml()
+        self.refuse(data[: len(data) // 2])
+
+    def test_unknown_tag(self):
+        self.refuse(jacoco_xml("<script/>"), "unknown element")
+
+    def test_misplaced_tags(self):
+        cases = {
+            "line under package": self.package('<line nr="1" mi="0" ci="1" mb="0" cb="0"/>'),
+            "group in group": '<group name="lowcoder-domain"><group name="lowcoder-domain"/></group>',
+            "report in group": '<group name="lowcoder-domain"><report/></group>',
+            "method in package": self.package("<method/>"),
+            "package in report": '<package name="org/lowcoder"/>',
+        }
+        for label, inner in cases.items():
+            with self.subTest(label=label):
+                self.refuse(jacoco_xml(inner), "not allowed")
+
+    # -- rule 4
+    def test_unknown_group(self):
+        self.refuse(jacoco_xml(JACOCO_GROUP.replace("lowcoder-domain", "nowhere", 1)), "not the module")
+
+    def test_duplicate_group(self):
+        self.refuse(jacoco_xml(JACOCO_GROUP + '<group name="lowcoder-domain"/>'), "group appears twice")
+
+    # -- rule 5
+    def test_bad_names(self):
+        cases = {
+            "package ..": (self.package("", "../x"), "not a package name"),
+            "package //": (self.package("", "a//b"), "not a package name"),
+            "sourcefile kt": (self.lines_in("A.kt"), "not a Java source file name"),
+            "sourcefile ..": (self.lines_in("../A.java"), "not a Java source file name"),
+        }
+        for label, (inner, message) in cases.items():
+            with self.subTest(label=label):
+                self.refuse(jacoco_xml(inner), message)
+
+    # -- rule 6
+    def test_bad_line_attributes(self):
+        good = 'nr="1" mi="0" ci="1" mb="0" cb="0"'
+        cases = {
+            "nr 0": good.replace('nr="1"', 'nr="0"'),
+            "mi negative": good.replace('mi="0"', 'mi="-1"'),
+            "ci letter": good.replace('ci="1"', 'ci="x"'),
+            "ci arabic digit": good.replace('ci="1"', 'ci="١"'),
+            "ten digits": good.replace('mb="0"', 'mb="0123456789"'),
+            "extra attribute": good + ' x="1"',
+            "missing attribute": 'nr="1" mi="0" ci="1" mb="0"',
+        }
+        for label, attributes in cases.items():
+            with self.subTest(label=label):
+                self.refuse(jacoco_xml(self.lines_in(lines=f"<line {attributes}/>")))
+
+    def test_line_beyond_end(self):
+        data = jacoco_xml(self.lines_in(lines='<line nr="4" mi="0" ci="1" mb="0" cb="0"/>'))
+        self.refuse(data, "beyond the end")
+
+    def test_duplicate_line(self):
+        line = '<line nr="1" mi="0" ci="1" mb="0" cb="0"/>'
+        self.refuse(jacoco_xml(self.lines_in(lines=line + line)), "appears twice")
+
+    def test_duplicate_sourcefile(self):
+        sourcefile = '<sourcefile name="A.java"><line nr="1" mi="0" ci="1" mb="0" cb="0"/></sourcefile>'
+        self.refuse(jacoco_xml(self.package(sourcefile + sourcefile)), "source file appears twice")
+
+    def test_source_too_large(self):
+        with mock.patch.object(ex, "MAX_SOURCE_BYTES", 2):
+            self.refuse(None, "is larger than")
+
+    # -- rule 7
+    def test_source_resolves_to_no_file(self):
+        os.unlink(self.workspace / JAVA_DIR / "A.java")
+        self.refuse(None, "resolves to no file")
+
+    def test_source_is_symlink(self):
+        path = self.workspace / JAVA_DIR / "A.java"
+        os.unlink(path)
+        other = self.workspace / "other.java"
+        other.write_text("1\n2\n3\n", encoding="utf-8")
+        path.symlink_to(other)
+        self.refuse(None, "resolves to no file")
+
+    def test_source_ancestor_is_symlink(self):
+        elsewhere = self.tmp / "elsewhere"
+        package_dir = self.workspace / JAVA_DIR
+        os.rename(package_dir, elsewhere)
+        package_dir.symlink_to(elsewhere)
+        self.refuse(None, "resolves to no file")
+
+    def test_generated_non_q_file(self):
+        self.make_java(self.GENERATED, "B.java", "1\n")
+        self.refuse(jacoco_xml(self.lines_in("B.java")), "resolves to no file")
+
+    def test_generated_wrong_package(self):
+        self.make_java(f"{MODULE}/target/generated-sources/other", "QB.java", "1\n")
+        self.refuse(jacoco_xml(self.lines_in("QB.java")), "resolves to no file")
+
+    # -- rule 8
+    def test_no_jacoco_line_data(self):
+        self.make_java(self.GENERATED, "QB.java", "1\n2\n")
+        cases = {
+            "no groups": jacoco_xml(""),
+            "no lines": jacoco_xml(self.lines_in(lines="")),
+            "only generated lines": jacoco_xml(self.lines_in("QB.java")),
+        }
+        for label, data in cases.items():
+            with self.subTest(label=label):
+                self.refuse(data, "report has no line data")
+
+    def test_excluded_source(self):
+        for package in ("__mocks__", "x/__tests__", "org/src/test"):
+            with self.subTest(package=package):
+                self.make_java(f"{MODULE}/src/main/java/{package}", "T.java", "1\n")
+                self.refuse(jacoco_xml(self.lines_in("T.java", package)), "excluded from the analysis")
+        with self.subTest(case="valid line plus excluded file"):
+            self.make_java(f"{MODULE}/src/main/java/x/__tests__", "T.java", "1\n")
+            inner = JACOCO_GROUP.replace(
+                "</package>",
+                '</package><package name="x/__tests__"><sourcefile name="T.java">'
+                '<line nr="1" mi="0" ci="1" mb="0" cb="0"/></sourcefile></package>',
+                1,
+            )
+            self.refuse(jacoco_xml(inner), "x/__tests__/T.java")
+        for package in ("org/lowcoder/test", "org/mocks"):
+            with self.subTest(package=package, accepted=True):
+                self.make_java(f"{MODULE}/src/main/java/{package}", "T.java", "1\n")
+                self.assertEqual(self.validate(jacoco_xml(self.lines_in("T.java", package))), 1)
+                os.unlink(self.out)
+
+    def test_hostile_diagnostics(self):
+        name = "x&#10;::error::y##[error]z" + "z" * 300
+        message = self.refuse(jacoco_xml(JACOCO_GROUP.replace("lowcoder-domain", name, 1)), "not the module")
+        self.assertNotIn("::", message)
+        self.assertNotIn("##[", message)
+        self.assertTrue(message.endswith("..."))
+        self.assertLessEqual(len(message.split(": ", 1)[1]), ex.MAX_ECHO + 3)
+        self.refuse(jacoco_xml(JACOCO_GROUP.replace("lowcoder-domain", "z" * 5000, 1)), "longer than")
+        self.assertLess(len(self.refuse(jacoco_xml("&bad;"))), 200)
 
 
 class ConfinePathTest(Base):
