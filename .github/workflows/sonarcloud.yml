@@ -59,6 +59,14 @@ jobs:
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/sonar-client-artifact
 
+      - name: Download node-service coverage
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: sonar-node-service-coverage
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/sonar-node-service-artifact
+
       - name: Resolve analysis target
         id: target
         env:
@@ -87,6 +95,7 @@ jobs:
           --lcov "$RUNNER_TEMP/sonar-client-artifact/lcov.info"
           --lcov "$RUNNER_TEMP/sonar-client-artifact/comps-lcov.info"
           --lcov "$RUNNER_TEMP/sonar-client-artifact/sdk-lcov.info"
+          --node-service-lcov "$RUNNER_TEMP/sonar-node-service-artifact/lcov.info"
           --lcov-out "$RUNNER_TEMP/sonar-client-lcov.info"
           --jacoco "$RUNNER_TEMP/sonar-artifact/jacoco.xml"
           --jacoco-out "$RUNNER_TEMP/sonar-jacoco.xml"

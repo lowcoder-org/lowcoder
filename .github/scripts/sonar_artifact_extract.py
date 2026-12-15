@@ -21,8 +21,8 @@ written to the canonical copy. It is checked after the compiled classes are plac
 the generated `Q*.java` sources exist only in the artifact's own `target/` directories.
 
 Every CLI path is canonicalised and confined before use: --properties, --archive,
---staging, --lcov, --lcov-out, --jacoco and --jacoco-out must resolve inside $RUNNER_TEMP,
---workspace inside $GITHUB_WORKSPACE.
+--staging, --lcov, --node-service-lcov, --lcov-out, --jacoco and --jacoco-out must resolve
+inside $RUNNER_TEMP, --workspace inside $GITHUB_WORKSPACE.
 
 Limits: this guarantees that only regular files and directories under the allowed
 `target/` dirs are placed. It says nothing about whether the class files themselves
@@ -78,12 +78,17 @@ MAX_PATH_COMPONENT_BYTES = 255
 # Longest piece of a path or line a message may quote.
 MAX_ECHO = 200
 
-# Allowed `SF:` paths, one pattern per measured area (later phases add one each). The first covers
-# the client packages (lowcoder, lowcoder-core, lowcoder-design, lowcoder-comps), the second the two
-# folders of the SDK bundle that Node's test runner reports.
+# Allowed `SF:` paths of a report filed as client (`--lcov`): the client packages and the SDK
+# bundle's scripts and sources. Each pattern must match the whole path.
 LCOV_SOURCE_RES = (
     re.compile(r"client/packages/[A-Za-z0-9._-]+/src/[A-Za-z0-9._@/-]+\.(?:js|jsx|ts|tsx)"),
     re.compile(r"client/packages/lowcoder-sdk-webpack-bundle/(?:scripts|src)/[A-Za-z0-9._@/-]+\.(?:js|cjs)"),
+)
+# Allowed `SF:` paths of a report filed as node-service (`--node-service-lcov`): the service's
+# TypeScript sources; declaration files (`*.d.ts`) are refused, node-service's jest config
+# excludes them from coverage. Each pattern must match the whole path.
+NODE_SERVICE_SOURCE_RES = (
+    re.compile(r"server/node-service/src/[A-Za-z0-9._@/-]+(?<!\.d)\.ts"),
 )
 # The test patterns of `sonar.exclusions` (sonar-project.properties), hard-coded: Sonar does not
 # analyse these files, so they must not supply the line data a report needs.
@@ -366,13 +371,14 @@ def _check_report_files(lcov_paths: Sequence[str], max_bytes: int, max_total_byt
                 raise CoverageReportError(f"unexpected entry in {_quote(directory)}: {_quote(name)}")
 
 
-def _check_source_path(sf_path: str, workspace: str, where: str) -> str:
-    """Rule 6: the shape of an `SF:` path, then a regular, non-link file in the workspace.
+def _check_source_path(sf_path: str, workspace: str, where: str, patterns: Sequence["re.Pattern"]) -> str:
+    """Rule 6: the shape of an `SF:` path (one of `patterns`), then a regular, non-link file in
+    the workspace.
 
     Returns the file's path in the workspace."""
     segments = sf_path.split("/")
     if (
-        not any(pattern.fullmatch(sf_path) for pattern in LCOV_SOURCE_RES)
+        not any(pattern.fullmatch(sf_path) for pattern in patterns)
         or LCOV_TEST_PATH_RE.search(sf_path)
         or any(segment in ("", ".", "..") for segment in segments)
         or any(len(segment.encode("utf-8")) > MAX_PATH_COMPONENT_BYTES for segment in segments)
@@ -399,8 +405,10 @@ def _validate_one_report(
     max_records: int,
     max_lines: int,
     records_so_far: int,
+    patterns: Sequence["re.Pattern"],
 ) -> int:
-    """Rules 2-6 for one report; writes the kept lines to `out`. Returns the records it holds."""
+    """Rules 2-6 for one report, its `SF:` paths matched against `patterns`; writes the kept
+    lines to `out`. Returns the records it holds."""
     records = 0
     has_data_line = False
     open_path: Optional[str] = None
@@ -443,7 +451,7 @@ def _validate_one_report(
                 if records_so_far + records >= max_records:
                     raise CoverageReportError(f"{where}: more than {max_records} records")
                 sf_path = line[len(_LCOV_SF_PREFIX):]
-                target = _check_source_path(sf_path, workspace, where)
+                target = _check_source_path(sf_path, workspace, where, patterns)
                 if sf_path in seen:
                     raise CoverageReportError(f"{where}: SF path appears twice: {_quote(sf_path)}")
                 seen.add(sf_path)
@@ -533,22 +541,32 @@ def validate_lcov(
     max_records: int = MAX_LCOV_RECORDS,
     max_lines: int = MAX_LCOV_LINES,
     max_total_bytes: int = MAX_LCOV_TOTAL_BYTES,
+    *,
+    node_service_paths: Sequence[str] = (),
 ) -> int:
     """Check every report and write the merged canonical copy; return the record count.
+
+    `lcov_paths` are client reports (LCOV_SOURCE_RES), `node_service_paths` node-service reports
+    (NODE_SERVICE_SOURCE_RES), validated after the client ones. The size totals, the directory
+    rule, the record limit and the duplicate-`SF:` check span all reports.
 
     Nothing is published unless every report passed: the copy is written to a temporary file
     next to `output_path` and linked into place with os.link, which fails if `output_path`
     exists (an existing file keeps its bytes). The temporary file is removed in every case.
     """
-    _check_report_files(lcov_paths, max_bytes, max_total_bytes)
+    _check_report_files([*lcov_paths, *node_service_paths], max_bytes, max_total_bytes)
     seen: Set[str] = set()
     counts = [0]
 
     def write(out: TextIO) -> None:
-        for path in lcov_paths:
-            counts[0] += _validate_one_report(
-                path, workspace, seen, out, max_records, max_lines, counts[0]
-            )
+        for paths, patterns in (
+            (lcov_paths, LCOV_SOURCE_RES),
+            (node_service_paths, NODE_SERVICE_SOURCE_RES),
+        ):
+            for path in paths:
+                counts[0] += _validate_one_report(
+                    path, workspace, seen, out, max_records, max_lines, counts[0], patterns
+                )
 
     _publish_exclusive(output_path, ".lcov-", write, CoverageReportError, "cannot read or write the reports")
     return counts[0]
@@ -848,6 +866,9 @@ def main(argv=None, env=None) -> int:
     parser.add_argument(
         "--lcov", required=True, action="append", help="UNTRUSTED lcov report; one per report"
     )
+    parser.add_argument(
+        "--node-service-lcov", action="append", default=[], help="UNTRUSTED node-service lcov report"
+    )
     parser.add_argument("--lcov-out", required=True, help="canonical copy, must not exist")
     parser.add_argument("--jacoco", required=True, help="UNTRUSTED JaCoCo XML report")
     parser.add_argument("--jacoco-out", required=True, help="canonical copy, must not exist")
@@ -862,6 +883,9 @@ def main(argv=None, env=None) -> int:
         staging = confine_path(args.staging, temp_root, "--staging")
         workspace = confine_path(args.workspace, workspace_root, "--workspace")
         lcov_paths = [confine_path(item, temp_root, "--lcov") for item in args.lcov]
+        node_service_paths = [
+            confine_path(item, temp_root, "--node-service-lcov") for item in args.node_service_lcov
+        ]
         lcov_out = confine_path(args.lcov_out, temp_root, "--lcov-out")
         jacoco = confine_path(args.jacoco, temp_root, "--jacoco")
         jacoco_out = confine_path(args.jacoco_out, temp_root, "--jacoco-out")
@@ -869,6 +893,9 @@ def main(argv=None, env=None) -> int:
         for item in args.lcov:
             if not _is_regular_file(item):
                 raise CoverageReportError(f"--lcov {_quote(item)} is not a regular file")
+        for item in args.node_service_lcov:
+            if not _is_regular_file(item):
+                raise CoverageReportError(f"--node-service-lcov {_quote(item)} is not a regular file")
         if os.path.lexists(args.lcov_out):
             raise CoverageReportError(f"--lcov-out {_quote(args.lcov_out)} exists")
         if not _is_regular_file(args.jacoco):
@@ -876,7 +903,7 @@ def main(argv=None, env=None) -> int:
         if os.path.lexists(args.jacoco_out):
             raise JacocoReportError(f"--jacoco-out {_quote(args.jacoco_out)} exists")
         # The report is checked first, so a bad report leaves the workspace untouched.
-        source_files = validate_lcov(lcov_paths, workspace, lcov_out)
+        source_files = validate_lcov(lcov_paths, workspace, lcov_out, node_service_paths=node_service_paths)
         print(f"validated client coverage report: {source_files} source files")
         extract_and_place(properties, archive, staging, workspace)
         print("placed compiled classes into the workspace")
