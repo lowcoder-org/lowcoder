@@ -18,11 +18,16 @@ export default {
     "!**/*.spec.*",
   ],
   coverageReporters: [["lcovonly", { projectRoot: repositoryRoot }], "text-summary"],
-  // Floors per package, like the server's lowcoder-coverage-report gate: never lowered (see the CI plan, P8).
+  // Gates: 95 % lines and 90 % branches, for the whole run and for each package (the lowcoder-design
+  // sources are collected through collectCoverageFrom and gated by their own key). The measured values
+  // when the gates were set were 96.60 % / 92.44 % overall, 96.53 % / 92.30 % lowcoder, 97.26 % / 96.49 %
+  // lowcoder-core and 97.80 % / 94.43 % lowcoder-design. Never lowered.
   // The keys are resolved against the working directory: run jest from client/.
   coverageThreshold: {
-    "./packages/lowcoder/src/": { lines: 28, branches: 16 },
-    "./packages/lowcoder-core/src/": { lines: 55, branches: 50 },
+    global: { lines: 95, branches: 90 },
+    "./packages/lowcoder/src/": { lines: 95, branches: 90 },
+    "./packages/lowcoder-core/src/": { lines: 95, branches: 90 },
+    "./packages/lowcoder-design/src/": { lines: 95, branches: 90 },
   },
 };
 // we use this for testing.
