@@ -135,3 +135,222 @@ describe("async function evaluation", () => {
     expect(outcome.error?.name).toBe("SyntaxError");
   });
 });
+
+describe("CodeNode: comp methods", () => {
+  const callSetValue = (options?: { evalWithMethods?: boolean }) => {
+    const setValue = jest.fn((v: number) => v * 2);
+    const node = new CodeNode("return input1.setValue(5)", { codeType: "Function", ...options });
+    const exposing = { input1: fromRecord({ value: fromValue(1) }) };
+    const fn = node.evaluate(exposing, { input1: { setValue } }).value as Function;
+    return { setValue, call: () => fn() };
+  };
+
+  it("hands the comp methods to the code by default", () => {
+    const { setValue, call } = callSetValue();
+    expect(call()).toBe(10);
+    expect(setValue).toHaveBeenCalledWith(5);
+  });
+
+  it("withholds them when evalWithMethods is false", () => {
+    const { setValue, call } = callSetValue({ evalWithMethods: false });
+    expect(call).toThrow(TypeError);
+    expect(setValue).not.toHaveBeenCalled();
+  });
+});
+
+describe("CodeNode: Function type finds its dependencies in the function body", () => {
+  it("re-evaluates when a dependency used inside the body is replaced", () => {
+    const node = new CodeNode("return n1 * 10", { codeType: "Function" });
+    const first = (node.evaluate({ n1: fromValue(1) }).value as Function)();
+    const second = (node.evaluate({ n1: fromValue(2) }).value as Function)();
+    expect([first, second]).toEqual([10, 20]);
+    expect(node.dependNames()).toEqual(["n1"]);
+  });
+});
+
+describe("CodeNode: children and dependency values", () => {
+  it("has no children before the first evaluation and the depended nodes after it", () => {
+    const n1 = fromValue(1);
+    const node = new CodeNode("{{n1}}");
+    expect(node.getChildren()).toEqual([]);
+    node.evaluate({ n1 });
+    expect(node.getChildren()).toEqual([n1]);
+    expect(node.getChildren()[0]).toBe(n1);
+  });
+
+  it("reports the evaluated value of every depended node under its path", () => {
+    const node = new CodeNode("{{o.a}} {{n1}}");
+    node.evaluate({ n1: fromValue(1), o: fromRecord({ a: fromValue("A"), b: fromValue("B") }) });
+    expect(node.dependValues()).toEqual({ "o.a": "A", n1: 1 });
+  });
+
+  it("is empty before the first evaluation", () => {
+    expect(new CodeNode("{{n1}}").dependValues()).toEqual({});
+  });
+
+  it("skips depended nodes that do not keep an evaluation cache", () => {
+    const external = {
+      type: "external",
+      evaluate: () => 5,
+      hasCycle: () => false,
+      dependNames: () => [],
+      dependValues: () => ({}),
+      filterNodes: () => new Map(),
+      fetchInfo: () => ({ isFetching: false, ready: true }),
+    };
+    const node = new CodeNode("{{ext + n1}}");
+    const result = node.evaluate({ ext: external, n1: fromValue(1) });
+    expect(result.value).toBe(6);
+    expect(node.dependValues()).toEqual({ n1: 1 });
+  });
+});
+
+describe("CodeNode: cyclic dependency details", () => {
+  it("appends the dependency error after an evaluation error of the same node", () => {
+    const aCode = new CodeNode("{{ b + missing() }}");
+    const bCode = new CodeNode("{{ a }}");
+    const a = new FunctionNode(aCode, (v) => v.value);
+    const b = new FunctionNode(bCode, (v) => v.value);
+    const result = aCode.evaluate({ a, b });
+    // first line: the original evaluation error, second line: the dependency error
+    expect(result.msg).toBe(
+      'TypeError: missing is not a function\nDependencyError: "{{ b + missing() }}" caused a cyclic dependency.'
+    );
+    expect(result.extra?.segments).toEqual([{ value: "{{ b + missing() }}", success: false }]);
+  });
+
+  it("a cyclic Function node (no segment information) still reports the dependency error", () => {
+    const aCode = new CodeNode("return b", { codeType: "Function" });
+    const bCode = new CodeNode("return a", { codeType: "Function" });
+    const a = new FunctionNode(aCode, (v) => v.value);
+    const b = new FunctionNode(bCode, (v) => v.value);
+    const result = aCode.evaluate({ a, b });
+    expect(result.msg).toBe(`DependencyError: "return b" caused a cyclic dependency.`);
+    expect(result.extra).toBeUndefined();
+    expect(aCode.hasCycle()).toBe(true);
+  });
+});
+
+describe("CodeNode.fetchInfo", () => {
+  const queryNode = (fields: { isFetching?: boolean; latestEndTime?: number; triggerType?: string }) =>
+    fromRecord(
+      Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, fromValue(v)])) as Record<
+        string,
+        ReturnType<typeof fromValue>
+      >
+    );
+
+  it("is idle and ready without query dependencies", () => {
+    expect(new CodeNode("{{n1}}").fetchInfo({ n1: fromValue(1) })).toEqual({ isFetching: false, ready: true });
+  });
+
+  it("reflects a depended query that is running and has not finished yet", () => {
+    const node = new CodeNode("{{ q.data }}");
+    expect(node.fetchInfo({ q: queryNode({ isFetching: true, latestEndTime: 0 }) })).toEqual({
+      isFetching: true,
+      ready: false,
+    });
+  });
+
+  it("is ready when the depended query finished at least once, and not fetching when it is idle", () => {
+    const node = new CodeNode("{{ q.data }}");
+    expect(node.fetchInfo({ q: queryNode({ isFetching: false, latestEndTime: 100 }) })).toEqual({
+      isFetching: false,
+      ready: true,
+    });
+  });
+
+  it("ignores a depended record that has neither field", () => {
+    const node = new CodeNode("{{ o.x }}");
+    expect(node.fetchInfo({ o: queryNode({}) })).toEqual({ isFetching: false, ready: true });
+  });
+
+  it("only a boolean true counts as fetching", () => {
+    const node = new CodeNode("{{ q }}");
+    const odd = fromRecord({ isFetching: fromValue("yes"), latestEndTime: fromValue(1) });
+    expect(node.fetchInfo({ q: odd }).isFetching).toBe(false);
+  });
+
+  it("a query that depends on itself does not wait for itself (queryName)", () => {
+    const self = queryNode({ isFetching: true, latestEndTime: 0 });
+    const node = new CodeNode("{{ q1.data }}");
+    expect(node.fetchInfo({ q1: self }, { queryName: "q1" })).toEqual({ isFetching: false, ready: true });
+    // another query name does not match
+    const other = new CodeNode("{{ q1.data }}");
+    expect(other.fetchInfo({ q1: self }, { queryName: "q2" })).toEqual({ isFetching: true, ready: false });
+  });
+
+  describe("ignoreManualDepReadyStatus", () => {
+    const manual = () => queryNode({ isFetching: true, latestEndTime: 0, triggerType: "manual" });
+    const automatic = () => queryNode({ isFetching: true, latestEndTime: 0, triggerType: "automatic" });
+
+    it("skips manually triggered queries when asked to", () => {
+      expect(new CodeNode("{{q}}").fetchInfo({ q: manual() }, { ignoreManualDepReadyStatus: true })).toEqual({
+        isFetching: false,
+        ready: true,
+      });
+    });
+
+    it("still counts them when not asked to", () => {
+      expect(new CodeNode("{{q}}").fetchInfo({ q: manual() }, { ignoreManualDepReadyStatus: false })).toEqual({
+        isFetching: true,
+        ready: false,
+      });
+    });
+
+    it("still counts queries triggered otherwise", () => {
+      expect(new CodeNode("{{q}}").fetchInfo({ q: automatic() }, { ignoreManualDepReadyStatus: true })).toEqual({
+        isFetching: true,
+        ready: false,
+      });
+    });
+  });
+
+  it("follows dependencies of dependencies", () => {
+    const query = queryNode({ isFetching: true, latestEndTime: 0 });
+    const middle = new FunctionNode(new CodeNode("{{ q }}"), (v) => v.value);
+    const top = new CodeNode("{{ middle }}");
+    expect(top.fetchInfo({ q: query, middle })).toEqual({ isFetching: true, ready: false });
+  });
+
+  it("answers idle and ready, without recursing, when a dependency asks the same node again", () => {
+    const code = new CodeNode("{{x}}");
+    const askedBack = jest.fn();
+    const exposing: Record<string, any> = {};
+    exposing.x = {
+      type: "external",
+      evaluate: () => 1,
+      hasCycle: () => false,
+      dependNames: () => [],
+      dependValues: () => ({}),
+      filterNodes: () => new Map(),
+      // a dependency whose fetch status is derived from the node that depends on it
+      fetchInfo: () => {
+        askedBack();
+        return { ...code.fetchInfo(exposing), isFetching: true };
+      },
+    };
+    const result = code.fetchInfo(exposing);
+    expect(askedBack).toHaveBeenCalledTimes(1);
+    // the inner question got the idle answer, the dependency then reported fetching
+    expect(result).toEqual({ isFetching: true, ready: true });
+  });
+
+  it("a cyclic pair of nodes is idle and ready", () => {
+    const aCode = new CodeNode("{{ b }}");
+    const bCode = new CodeNode("{{ a }}");
+    const a = new FunctionNode(aCode, (v) => v.value);
+    const b = new FunctionNode(bCode, (v) => v.value);
+    expect(aCode.fetchInfo({ a, b })).toEqual({ isFetching: false, ready: true });
+  });
+});
+
+describe("fromUnevaledValue", () => {
+  it("evaluates to the plain value, without the message wrapper", () => {
+    expect(fromUnevaledValue("{{ n }}").evaluate({ n: fromValue(4) })).toBe(4);
+  });
+
+  it("a failing code evaluates to the empty fallback", () => {
+    expect(fromUnevaledValue("{{ (function(){ throw new Error('x') })() }}").evaluate()).toBe("");
+  });
+});
