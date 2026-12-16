@@ -20,7 +20,7 @@ function Example({ mode = "view", defaultVisible = false }: {
     <div data-testid="toolbar" style={{ overflow: "hidden", transform: "translateZ(0)" }}>
       <CreateDropdown mode={mode} defaultVisible={defaultVisible} setModify={jest.fn()} modify={false} />
     </div>
-    <button>Outside the menu</button>
+    <button>{OUTSIDE_BUTTON_NAME}</button>
   </MemoryRouter></Provider>;
 }
 
@@ -28,26 +28,52 @@ beforeEach(() => {
   jest.mocked(useCreateHomeRes).mockReturnValue([handleCreate, false]);
 });
 
-it("opens on click outside the toolbar's stacking context and supports repeated dismissal", async () => {
+// This file keeps the fireEvent style of its existing tests: the effort that changed it covers the load timeout
+// only, and existing tests are not migrated to user-event (plans/client-coverage-p0c-test-harness-plan.md §4).
+const MENU_ITEM_COUNT = 5;
+const OUTSIDE_BUTTON_NAME = "Outside the menu";
+
+// Renders the dropdown and opens it with a click on the trigger; each dismissal path below
+// runs one open/close cycle so that no single test pays for several antd open/close animations.
+async function openMenu() {
   render(<Example />);
   const trigger = screen.getByRole("button", { name: trans("newItem") });
   expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   fireEvent.click(trigger);
   const menu = await screen.findByRole("menu");
+  return { trigger, menu };
+}
+
+it("opens on click outside the toolbar's stacking context", async () => {
+  const { trigger, menu } = await openMenu();
   await waitFor(() => expect(menu).toBeVisible());
   expect(screen.getByTestId("toolbar")).not.toContainElement(menu);
   expect(document.body).toContainElement(menu);
-  expect(within(menu).getAllByRole("menuitem")).toHaveLength(5);
+  expect(within(menu).getAllByRole("menuitem")).toHaveLength(MENU_ITEM_COUNT);
   expect(trigger).toHaveAttribute("aria-expanded", "true");
+});
 
+it("closes on a second click of the trigger and opens again", async () => {
+  const { trigger } = await openMenu();
   fireEvent.click(trigger);
   await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(trigger);
-  await screen.findByRole("menu");
-  fireEvent.mouseDown(screen.getByRole("button", { name: "Outside the menu" }));
+  expect(await screen.findByRole("menu")).toBeInTheDocument();
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+});
+
+it("closes on a mouse down outside the menu and opens again", async () => {
+  const { trigger } = await openMenu();
+  fireEvent.mouseDown(screen.getByRole("button", { name: OUTSIDE_BUTTON_NAME }));
   await waitFor(() => expect(trigger).toHaveAttribute("aria-expanded", "false"));
   fireEvent.click(trigger);
-  await screen.findByRole("menu");
+  expect(await screen.findByRole("menu")).toBeInTheDocument();
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+});
+
+it("closes on the Escape key", async () => {
+  const { trigger } = await openMenu();
   fireEvent.keyDown(window, { key: "Escape", keyCode: 27 });
   await waitFor(() => expect(trigger).toHaveAttribute("aria-expanded", "false"));
 });
