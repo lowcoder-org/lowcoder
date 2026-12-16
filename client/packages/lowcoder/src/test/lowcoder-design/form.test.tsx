@@ -186,6 +186,8 @@ describe("[form] FormCheckboxItem", () => {
   });
 });
 
+const FORM_TEST_TIMEOUT_MS = 20000;
+
 describe("[form] FormRadioItem", () => {
   it("submits the chosen option", async () => {
     const user = setupFastUser();
@@ -205,7 +207,8 @@ describe("[form] FormRadioItem", () => {
     await submit(user);
     await waitFor(() => expect(onFinish).toHaveBeenCalledTimes(1));
     expect(onFinish.mock.calls[0][0]).toEqual({ mode: "w" });
-  });
+    // 0.6 s alone; the full suite on 16 workers once exceeded the default 5 s here (first antd form render in a cold worker)
+  }, FORM_TEST_TIMEOUT_MS);
 });
 
 describe("[form] FormSelectItem", () => {
