@@ -6,6 +6,9 @@ import { reduxStore } from "redux/store/store";
 import { ReduxActionTypes } from "constants/reduxActionConstants";
 import { mountGlobalInstances } from "test/modulesNav/modulesNav.test.helpers";
 import { registerRestorer } from "test/teardown.test.helpers";
+
+// A cold render plus a query run exceeds the default 5 s under a full parallel run (about 2 s alone).
+const QUERY_RUN_TEST_TIMEOUT_MS = 20000;
 import { setupUser } from "test/user.test.helpers";
 import { trans } from "i18n";
 import { QueryLibraryComp } from "./queryLibraryComp";
@@ -104,7 +107,7 @@ describe("QueryLibraryComp property view", () => {
     await user.click(runButton());
 
     expect(await screen.findByText(String(RESULT))).toBeInTheDocument();
-  });
+  }, QUERY_RUN_TEST_TIMEOUT_MS);
 
   it("closes the result panel through its close icon", async () => {
     const { user } = await renderLibrary();
@@ -116,7 +119,7 @@ describe("QueryLibraryComp property view", () => {
     await user.click(icons[icons.length - 1]);
 
     await waitFor(() => expect(screen.queryByText(String(RESULT))).toBeNull());
-  });
+  }, QUERY_RUN_TEST_TIMEOUT_MS);
 
   it("runs the query on command+enter", async () => {
     const { user } = await renderLibrary();
