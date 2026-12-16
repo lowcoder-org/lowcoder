@@ -9,6 +9,8 @@ import { ReduxActionTypes } from "constants/reduxActionConstants";
 import { AppTypeEnum } from "constants/applicationConstants";
 import { getGlobalSettings } from "comps/utils/globalSettings";
 
+import AppEditor from "pages/editor/AppEditor";
+
 const mockInternalProps: any[] = [];
 const mockSnapshotProps: any[] = [];
 const mockRootInstance = jest.fn();
@@ -28,8 +30,6 @@ jest.mock("pages/editor/editorSkeletonView", () => ({ __esModule: true, default:
 jest.mock("pages/editor/useRootCompInstance", () => ({
   useRootCompInstance: (...args: any[]) => mockRootInstance(...args),
 }));
-
-import AppEditor from "pages/editor/AppEditor";
 
 const COLD_TEST_TIMEOUT_MS = 20000;
 const APP_ID = "app-ed-1";

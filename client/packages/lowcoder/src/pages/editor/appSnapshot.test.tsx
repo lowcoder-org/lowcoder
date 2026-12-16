@@ -9,6 +9,8 @@ import { ReduxActionTypes } from "constants/reduxActionConstants";
 import { AppSnapshot as AppSnapshotEntry } from "constants/applicationConstants";
 import { trans } from "i18n";
 
+import { AppSnapshot } from "pages/editor/appSnapshot";
+
 const mockInternalProps: any[] = [];
 const mockRootInstance = jest.fn();
 jest.mock("pages/editor/appEditorInternal", () => ({
@@ -21,8 +23,6 @@ jest.mock("pages/editor/editorSkeletonView", () => ({ __esModule: true, default:
 jest.mock("pages/editor/useRootCompInstance", () => ({
   useRootCompInstance: (...args: any[]) => mockRootInstance(...args),
 }));
-
-import { AppSnapshot } from "pages/editor/appSnapshot";
 
 const COLD_TEST_TIMEOUT_MS = 20000;
 const APP_ID = "app-snap-1";

@@ -6,12 +6,12 @@ import { reduxStore } from "redux/store/store";
 import { ReduxActionTypes } from "constants/reduxActionConstants";
 import { mountGlobalInstances } from "test/modulesNav/modulesNav.test.helpers";
 import { registerRestorer } from "test/teardown.test.helpers";
-
-// A cold render plus a query run exceeds the default 5 s under a full parallel run (about 2 s alone).
-const QUERY_RUN_TEST_TIMEOUT_MS = 20000;
 import { setupUser } from "test/user.test.helpers";
 import { trans } from "i18n";
 import { QueryLibraryComp } from "./queryLibraryComp";
+
+// A cold render plus a query run exceeds the default 5 s under a full parallel run (about 2 s alone).
+const QUERY_RUN_TEST_TIMEOUT_MS = 20000;
 
 const QUERY_ID = "lib-q1";
 const OTHER_QUERY_ID = "lib-q2";

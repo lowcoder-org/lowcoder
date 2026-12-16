@@ -14,7 +14,7 @@ jest.mock("pages/editor/editorView", () => {
   const { EditorContext: Ctx } = jest.requireActual("comps/editorState");
   return {
     __esModule: true,
-    default: (props: { uiComp: unknown; preloadComp: unknown }) => {
+    default: function EditorViewStub(props: { uiComp: unknown; preloadComp: unknown }) {
       const editorState = useCtx(Ctx);
       return (
         <div

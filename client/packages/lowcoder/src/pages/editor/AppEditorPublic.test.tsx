@@ -12,6 +12,8 @@ import { ALL_APPLICATIONS_URL } from "constants/routesURL";
 import { getGlobalSettings } from "comps/utils/globalSettings";
 import history from "util/history";
 
+import AppEditorPublic from "pages/editor/AppEditorPublic";
+
 const mockInternalProps: any[] = [];
 const mockRootInstance = jest.fn();
 jest.mock("pages/editor/appEditorInternal", () => ({
@@ -24,8 +26,6 @@ jest.mock("pages/editor/editorSkeletonView", () => ({ __esModule: true, default:
 jest.mock("pages/editor/useRootCompInstance", () => ({
   useRootCompInstance: (...args: any[]) => mockRootInstance(...args),
 }));
-
-import AppEditorPublic from "pages/editor/AppEditorPublic";
 
 const COLD_TEST_TIMEOUT_MS = 20000;
 const APP_ID = "app-pub-1";

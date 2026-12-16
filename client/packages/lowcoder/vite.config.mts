@@ -12,6 +12,7 @@ import dynamicImport from 'vite-plugin-dynamic-import';
 import { ensureLastSlash } from "./src/dev-utils/util";
 import { buildVars } from "./src/dev-utils/buildVars";
 import { globalDepPlugin } from "./src/dev-utils/globalDepPlguin";
+import { excludeTestOnlyFiles, noTestOnlyModulesPlugin } from "./src/dev-utils/testOnlyFiles";
 import { terser } from 'rollup-plugin-terser';
 // import { nodePolyfills } from 'vite-plugin-node-polyfills'
 
@@ -282,7 +283,10 @@ export const viteConfig: UserConfig = {
       ],
     }),
     isVisualizerEnabled && visualizer(),
-    dynamicImport(),
+    // Variable imports such as import(`../../${compPath}.tsx`) expand to a glob over src/comps/**, which also
+    // matches test files: drop them from the expansion, and fail the build if a test module still gets in.
+    dynamicImport({ onFiles: (files, importer) => excludeTestOnlyFiles(files, importer) }),
+    noTestOnlyModulesPlugin(),
     ({ include: ['process'] }),
   ].filter(Boolean),
 };
