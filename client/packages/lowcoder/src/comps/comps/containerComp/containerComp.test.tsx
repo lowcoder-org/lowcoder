@@ -137,27 +137,32 @@ describe("container defaults", () => {
 describe("defaultCollapsibleContainerData", () => {
   const data = (generator = new NameGenerator()) => defaultCollapsibleContainerData("collapsible1", generator) as any;
 
+  // the header items are keyed by random keys, and an all-digit key sorts first in Object.values: look items up by compType, never by position
+  const headerItemOfType = (result: any, compType: string) =>
+    (Object.values(result.container.header.items) as any[]).find((item) => item.compType === compType);
+
   it("is a header with a title and a toggle button, and a body that shows while the toggle is on", () => {
     const result = data();
     const items = Object.values(result.container.header.items) as any[];
-    expect(items.map((item) => item.compType)).toEqual(["text", "toggleButton"]);
-    expect(items[0].name).toBe("collapsibleTitle1");
-    expect(items[1].name).toBe("collapsibleToggle1");
-    expect(items[1].comp).toMatchObject({ value: "true", showText: false, alignment: "right", showBorder: false });
+    expect(items.map((item) => item.compType).sort()).toEqual(["text", "toggleButton"]);
+    expect(headerItemOfType(result, "text").name).toBe("collapsibleTitle1");
+    const toggle = headerItemOfType(result, "toggleButton");
+    expect(toggle.name).toBe("collapsibleToggle1");
+    expect(toggle.comp).toMatchObject({ value: "true", showText: false, alignment: "right", showBorder: false });
     expect(result.container.showBody).toBe("{{collapsibleToggle1.value}}");
   });
 
   it("binds the body to the toggle that was just created when others exist (single digit)", () => {
     const generator = new NameGenerator().init(["collapsibleToggle1", "collapsibleToggle2"]);
     const result = data(generator);
-    const toggle = (Object.values(result.container.header.items) as any[])[1];
+    const toggle = headerItemOfType(result, "toggleButton");
     expect(toggle.name).toBe("collapsibleToggle3");
     expect(result.container.showBody).toBe("{{collapsibleToggle3.value}}");
   });
 
   describe("with nine collapsible containers already in the app", () => {
     const result = data(new NameGenerator().init(["collapsibleToggle9"]));
-    const toggle = (Object.values(result.container.header.items) as any[])[1];
+    const toggle = headerItemOfType(result, "toggleButton");
 
     it("precondition: the new toggle is named collapsibleToggle10", () => {
       expect(toggle.name).toBe("collapsibleToggle10");

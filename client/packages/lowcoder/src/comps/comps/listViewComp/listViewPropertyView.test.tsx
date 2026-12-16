@@ -57,18 +57,20 @@ describe("grid property view", () => {
 });
 
 describe("default data", () => {
+  // the row comps are keyed by random keys (an all-digit key sorts first in Object.values), so look them up by compType, never by position
   const images = (data: any) => Object.values(data.container.items) as any[];
+  const ofType = (data: any, compType: string) => images(data).find((item) => item.compType === compType);
 
   it("the list view: three movies, and an image, a link and a rating bound to the current item", () => {
     const data = defaultListViewData("listView1", new NameGenerator()) as any;
     expect(JSON.parse(data.noOfRows)).toHaveLength(3);
-    expect(images(data).map((item) => [item.compType, item.name])).toEqual([
+    expect(images(data).map((item) => [item.compType, item.name]).sort()).toEqual([
       ["image", "image1"],
       ["link", "link1"],
       ["rating", "rating1"],
     ]);
-    expect(images(data)[0].comp.src).toBe("{{currentItem.cover}}");
-    expect(images(data)[1].comp.text).toBe("{{i+1}}. {{currentItem.title}}");
+    expect(ofType(data, "image").comp.src).toBe("{{currentItem.cover}}");
+    expect(ofType(data, "link").comp.text).toBe("{{i+1}}. {{currentItem.title}}");
     expect(data.noOfColumns).toBeUndefined();
   });
 
@@ -76,8 +78,8 @@ describe("default data", () => {
     const data = defaultGridData("grid1", new NameGenerator()) as any;
     expect(JSON.parse(data.noOfRows)).toHaveLength(6);
     expect(data.noOfColumns).toBe("3");
-    expect(images(data).map((item) => item.compType)).toEqual(["image", "link", "rating"]);
-    expect(images(data)[2].comp.value).toBe("{{currentItem.rate / 2}}");
+    expect(images(data).map((item) => item.compType).sort()).toEqual(["image", "link", "rating"]);
+    expect(ofType(data, "rating").comp.value).toBe("{{currentItem.rate / 2}}");
   });
 
   it("the layout of each default row has an item for every comp, keyed like the comps", () => {

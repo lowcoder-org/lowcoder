@@ -160,7 +160,10 @@ describe("column list", () => {
     fireEvent.click(eyes()[0] as unknown as HTMLElement);
     panel.mounted.flush();
     await waitFor(() => expect(hiddenOf(panel.table())).toEqual([true, true, true]));
-    // all hidden: the header shows a closed eye, and a click shows every column again
+    // all hidden: the header shows a closed eye, and a click shows every column again. The click handler of the header eye
+    // (HideIcon in tablePropertyView.tsx) is bound to the `hide` it was rendered with, so wait for the closed eye in the DOM:
+    // the table state alone is updated before React has re-rendered the header, and a click in between hides the columns again
+    await waitFor(() => expect(eyes()[0].textContent).toMatch(/closeEye\.svg$/));
     fireEvent.click(eyes()[0] as unknown as HTMLElement);
     panel.mounted.flush();
     await waitFor(() => expect(hiddenOf(panel.table())).toEqual([false, false, false]));
