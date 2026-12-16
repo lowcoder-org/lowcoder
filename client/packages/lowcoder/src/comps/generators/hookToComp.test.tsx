@@ -13,12 +13,12 @@ const slowIt = (name: string, body: (() => Promise<unknown>) | (() => void)) =>
 /** A hook whose value the test controls from outside. */
 function controllableHook(initial: JSONObject) {
   let setValue: (value: JSONObject) => void = () => {};
-  const hook = () => {
+  const useControlledValue = () => {
     const [value, set] = useState(initial);
     setValue = set;
     return value;
   };
-  return { hook, set: (value: JSONObject) => act(() => setValue(value)) };
+  return { hook: useControlledValue, set: (value: JSONObject) => act(() => setValue(value)) };
 }
 
 describe("hookToComp", () => {

@@ -7,6 +7,7 @@ import { ensureLastSlash } from "./src/dev-utils/util";
 import { buildVars } from "./src/dev-utils/buildVars";
 import { globalDepPlugin } from "./src/dev-utils/globalDepPlguin";
 import dynamicImport from 'vite-plugin-dynamic-import';
+import { excludeTestOnlyFiles, noTestOnlyModulesPlugin } from "../lowcoder/src/dev-utils/testOnlyFiles";
 import { visualizer } from "rollup-plugin-visualizer";
 import strip from "@rollup/plugin-strip";
 import { terser } from "rollup-plugin-terser";
@@ -222,7 +223,9 @@ export const viteConfig: UserConfig = {
         ref: true,
       },
     }),
-    dynamicImport(),
+    // See packages/lowcoder/vite.config.mts: keep test files out of the dynamic-import expansion.
+    dynamicImport({ onFiles: (files, importer) => excludeTestOnlyFiles(files, importer) }),
+    noTestOnlyModulesPlugin(),
     isVisualizerEnabled && visualizer({
       template: "treemap", // or sunburst
       open: true,

@@ -17,7 +17,7 @@ const THEME = makeThemeDetail({ components: { button: { style: { background: "#a
 const SEARCH_PLACEHOLDER = "Search components";
 
 /** Fills the registry with the application's comps, and puts the previous content back after the test. */
-function useRealRegistry() {
+function loadRealRegistry() {
   // loading every comp logs the keys the locale does not know; that is not what these tests are about
   silenceConsole("warn");
   const before = { ...uiCompRegistry };
@@ -43,14 +43,14 @@ beforeEach(() => {
 
 describe("ThemeCompPanel", () => {
   it("lists the registered comps by name under their category and shows no preview before one is picked", () => {
-    useRealRegistry();
+    loadRealRegistry();
     renderPanel();
     expect(screen.getByText(uiCompRegistry.button.name)).toBeInTheDocument();
     expect(screen.queryByTestId(PREVIEW_TEST_ID)).not.toBeInTheDocument();
   }, SETTING_TIMEOUT_MS);
 
   it("filters the list with the search text, matching the comp keywords case-insensitively", async () => {
-    useRealRegistry();
+    loadRealRegistry();
     const user = setupUser();
     renderPanel();
     expect(screen.getAllByText(uiCompRegistry.table.name).length).toBeGreaterThan(0);
@@ -60,7 +60,7 @@ describe("ThemeCompPanel", () => {
   }, SETTING_TIMEOUT_MS);
 
   it("shows nothing when no comp matches, and the full list again once the search is cleared", async () => {
-    useRealRegistry();
+    loadRealRegistry();
     const user = setupUser();
     renderPanel();
     const search = screen.getByPlaceholderText(SEARCH_PLACEHOLDER);
@@ -71,7 +71,7 @@ describe("ThemeCompPanel", () => {
   }, SETTING_TIMEOUT_MS);
 
   it("starts with every category section collapsed except dashboards, and a header click opens and closes a section", async () => {
-    useRealRegistry();
+    loadRealRegistry();
     const user = setupUser();
     renderPanel();
     const tile = () => screen.getByText(uiCompRegistry.button.name);
@@ -87,7 +87,7 @@ describe("ThemeCompPanel", () => {
   }, SETTING_TIMEOUT_MS);
 
   it("shows the matches of a search expanded, with a section state of its own that a cleared search forgets", async () => {
-    useRealRegistry();
+    loadRealRegistry();
     const user = setupUser();
     renderPanel();
     const search = screen.getByPlaceholderText(SEARCH_PLACEHOLDER);
@@ -104,7 +104,7 @@ describe("ThemeCompPanel", () => {
 
   describe("selecting a comp", () => {
     async function pickButton(user: ReturnType<typeof setupUser>, props: Parameters<typeof renderPanel>[0] = {}) {
-      useRealRegistry();
+      loadRealRegistry();
       const view = renderPanel(props);
       await user.type(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), "button");
       await user.click(screen.getAllByText(uiCompRegistry.button.name)[0]);
@@ -167,7 +167,7 @@ describe("ThemeCompPanel", () => {
       ...overrides,
     });
     async function pickProbe(user: ReturnType<typeof setupUser>, probe: UICompManifest) {
-      useRealRegistry();
+      loadRealRegistry();
       registerComp(SPECIAL_TYPE, probe);
       const view = renderPanel();
       await user.type(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), PROBE_KEYWORD);
@@ -219,7 +219,7 @@ describe("ThemeCompPanel", () => {
 
     it("also lists the style properties of the container inside a container comp", async () => {
       const user = setupUser();
-      useRealRegistry();
+      loadRealRegistry();
       renderPanel();
       await user.type(screen.getByPlaceholderText(SEARCH_PLACEHOLDER), "container");
       await user.click(screen.getAllByText(uiCompRegistry.container.name)[0]);

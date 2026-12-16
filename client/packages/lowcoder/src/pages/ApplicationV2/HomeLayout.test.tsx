@@ -35,13 +35,13 @@ const FOLDER = folderMeta({ folderId: "f1", name: "Docs" });
 
 type Setup = { layout?: "list" | "card" };
 
-function useLayout(layout: "list" | "card") {
+function storeLayout(layout: "list" | "card") {
   restoreLocalStorageItem(LAYOUT_KEY);
   localStorage.setItem(LAYOUT_KEY, layout);
 }
 
 function mountLayout(props: Partial<HomeLayoutProps> = {}, options: Parameters<typeof renderHome>[1] & Setup = {}) {
-  useLayout(options.layout ?? "list");
+  storeLayout(options.layout ?? "list");
   const handlers = {
     setCurrentPage: jest.fn(),
     setPageSize: jest.fn(),

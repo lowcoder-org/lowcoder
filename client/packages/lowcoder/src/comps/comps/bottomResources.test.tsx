@@ -1,8 +1,5 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { renameAction } from "lowcoder-core";
-
-const mockSuccess = jest.fn();
-jest.mock("lowcoder-design/src/components/GlobalInstances", () => ({ messageInstance: { success: (...args: unknown[]) => mockSuccess(...args) } }));
 import { trans } from "i18n";
 import { BottomResTypeEnum } from "types/bottomRes";
 import { getPromiseAfterDispatch } from "util/promiseUtils";
@@ -10,6 +7,9 @@ import { EMPTY_APP_DSL, buildComp, mountAppRoot } from "test/compHarness.test.he
 import { executeMethodAction, firedEvents, recordedEvents } from "test/displayComps/displayComps.test.helpers";
 import { setupUser } from "test/user.test.helpers";
 import { SimpleNameComp } from "comps/comps/simpleNameComp";
+
+const mockSuccess = jest.fn();
+jest.mock("lowcoder-design/src/components/GlobalInstances", () => ({ messageInstance: { success: (...args: unknown[]) => mockSuccess(...args) } }));
 
 jest.mock("copy-to-clipboard");
 

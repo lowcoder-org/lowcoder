@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { draggingUtils } from "layout";
 import { registerRestorer } from "test/teardown.test.helpers";
-import { appDsl, gridItem, renderApp, simpleContainerData, useFakeClock } from "./containerFixtures.test.helpers";
+import { appDsl, gridItem, renderApp, simpleContainerData, installFakeClock } from "./containerFixtures.test.helpers";
 
 const CONTAINER_ID = "c1";
 const CONTAINER_NAME = "container1";
@@ -300,7 +300,7 @@ describe("moving an existing comp by dragging it", () => {
 
   /** The drag events of a browser, in their order: start, drag, over the target, drop, end. */
   async function drag(target: HTMLElement, dropEffect = "move") {
-    const advance = useFakeClock();
+    const advance = installFakeClock();
     fireEvent.dragStart(source(), { dataTransfer: dataTransfer(), clientX: 10, clientY: 10 });
     fireEvent.drag(source(), { dataTransfer: dataTransfer(), clientX: 30, clientY: 300 });
     fireEvent.dragEnter(target);
@@ -376,7 +376,7 @@ describe("measuring the grid", () => {
   });
 
   it("ignores a measurement without a height", async () => {
-    const advance = useFakeClock();
+    const advance = installFakeClock();
     const { app, sizes } = await renderApp(dsl());
     await screen.findByText("MEASURED");
     const widthBefore = bodyPositionParams(app).containerWidth;

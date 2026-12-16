@@ -163,7 +163,7 @@ export function presentTexts(texts: Record<string, string>) {
  * in teardown. The microtask queue stays real: `stubElementSizes` reports sizes through it. Call it after the render, then
  * move time with the returned `advance`.
  */
-export function useFakeClock() {
+export function installFakeClock() {
   jest.useFakeTimers({ doNotFake: ["queueMicrotask", "nextTick", "setImmediate", "clearImmediate"] });
   registerRestorer(() => jest.useRealTimers());
   return async (ms: number) => {

@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { messageInstance } from "lowcoder-design/src/components/GlobalInstances";
 import { trans } from "i18n";
 import { renderPropertyView } from "test/compHarness.test.helpers";
-import { appDsl, gridItem, presentTexts, renderApp, simpleContainerData, useFakeClock } from "./containerFixtures.test.helpers";
+import { appDsl, gridItem, presentTexts, renderApp, simpleContainerData, installFakeClock } from "./containerFixtures.test.helpers";
 import { CardComp } from "./cardComp";
 
 jest.mock("lowcoder-design/src/components/GlobalInstances", () => ({
@@ -105,7 +105,7 @@ const CLICK_WINDOW_MS = 300;
 describe("card events", () => {
   it("a click fires the click event after the double click delay", async () => {
     await renderCard();
-    const advance = useFakeClock();
+    const advance = installFakeClock();
     fireEvent.click(document.querySelector(".ant-card")!);
     await advance(CLICK_WINDOW_MS - 1);
     expect(infoMessages()).toEqual([]);
@@ -115,7 +115,7 @@ describe("card events", () => {
 
   it("two quick clicks fire the double click event instead of the click", async () => {
     await renderCard();
-    const advance = useFakeClock();
+    const advance = installFakeClock();
     const card = document.querySelector(".ant-card")!;
     fireEvent.click(card);
     fireEvent.click(card);
@@ -141,7 +141,7 @@ describe("card events", () => {
   it("an action fires its own event, and does not click the card", async () => {
     await renderCard();
     const firstAction = document.querySelectorAll(".ant-card-actions > li")[0].firstElementChild!.firstElementChild!;
-    const advance = useFakeClock();
+    const advance = installFakeClock();
     fireEvent.click(firstAction);
     await advance(CLICK_WINDOW_MS * 2);
     expect(infoMessages()).toEqual(["action one"]);
