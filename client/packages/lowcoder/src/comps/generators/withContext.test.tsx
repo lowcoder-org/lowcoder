@@ -1,8 +1,10 @@
+import { render, screen } from "@testing-library/react";
+import { useContext } from "react";
 import { NumberControl, StringControl } from "comps/controls/codeControl";
 import { evalAndReduce } from "comps/utils";
 import { valueComp } from ".";
 import { MultiCompBuilder } from "./multi";
-import { withContext } from "./withContext";
+import { CompExposingContext, withContext } from "./withContext";
 
 const emptyViewFunc = (props: Record<string, any>) => {
   return <div></div>;
@@ -133,4 +135,88 @@ test("with context Date method", () => {
   expect(output.v1).toEqual(11);
   expect(output.v2).toEqual(1664887576000);
   expect(output.vStr).toEqual("1664887576000");
+});
+
+describe("withContext: the context of the comp that is being edited", () => {
+  function ContextReader() {
+    const context = useContext(CompExposingContext);
+    return <span>context:{context ? JSON.stringify(context) : "none"}</span>;
+  }
+
+  const ReadingComp = new MultiCompBuilder({ v2: NumberControl }, (props) => props.v2)
+    .setPropertyViewFn(() => <ContextReader />)
+    .build();
+  const WithCtx = withContext(ReadingComp, ["testParam"]);
+  const editData = { value: { v2: "{{testParam + 10}}" } };
+
+  it("offers no context to the property view until context data has been set", () => {
+    const comp = evalAndReduce(new WithCtx(editData));
+    render(<>{comp.getPropertyView()}</>);
+    expect(screen.getByText("context:none")).toBeInTheDocument();
+  });
+
+  it("offers the context data to the property view, for the code prompts", () => {
+    let comp = evalAndReduce(new WithCtx(editData));
+    comp = comp.reduce(WithCtx.changeContextDataAction({ testParam: 5 }));
+    render(<>{comp.getPropertyView()}</>);
+    expect(screen.getByText('context:{"testParam":5}')).toBeInTheDocument();
+  });
+
+  it("evaluates the children with the context data, so that the editor can show the result", () => {
+    let comp = evalAndReduce(new WithCtx(editData));
+
+    comp = comp.reduce(WithCtx.changeContextDataAction({ testParam: 5 }));
+    expect(comp.children.v2.getView()).toBe(15);
+
+    comp = comp.reduce(WithCtx.changeContextDataAction({ testParam: 50 }));
+    expect(comp.children.v2.getView()).toBe(60);
+  });
+
+  it("setting the same context data again changes nothing", () => {
+    let comp = evalAndReduce(new WithCtx(editData));
+    comp = comp.reduce(WithCtx.changeContextDataAction({ testParam: 5 }));
+
+    expect(comp.reduce(WithCtx.changeContextDataAction({ testParam: 5 }))).toBe(comp);
+  });
+
+  it("context data that is set before the first evaluation is applied once the evaluation has happened", () => {
+    let comp = new WithCtx(editData);
+    comp = comp.reduce(WithCtx.changeContextDataAction({ testParam: 7 }));
+
+    comp = evalAndReduce(comp);
+
+    expect(comp.children.v2.getView()).toBe(17);
+  });
+
+  it("does not evaluate again when the result for the context data has not changed", () => {
+    let comp = evalAndReduce(new WithCtx(editData));
+    comp = comp.reduce(WithCtx.changeContextDataAction({ testParam: 5 }));
+    const before = comp.children.v2;
+
+    // the value function of the evaluation is the same object, so a refresh finds the same result
+    const again = comp.reduce(WithCtx.changeContextDataAction({ testParam: 5 }));
+
+    expect(again.children.v2).toBe(before);
+  });
+});
+
+describe("withContext: a comp without a node", () => {
+  /** A comp that is pure data for the evaluation: it has no node, so there is nothing that a context could change. */
+  class NoNodeComp extends valueComp<number>(3) {
+    override node() {
+      return undefined as any;
+    }
+    override nodeWithoutCache() {
+      return undefined as any;
+    }
+  }
+  const NoNodeWithContext = withContext(NoNodeComp as any, ["x"]);
+
+  it("has no node and shows its own view whatever the context", () => {
+    const comp = new NoNodeWithContext({ value: 4 }) as any;
+    expect(comp.node()).toBeUndefined();
+    expect(comp.nodeWithContext()).toBeUndefined();
+    expect(comp.getView()({ x: 1 })).toBe(4);
+    expect(comp.getView()({ x: 2 })).toBe(4);
+  });
 });
