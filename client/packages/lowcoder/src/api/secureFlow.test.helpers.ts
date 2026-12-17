@@ -51,7 +51,10 @@ export function loadSecureFlowModule<M>(modulePath: string): SecureFlowHarness<M
         return new Promise((resolve, reject) => {
           requests.push({ config, resolve, reject });
           // the real adapter aborts the request and rejects with the cancel reason
-          config.cancelToken?.promise.then((reason: unknown) => reject(reason));
+          config.cancelToken?.promise.then(
+            (reason: unknown) => reject(reason),
+            () => undefined // the cancel token promise never rejects; the handler only ends the chain
+          );
         });
       },
     };
