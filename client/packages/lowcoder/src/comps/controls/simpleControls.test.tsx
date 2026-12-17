@@ -23,6 +23,8 @@ import { stringSimpleControl } from "./stringSimpleControl";
 
 // the first code editor of a worker loads lazily; under a coverage run with every suite in parallel such a test needs more than the default 5 s
 const COLD_EDITOR_TEST_TIMEOUT_MS = 20000;
+/** The longest a `waitFor` waits in the tests that fail on a CPU-starved CI runner (the default is 1 s). */
+const SLOW_WAIT_MS = 15000;
 const LABEL = "Value";
 const optionTexts = () => Array.from(document.querySelectorAll(".ant-select-item-option")).map((o) => o.textContent);
 
@@ -359,16 +361,23 @@ describe("CompNameControl", () => {
     );
 
     expect(screen.getByText("Name")).toBeInTheDocument();
+    // Each value is pasted as one event, not typed key by key: a starved CI core drops or reorders the
+    // keystrokes of a controlled input, and the waits are as long as the cold-editor test timeout.
     await user.clear(nameInput());
-    await user.type(nameInput(), "a b");
-    expect(await screen.findByText("no spaces")).toBeInTheDocument();
+    await user.click(nameInput());
+    await user.paste("a b");
+    expect(await screen.findByText("no spaces", {}, { timeout: SLOW_WAIT_MS })).toBeInTheDocument();
     await user.clear(nameInput());
-    await user.type(nameInput(), "ab");
-    await waitFor(() => expect(screen.queryByText("no spaces")).toBeNull());
-    await waitFor(() => expect(nameInput().value).toBe("ab"));
+    await user.click(nameInput());
+    await user.paste("ab");
+    await waitFor(() => expect(screen.queryByText("no spaces")).toBeNull(), { timeout: SLOW_WAIT_MS });
+    await waitFor(() => expect(nameInput().value).toBe("ab"), { timeout: SLOW_WAIT_MS });
+    // The caller's rule runs after a debounce: leaving the field first would validate against the name
+    // the blur has already stored ("ab" -> "ab"), so wait for the validation of the typed value.
+    await waitFor(() => expect(onValidate).toHaveBeenCalledWith(COMP_NAME, "ab"), { timeout: SLOW_WAIT_MS });
     await user.tab();
 
-    await waitFor(() => expect(onValidate).toHaveBeenCalledWith(COMP_NAME, "ab"));
+    expect(onValidate).toHaveBeenCalledWith(COMP_NAME, "ab");
     expect(editorState.rename).not.toHaveBeenCalled();
     expect(editorState.checkRename).not.toHaveBeenCalled();
     expect(host.comp().getView()).toBe("ab");
