@@ -1078,7 +1078,7 @@ class LcovTest(Base):
                 self.assertLess(len(message), ex.MAX_ECHO + 150)
 
     def test_test_paths(self):
-        for name in ["__tests__/a.ts", "a.test.ts", "a.spec.tsx", "__mocks__/m.ts"]:
+        for name in ["__tests__/a.ts", "a.test.ts", "a.spec.tsx", "__mocks__/m.ts", "a.test.helpers.ts", "a.test.helpers.tsx"]:
             with self.subTest(name=name):
                 target = self.workspace / SRC / name
                 target.parent.mkdir(parents=True, exist_ok=True)
