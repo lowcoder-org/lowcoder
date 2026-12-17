@@ -44,8 +44,4 @@ export default {
   },
   transformIgnorePatterns: [],
   resetMocks: true,
-  // The shared CI runners run the suite about 3.5 times slower than a developer machine (the full run
-  // took 2,852 s there against 786 s locally), and the 5 s default failed 14 tests of 11 suites on timeouts.
-  // A test that really hangs still fails, only later.
-  testTimeout: 30000,
 };
