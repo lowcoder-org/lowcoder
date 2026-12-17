@@ -16,7 +16,7 @@ buildVars.forEach(({ name, defaultValue }) => {
 
 const apiBaseUrl = "http://localhost:8000";
 
-module.exports = {
+const config = {
   mode: 'production',
   entry: "./index.jsx",
   // externals: {
@@ -108,9 +108,6 @@ module.exports = {
       REACT_APP_API_SERVICE_URL: JSON.stringify(apiBaseUrl),
       REACT_APP_BUNDLE_TYPE: JSON.stringify("sdk"),
     }),
-    new webpack.IgnorePlugin({
-      resourceRegExp: /.test.(ts|tsx)$/,
-    }),
     new JSEntryWebpackPlugin({
       path: path.resolve(__dirname, 'bundle'),
       filename: 'bundle.js'
@@ -159,3 +156,10 @@ module.exports = {
     },
   },
 };
+
+// testOnlyFiles.js is an ES module: import() loads it on every Node version the client supports, require() does
+// not before Node 20.19 / 22.12. webpack-cli awaits a Promise config (webpack-cli/lib/webpack-cli.js:1439).
+module.exports = import("../lowcoder/src/dev-utils/testOnlyFiles.js").then(({ testOnlyFilesWebpackPlugin }) => ({
+  ...config,
+  plugins: [...config.plugins, testOnlyFilesWebpackPlugin()],
+}));

@@ -5,6 +5,7 @@ import {
   excludeTestOnlyFiles,
   isTestOnlyFile,
   noTestOnlyModulesPlugin,
+  testOnlyFilesWebpackPlugin,
 } from "./testOnlyFiles";
 
 const SRC = "/r/lowcoder/src";
@@ -87,5 +88,51 @@ describe("noTestOnlyModulesPlugin", () => {
     expect(message.startsWith("Test-only modules reached the production bundle (1):")).toBe(true);
     expect(message).toContain(`a.js: ${SRC}/a.test.tsx`);
     expect(message).not.toContain("core-js");
+  });
+});
+
+describe("testOnlyFilesWebpackPlugin", () => {
+  class WebpackError extends Error {}
+  const install = () => {
+    const taps = {};
+    const hook = (name) => ({ tap: (_plugin, fn) => { taps[name] = fn; } });
+    testOnlyFilesWebpackPlugin().apply({
+      webpack: { WebpackError },
+      hooks: { contextModuleFactory: hook("contextModuleFactory"), thisCompilation: hook("thisCompilation") },
+    });
+    taps.contextModuleFactory({ hooks: { alternativeRequests: hook("alternativeRequests") } });
+    taps.hook = hook;
+    return taps;
+  };
+  const seal = (chunks) => {
+    const taps = install();
+    const errors = [];
+    taps.thisCompilation({ chunks, errors, chunkGraph: { getChunkModulesIterable: (chunk) => chunk.modules }, hooks: { afterSeal: taps.hook("afterSeal") } });
+    taps.afterSeal();
+    return errors;
+  };
+
+  it("drops test-only files from a context module and keeps the other requests in order", () => {
+    const context = `${SRC}/comps`;
+    const kept = [{ context, request: "./comps/tableComp/mockTableComp.tsx" }, { context, request: "./comps/z/last.tsx" }];
+    const requests = [{ context, request: "./comps/a/a.test.helpers.tsx" }, kept[0], { context, request: "./index-test.tsx" }, kept[1]];
+    expect(install().alternativeRequests(requests)).toEqual(kept);
+  });
+
+  it("accepts chunks without test-only modules, including modules without a resource", () => {
+    expect(seal([{ name: "main", id: 1, modules: [{ resource: `${SRC}/a.tsx` }, {}] }])).toEqual([]);
+  });
+
+  it("fails once, naming leaks by chunk name or id, inside concatenated modules, and not in node_modules", () => {
+    const errors = seal([
+      { name: "main", id: 1, modules: [{ modules: [{ resource: `${SRC}/b.tsx` }, { resource: `${SRC}/test/x.test.helpers.ts` }] }] },
+      { id: 7, modules: [{ resource: `${SRC}/comps/index-test.tsx` }, { resource: "/r/node_modules/core-js/modules/es.regexp.test.js" }] },
+    ]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toBeInstanceOf(WebpackError);
+    expect(errors[0].message.startsWith("Test-only modules reached the production bundle (2):")).toBe(true);
+    expect(errors[0].message).toContain(`main: ${SRC}/test/x.test.helpers.ts`);
+    expect(errors[0].message).toContain(`7: ${SRC}/comps/index-test.tsx`);
+    expect(errors[0].message).not.toContain("core-js");
   });
 });
