@@ -8,7 +8,8 @@ import { trans } from "i18n";
 
 jest.mock("copy-to-clipboard");
 
-const COLD_TEST_TIMEOUT_MS = 20000;
+/** Raised from 20 s: these cold renders took longer than that on every attempt on the CPU-starved CI runner. */
+const COLD_TEST_TIMEOUT_MS = 120000;
 
 beforeEach(() => {
   stubElementScrollTo();
