@@ -217,7 +217,8 @@ describe("SegmentedControlComp", () => {
     primeExposing(rendered);
     await user.click(screen.getByText("Beta"));
     expect(exposedOf(rendered).value).toBe("a");
-    expect(document.querySelector(".ant-segmented")).toHaveClass("ant-segmented-disabled");
+    // The disabled flag is an expression evaluated after the first paint: wait for the class.
+    await waitFor(() => expect(document.querySelector(".ant-segmented")).toHaveClass("ant-segmented-disabled"));
   });
 
   it("is invalid when required and its value is not set", async () => {
