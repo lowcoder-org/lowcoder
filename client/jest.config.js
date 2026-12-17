@@ -5,6 +5,10 @@ import { fileURLToPath } from "node:url";
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
 
 export default {
+  // The shared CI runners run the suite about 3.5 times slower than a developer machine (the full run
+  // took 2,852 s there against 786 s locally) and the 5 s default failed 14 tests of 11 suites on timeouts.
+  // testTimeout is a global option: set in a project config it is ignored. A test that hangs still fails.
+  testTimeout: 30000,
   projects: ["<rootDir>/packages/lowcoder", "<rootDir>/packages/lowcoder-core"],
   // Coverage is collected only with --coverage. The globs are matched relative to each project's
   // rootDir. Test files and mocks are left out, as sonar.exclusions leaves them out of the analysis.
