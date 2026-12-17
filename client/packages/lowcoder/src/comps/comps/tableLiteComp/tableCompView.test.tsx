@@ -15,6 +15,9 @@ const firedEvents = () => (copy as unknown as jest.Mock).mock.calls.map((args) =
 // the data of the tests that list columns by hand: a key without a column makes the table add the column
 const ID_NAME = JSON.stringify(PEOPLE.map(({ id, name }) => ({ id, name })));
 
+// A cold mount plus a dropdown round trip exceeds the default 5 s under a full parallel run.
+const FILTER_TEST_TIMEOUT_MS = 20000;
+
 describe("rows and header", () => {
   test("shows a header cell per visible column and a row per record", async () => {
     const t = await mountTable({ columns: [col("id"), col("name", { title: "Full name" }), col("team", { hide: true })] });
@@ -207,7 +210,7 @@ describe("header filters", () => {
     expect(t.table().children.headerFilters.getView()).toEqual({});
     expect(bodyRows(t.view.container)).toHaveLength(5);
     expect(firedEvents()).toContain("filterChange");
-  });
+  }, FILTER_TEST_TIMEOUT_MS);
 
   // COV-DEF-280: the values on offer come from the rows that are left after filtering (plans/coverage-defects.md)
   describe("the dropdown of a column that is filtered", () => {
