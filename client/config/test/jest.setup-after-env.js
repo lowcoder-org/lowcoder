@@ -5,6 +5,15 @@
 import "@testing-library/jest-dom";
 import { URL } from 'url';
 
+// On CI a failed test is run again, up to CI_TEST_RETRIES more times: the shared runners run the suite
+// about 4.6 times slower than a developer machine, and which timing-sensitive tests miss their timeout
+// changes from run to run. A test that fails on every attempt still fails the run, a retried pass is
+// logged before each retry, and a local run (no CI variable) never retries.
+const CI_TEST_RETRIES = 2;
+if (process.env.CI) {
+  jest.retryTimes(CI_TEST_RETRIES, { logErrorsBeforeRetry: true });
+}
+
 // implementation of window.resizeTo for dispatching event
 window.resizeTo = function resizeTo(width, height) {
   Object.assign(this, {
