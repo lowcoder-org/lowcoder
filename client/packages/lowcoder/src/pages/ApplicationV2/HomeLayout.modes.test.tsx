@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom";
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { trans } from "i18n";
 import { AppTypeEnum } from "constants/applicationConstants";
 import { restoreLocalStorageItem } from "test/teardown.test.helpers";
@@ -140,12 +140,18 @@ describe("HomeLayout in the marketplace mode", () => {
     expect(shownNames().sort()).toEqual(["Alpha", "Bravo", "Charlie"]);
 
     await user.click(screen.getByRole("combobox", { name: trans("home.type") }));
-    await screen.findByRole("listbox");
-    expect(Array.from(document.querySelectorAll(".ant-select-item-option-content")).map((node) => (node.textContent ?? "").replace(/^[\w-]+\.svg/, ""))).toEqual([
-      trans("home.all"),
-      trans("home.app"),
-      trans("home.module"),
-    ]);
+    await screen.findByRole("listbox", {}, { timeout: 15000 });
+    // Only the open dropdown, and waited for: another select's list can still be in the page while it closes, and
+    // the opened one is still empty while it opens. Both take long on a loaded CI runner.
+    await waitFor(
+      () =>
+        expect(
+          Array.from(document.querySelectorAll(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content")).map(
+            (node) => (node.textContent ?? "").replace(/^[\w-]+\.svg/, "")
+          )
+        ).toEqual([trans("home.all"), trans("home.app"), trans("home.module")]),
+      { timeout: 15000 }
+    );
     await user.click(screen.getByRole("combobox", { name: trans("home.type") }));
 
     await pick(user, trans("home.type"), trans("home.module"));
