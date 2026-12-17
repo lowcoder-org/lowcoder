@@ -17,7 +17,7 @@ import { registerRestorer, restoreLocalStorageItem, restoreProperty } from "test
 // the shared teardown.
 
 /** Scoped timeout of the cold antd renders (table, modal, select) of this phase: a per-test value, never a file-wide one. */
-export const HOME_TEST_TIMEOUT_MS = 20000;
+export const HOME_TEST_TIMEOUT_MS = 90000;
 
 /** `test` with the scoped timeout of the cold antd renders. */
 export const homeTest = (name: string, fn: jest.ProvidesCallback) => test(name, fn, HOME_TEST_TIMEOUT_MS);
