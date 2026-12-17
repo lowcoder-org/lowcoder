@@ -291,34 +291,4 @@ export const viteConfig: UserConfig = {
   ].filter(Boolean),
 };
 
-const browserCheckConfig: UserConfig = {
-  ...viteConfig,
-  define: {
-    ...viteConfig.define,
-    "process.env.NODE_ENV": JSON.stringify("production"),
-  },
-  build: {
-    ...viteConfig.build,
-    manifest: false,
-    copyPublicDir: true,
-    emptyOutDir: true,
-    rollupOptions: { ...viteConfig.build?.rollupOptions, input: undefined },
-    lib: {
-      formats: ["es"],
-      name: "BrowserCheck",
-      entry: "./src/browser-check.ts",
-      fileName: () => {
-        return browserCheckFileName;
-      },
-    },
-  },
-};
-
-const buildTargets = {
-  main: viteConfig,
-  browserCheck: browserCheckConfig,
-};
-
-const buildTarget = buildTargets[process.env.BUILD_TARGET || "main"];
-
-export default defineConfig(buildTarget || viteConfig);
+export default defineConfig(viteConfig);

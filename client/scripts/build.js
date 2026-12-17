@@ -91,7 +91,9 @@ buildVars.forEach(({ name, defaultValue }) => {
   shell.env[name] = shell.env[name] ?? defaultValue;
 });
 
-shell.exec(`BUILD_TARGET=browserCheck yarn workspace lowcoder build`, { fatal: true });
+// The main build keeps existing files (emptyOutDir: false): start from an empty directory, as the removed
+// browserCheck build (emptyOutDir: true) did.
+shell.rm("-rf", "./packages/lowcoder/build");
 shell.exec(`yarn workspace lowcoder build`, { fatal: true });
 
 if (process.env.REACT_APP_BUNDLE_BUILTIN_PLUGIN) {
