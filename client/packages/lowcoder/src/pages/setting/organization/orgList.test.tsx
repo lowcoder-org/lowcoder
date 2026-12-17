@@ -22,6 +22,9 @@ import {
 import "util/dateTimeUtils";
 import { OrgList } from "./orgList";
 
+/** The test timeout on the CPU-starved CI runner: these cold renders took more than the 20 s of a developer machine on every attempt. */
+const SLOW_RUNNER_TEST_TIMEOUT_MS = 120000;
+
 const MEMBER_ORG_ID = "org-3";
 const ORGS_URL = "/users/myorg?pageNum=1&pageSize=10";
 const ORGS_SEARCH_URL = `${ORGS_URL}&orgName=beta`;
@@ -94,7 +97,7 @@ describe("OrgList listing", () => {
       expect(screen.getAllByRole("row")).toHaveLength(4);
       expect(api.callsTo("get", ORGS_URL)).toHaveLength(1);
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 
   it(
@@ -111,7 +114,7 @@ describe("OrgList listing", () => {
       expect((await rowOf("Beta")).getByRole("button", { name: new RegExp(trans("profile.switchWorkspace")) })).toBeInTheDocument();
       expect((await rowOf("Gamma")).getByRole("button", { name: new RegExp(trans("profile.switchWorkspace")) })).toBeInTheDocument();
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 
   it(
@@ -125,7 +128,7 @@ describe("OrgList listing", () => {
       expect((await rowOf("Beta")).getByRole("button", { name: edit })).toBeInTheDocument();
       expect((await rowOf("Gamma")).queryByRole("button", { name: edit })).toBeNull();
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 
   it(
@@ -138,7 +141,7 @@ describe("OrgList listing", () => {
       await waitFor(() => expect(log).toHaveBeenCalledWith("Error fetching workspaces:", expect.any(Error)));
       expect(screen.queryByRole("row", { name: /Alpha/ })).toBeNull();
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 
   it(
@@ -151,7 +154,7 @@ describe("OrgList listing", () => {
       await waitFor(() => expect(document.querySelector(".ant-spin")).toBeNull());
       expect(screen.queryByText("Alpha")).toBeNull();
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 });
 
@@ -169,7 +172,7 @@ describe("OrgList actions", () => {
       expect(push).toHaveBeenCalledTimes(1);
       expect(push).toHaveBeenCalledWith(`/setting/organization/${MEMBER_ORG_ID}`);
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 
   // COV-DEF-405: the Edit button's click handler does not stop the event, so the row's own click handler also runs and the
@@ -215,7 +218,7 @@ describe("OrgList actions", () => {
       expect(page.actionsOfType(ReduxActionTypes.SWITCH_ORG)).toEqual([{ type: ReduxActionTypes.SWITCH_ORG, payload: { orgId: MEMBER_ORG_ID } }]);
       expect(push).not.toHaveBeenCalled();
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 
   it.each([
@@ -238,7 +241,7 @@ describe("OrgList actions", () => {
         expect(action.payload.orgName).toContain(trans("orgSettings.newOrg").trim());
       }
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 });
 
@@ -259,7 +262,7 @@ describe("OrgList search and paging", () => {
       await waitFor(() => expect(screen.queryByRole("row", { name: /Alpha/ })).toBeNull());
       expect(screen.getByRole("row", { name: /Beta/ })).toBeInTheDocument();
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 
   it(
@@ -281,7 +284,7 @@ describe("OrgList search and paging", () => {
       await waitFor(() => expect(api.callsTo("get", ORGS_PAGE_2_URL)).toHaveLength(1));
       expect(await screen.findByText("Last org")).toBeInTheDocument();
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 
   it(
@@ -293,7 +296,7 @@ describe("OrgList search and paging", () => {
 
       expect(document.querySelector(".ant-pagination")).toBeNull();
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 
   it(
@@ -313,7 +316,7 @@ describe("OrgList search and paging", () => {
 
       await waitFor(() => expect(api.callsTo("get", ORGS_URL)).toHaveLength(2));
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 });
 
@@ -342,7 +345,7 @@ describe("OrgList deleting", () => {
       expect(screen.getByRole("row", { name: /Beta/ }).querySelector("svg[tabindex='-1']")).not.toBeNull();
       expect(screen.getByRole("row", { name: /Gamma/ }).querySelector("svg[tabindex='-1']")).toBeNull();
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 
   it(
@@ -354,7 +357,7 @@ describe("OrgList deleting", () => {
       await screen.findByRole("row", { name: /Alpha/ });
       expect(document.querySelectorAll("svg[tabindex='-1']")).toHaveLength(0);
     },
-    SETTING_TIMEOUT_MS
+    SLOW_RUNNER_TEST_TIMEOUT_MS
   );
 
   it(

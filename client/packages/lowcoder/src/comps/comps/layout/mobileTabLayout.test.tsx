@@ -21,7 +21,8 @@ const FIRST_URL = "https://first.test/page";
 const SECOND_URL = "https://second.test/page";
 const TAB_URL = "https://tab.test/page";
 const CLICK_EVENT = "tab-clicked";
-const PROPERTY_VIEW_TIMEOUT_MS = 20000;
+/** Raised from 20 s: these cold renders took longer than that on every attempt on the CPU-starved CI runner. */
+const PROPERTY_VIEW_TIMEOUT_MS = 120000;
 /** An icon control draws an image or, once its icon set has loaded, an inline svg. */
 const ICON_SELECTOR = "img, svg";
 
