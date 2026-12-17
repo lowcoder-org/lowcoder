@@ -93,7 +93,7 @@ NODE_SERVICE_SOURCE_RES = (
 # The test patterns of `sonar.exclusions` (sonar-project.properties), hard-coded: Sonar does not
 # analyse these files, so they must not supply the line data a report needs.
 LCOV_TEST_PATH_RE = re.compile(
-    r"(?:^|/)(?:__tests__|__mocks__)/|/src/test/|\.(?:test\.(?:ts|tsx|js|cjs|mjs)|spec\.(?:ts|tsx))$"
+    r"(?:^|/)(?:__tests__|__mocks__)/|/src/test/|\.(?:test\.(?:ts|tsx|js|cjs|mjs|helpers\.(?:ts|tsx))|spec\.(?:ts|tsx))$"
 )
 # Lines copied to the canonical copy (the lines the scanner's lcov sensor needs).
 _LCOV_DA_RE = re.compile(r"DA:([0-9]{1,9}),([0-9]{1,9})")
