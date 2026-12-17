@@ -13,10 +13,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
 
       - name: Check version changes
-        uses: EndBug/version-check@v1
+        uses: EndBug/version-check@v3
         id: check
         with:
           diff-search: true
@@ -30,14 +30,14 @@ jobs:
       
       - name: Set up Node.js for NPM
         if: steps.check.outputs.changed == 'true'
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@v7
         with:
           node-version: 26.14.0
           registry-url: https://registry.npmjs.org/
 
       - name: Install dependencies
         if: steps.check.outputs.changed == 'true'
-        uses: borales/actions-yarn@v4.2.0
+        uses: borales/actions-yarn@v6
         with:
           cmd: install
           dir: client/packages/lowcoder-core
