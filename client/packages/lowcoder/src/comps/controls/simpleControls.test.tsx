@@ -365,6 +365,7 @@ describe("CompNameControl", () => {
     await user.clear(nameInput());
     await user.type(nameInput(), "ab");
     await waitFor(() => expect(screen.queryByText("no spaces")).toBeNull());
+    await waitFor(() => expect(nameInput().value).toBe("ab"));
     await user.tab();
 
     await waitFor(() => expect(onValidate).toHaveBeenCalledWith(COMP_NAME, "ab"));
