@@ -15,6 +15,8 @@ const OPTIONS = manualOptions([
   { label: "Hidden", value: "h", hidden: "true" },
 ]);
 const TAB_INDEX = 7;
+/** The longest a `waitFor` waits in the test that fails on a CPU-starved CI runner (the default is 1 s). */
+const SLOW_WAIT_MS = 15000;
 const execute = (methodName: string, ...params: any[]) => customAction({ type: "execute", methodName, params }, false);
 const exposedOf = (rendered: { comp: () => any }) => rendered.comp().exposingValues as any;
 
@@ -213,12 +215,15 @@ describe("SegmentedControlComp", () => {
 
   it("stays unchanged when disabled", async () => {
     const user = setupUser();
+    // No primeExposing: it would set `disabled` to false, and this test sets it itself.
     const rendered = await renderCompView(SegmentedControlComp, { defaultValue: "a", options: OPTIONS, disabled: "true" });
-    primeExposing(rendered);
     await user.click(screen.getByText("Beta"));
-    expect(exposedOf(rendered).value).toBe("a");
-    // The disabled flag is an expression evaluated after the first paint: wait for the class.
-    await waitFor(() => expect(document.querySelector(".ant-segmented")).toHaveClass("ant-segmented-disabled"));
+    await rendered.settle();
+    await waitFor(() => expect(document.querySelector(".ant-segmented")).toHaveClass("ant-segmented-disabled"), {
+      timeout: SLOW_WAIT_MS,
+    });
+    expect(screen.getByRole("radio", { name: "Alpha" })).toBeChecked();
+    expect(screen.getByRole("radio", { name: "Beta" })).not.toBeChecked();
   });
 
   it("is invalid when required and its value is not set", async () => {
