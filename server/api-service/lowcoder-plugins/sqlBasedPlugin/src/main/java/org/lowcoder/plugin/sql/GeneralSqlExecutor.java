@@ -31,6 +31,9 @@ import static org.lowcoder.sdk.util.MustacheHelper.*;
 @Slf4j
 public class GeneralSqlExecutor {
 
+    /** The column of the extra result set the SQL Server driver appends to a statement that asks for generated keys. */
+    static final String GENERATED_KEYS_COLUMN = "GENERATED_KEYS";
+
     private final boolean supportGenerateKeys;
 
     public GeneralSqlExecutor(boolean supportGenerateKeys) {
@@ -72,8 +75,9 @@ public class GeneralSqlExecutor {
         do {
             if (isResultSet) {
                 try (ResultSet resultSet = statement.getResultSet()) {
+                    boolean generatedKeysColumn = isGeneratedKeysColumn(resultSet);
                     List<Map<String, Object>> dataRows = parseDataRows(resultSet);
-                    if (!isGeneratedKeysWithNullValue(dataRows)) {
+                    if (!isGeneratedKeysWithNullValue(dataRows) && !(generatedKeysColumn && dataRows.isEmpty())) {
                         result.add(dataRows);
                     }
                 }
@@ -107,6 +111,9 @@ public class GeneralSqlExecutor {
 
         try (generatedKeys) {
             List<Object> generatedIds = getGeneratedIds(generatedKeys);
+            if (generatedIds.isEmpty() && reportsEmptyGeneratedKeysAsNull()) {
+                generatedIds.add(null);
+            }
             if (!generatedIds.isEmpty()) {
                 result.put("generatedKeys", generatedIds);
             }
@@ -139,13 +146,36 @@ public class GeneralSqlExecutor {
         return false;
     }
 
+    /**
+     * Whether {@code resultSet} has the single column {@value #GENERATED_KEYS_COLUMN} that the SQL Server driver appends as an
+     * extra result set when keys are requested. Driver 10.2.1 filled it with one row holding null, which
+     * {@link #isGeneratedKeysWithNullValue} drops; driver 13.6.2 leaves it empty, which an empty result set of that shape
+     * must be dropped for as well. Limits: a query of the user's own that returns a single column of that name, with no row
+     * or with one row, is dropped too (it already was with one row).
+     */
+    private static boolean isGeneratedKeysColumn(ResultSet resultSet) throws SQLException {
+        ResultSetMetaData metaData = resultSet.getMetaData();
+        return metaData.getColumnCount() == 1 && GENERATED_KEYS_COLUMN.equalsIgnoreCase(metaData.getColumnLabel(1));
+    }
+
+    /**
+     * Whether a generated-keys result set that has no row is reported as a single null key ({@code "generatedKeys": [null]}).
+     * SQL Server driver 10.2.1 answered a statement that created no key (an update, a delete, an insert into a table without
+     * an identity column) with one row holding null, and apps read that answer; driver 13.6.2 answers with no row. The
+     * default is false: no row means no keys. Limits: it applies only when the driver hands back a generated-keys result set,
+     * not when it throws or returns none (then there are no keys, as before).
+     */
+    protected boolean reportsEmptyGeneratedKeysAsNull() {
+        return false;
+    }
+
     private static boolean isGeneratedKeysWithNullValue(List<Map<String, Object>> dataRows) {
         if (dataRows.size() != 1) {
             return false;
         }
         Map<String, Object> map = dataRows.get(0);
         if (map.size() == 1) {
-            return map.containsKey("GENERATED_KEYS");
+            return map.containsKey(GENERATED_KEYS_COLUMN);
         }
         return false;
     }
