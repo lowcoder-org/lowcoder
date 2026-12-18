@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 /**
  * The extra {@code GENERATED_KEYS} result set that the SQL Server driver appends to a statement asking for keys, and the null
@@ -36,6 +37,7 @@ public class GeneralSqlExecutorGeneratedKeysTest {
     static final String INSERT = "insert into " + TABLE + " (v) values ('a')";
     static final String EMPTY_KEYS_SET = "select cast(null as int) as \"GENERATED_KEYS\" where 1 = 0";
     static final String NULL_KEY_SET = "select cast(null as int) as \"GENERATED_KEYS\"";
+    static final String TWO_ROW_KEYS_SET = "select 1 as \"GENERATED_KEYS\" union all select 2";
     static final String EMPTY_OTHER_SET = "select cast(null as int) as OTHER_KEYS where 1 = 0";
     static final String EMPTY_TWO_COLUMN_SET = "select cast(null as int) as \"GENERATED_KEYS\", 1 as other where 1 = 0";
     static final List<Map<String, Object>> THE_ROW = List.of(Map.of("v", "x"));
@@ -138,6 +140,16 @@ public class GeneralSqlExecutorGeneratedKeysTest {
             }
         };
         assertEquals(THE_ROW, answer(keepingLabels, driverLike(connection, NULL_KEY_SET, null), ROW_QUERY));
+    }
+
+    /** Only an empty set or the one-row null set is the driver's own; a set of that column name with real rows is the user's data. */
+    @Test
+    public void anExtraResultSetNamedGeneratedKeysWithSeveralRowsIsKept() {
+        Object data = answer(new GeneralSqlExecutor(), driverLike(connection, TWO_ROW_KEYS_SET, null), ROW_QUERY);
+        List<?> sets = assertInstanceOf(List.class, data);
+        assertEquals(2, sets.size(), "the select and the extra set");
+        assertEquals(THE_ROW, sets.get(0));
+        assertEquals(2, assertInstanceOf(List.class, sets.get(1)).size(), "both rows of the extra set");
     }
 
     @Test
