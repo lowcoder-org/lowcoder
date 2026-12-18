@@ -51,7 +51,7 @@ import static org.lowcoder.plugin.mssql.MssqlContainerSupport.sqlConfig;
 /**
  * Unit MS-4 (task L5-5b): {@code MssqlConnector}, {@code MssqlQueryExecutor}, {@code MssqlStructureParser},
  * {@code MssqlResultParser} and the GUI commands against a real SQL Server 2022 (the image pinned in
- * {@code ContainerImages.MSSQL_2022}, the module's {@code mssql-jdbc 10.2.1.jre11} driver), started once per JVM by
+ * {@code ContainerImages.MSSQL_2022}, the driver of the module's pom), started once per JVM by
  * {@link MssqlContainerSupport}. Heavy-container tag: the default build does not run it (run command in log-L5.md).
  * Each test uses its own tables or schemas in database {@code app}. The self-signed certificate of the image is not
  * trusted, so a pool with usingSsl fails. The driver ignores {@code readOnly}, so a read-only pool rolls every query back
@@ -547,7 +547,9 @@ public class MssqlDatabaseTest {
     /**
      * NEW-9 guard: the driver's own "no keys" exception after an update count (it carries no server error) still means "no
      * keys", prepared and plain, so a batch without a failing statement succeeds. The answer is today's: only the first
-     * count, the second is lost (NEW-50, not fixed here); fixing NEW-50 changes the expected value below.
+     * count, the second is lost (NEW-50, not fixed here); fixing NEW-50 changes the expected value below. Prepared, the
+     * answer also carries the null key that every write without a key carries ({@code MssqlQueryExecutor}); with driver
+     * 10.2.1 this batch answered without it, because the driver threw there where driver 13.6.2 hands out an empty result set.
      */
     @Test
     public void aWriteBatchWithoutAFailingStatementStillSucceedsNEW9() throws Exception {
@@ -556,7 +558,8 @@ public class MssqlDatabaseTest {
                 resetNew9Table(jdbc);
                 Object answer = runNew9(config(USER, PASSWORD, false, false, plain), NEW9_TWO_WRITES, plain);
                 System.out.println("[MssqlDatabaseTest] NEW-9 guard, plain=" + plain + ": two writes -> " + answer);
-                assertEquals(Map.of("affectedRows", 1), answer, "plain=" + plain);
+                Object expected = plain ? Map.of("affectedRows", 1) : Map.of("affectedRows", 1, "generatedKeys", java.util.Arrays.asList((Object) null));
+                assertEquals(expected, answer, "plain=" + plain);
                 assertEquals(List.of(1, 2, 3), column(jdbc, "select id from " + NEW9_TABLE + " order by id", "id"), "plain=" + plain);
             }
         }
