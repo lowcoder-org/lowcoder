@@ -12,6 +12,7 @@ import log from "loglevel";
 import { CACHE_PREFIX } from "util/cacheUtils";
 import { JSONValue } from "util/jsonTypes";
 import { containFields, setFieldsNoTypeCheck, shallowEqual } from "util/objectUtils";
+import { isNodeInvalidatedByReduce, markNodeInvalidatedByReduce } from "./nodeInvalidation";
 import {
   AbstractComp,
   Comp,
@@ -160,15 +161,19 @@ export abstract class MultiBaseComp<
         if (shallowEqual(children, this.children) && containFields(this, extraFields)) {
           return this;
         }
-        return setFieldsNoTypeCheck(
+        // The node does not depend on the evaluated values, so it is kept, unless a child changed its own state
+        // against the evaluation (then the node holds the old state).
+        const nodeInvalidated = this.hasInvalidatedChild(children);
+        const updated = setFieldsNoTypeCheck(
           this,
           {
             children: children,
             [cacheKey]: value,
             ...extraFields,
           },
-          { keepCacheKeys: ["node"] }
+          { keepCacheKeys: nodeInvalidated ? [] : ["node"] }
         );
+        return nodeInvalidated ? markNodeInvalidatedByReduce(updated) : updated;
       }
       case CompActionTypes.CHANGE_VALUE: {
         return this.setChildren(
@@ -208,7 +213,24 @@ export abstract class MultiBaseComp<
     if (shallowEqual(children, this.children)) {
       return this;
     }
-    return setFieldsNoTypeCheck(this, { children: children }, params);
+    const hasInvalidatedChild = this.hasInvalidatedChild(children);
+    // A marked child means the cached node holds a stale state: keep no node, whatever the caller asked to keep.
+    const keepCacheKeys = hasInvalidatedChild
+      ? params?.keepCacheKeys?.filter((key) => key !== "node")
+      : params?.keepCacheKeys;
+    const updated = setFieldsNoTypeCheck(this, { children: children }, { ...params, keepCacheKeys });
+    // A comp that rebuilds the result of `super.reduce` (it adds or removes children after it, for example) must not
+    // lose the mark of that result.
+    return hasInvalidatedChild || isNodeInvalidatedByReduce(this)
+      ? markNodeInvalidatedByReduce(updated)
+      : updated;
+  }
+
+  /** Whether `children` holds a new instance that was marked by `markNodeInvalidatedByReduce`. */
+  private hasInvalidatedChild(children: Record<string, Comp>): boolean {
+    return Object.keys(children).some(
+      (name) => children[name] !== this.children[name] && isNodeInvalidatedByReduce(children[name])
+    );
   }
 
   /**

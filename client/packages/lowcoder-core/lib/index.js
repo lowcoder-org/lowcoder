@@ -3547,6 +3547,31 @@ __decorate([
 ], AbstractComp.prototype, "node", null);
 
 /**
+ * Marks the comps whose cached `node()` no longer matches their state because a reduce of `UPDATE_NODES_V2` changed
+ * that state after the evaluation had read it.
+ *
+ * A reduce of `UPDATE_NODES_V2` normally only stores values the evaluation has just produced, so a comp keeps its cached
+ * node across it. A comp that replaces a child's state during that reduce (applying a changed default value, for
+ * example) makes the node of that child, and so of every ancestor, stale: the next evaluation would still read the old
+ * state. The comp that does this marks the instance it returns. A parent that is built from a marked child is marked
+ * as well and drops its cached node, and whoever drives the evaluation (see `isNodeInvalidatedByReduce`) evaluates
+ * once more.
+ *
+ * The mark belongs to one instance. A `MultiBaseComp` that changes its children (`setChildren`, so `setChild`) starting
+ * from a marked comp stays marked, because a comp that rebuilds the result of `super.reduce` must not lose the mark.
+ * Any other copy of a marked comp is not marked. A parent that is not a `MultiBaseComp` does not pass the mark on, and
+ * one that keeps a comp outside its `children` (a loaded module, for example) has to mark itself.
+ */
+const invalidatedByReduce = new WeakSet();
+function markNodeInvalidatedByReduce(comp) {
+    invalidatedByReduce.add(comp);
+    return comp;
+}
+function isNodeInvalidatedByReduce(comp) {
+    return invalidatedByReduce.has(comp);
+}
+
+/**
  * wrap a dispatch as a child dispatch
  *
  * @param dispatch input dispatch
@@ -3656,11 +3681,15 @@ class MultiBaseComp extends AbstractComp {
                 if (shallowEqual(children, this.children) && containFields(this, extraFields)) {
                     return this;
                 }
-                return setFieldsNoTypeCheck(this, {
+                // The node does not depend on the evaluated values, so it is kept, unless a child changed its own state
+                // against the evaluation (then the node holds the old state).
+                const nodeInvalidated = this.hasInvalidatedChild(children);
+                const updated = setFieldsNoTypeCheck(this, {
                     children: children,
                     [cacheKey]: value,
                     ...extraFields,
-                }, { keepCacheKeys: ["node"] });
+                }, { keepCacheKeys: nodeInvalidated ? [] : ["node"] });
+                return nodeInvalidated ? markNodeInvalidatedByReduce(updated) : updated;
             }
             case CompActionTypes.CHANGE_VALUE: {
                 return this.setChildren(this.parseChildrenFromValue({
@@ -3691,7 +3720,21 @@ class MultiBaseComp extends AbstractComp {
         if (shallowEqual(children, this.children)) {
             return this;
         }
-        return setFieldsNoTypeCheck(this, { children: children }, params);
+        const hasInvalidatedChild = this.hasInvalidatedChild(children);
+        // A marked child means the cached node holds a stale state: keep no node, whatever the caller asked to keep.
+        const keepCacheKeys = hasInvalidatedChild
+            ? params?.keepCacheKeys?.filter((key) => key !== "node")
+            : params?.keepCacheKeys;
+        const updated = setFieldsNoTypeCheck(this, { children: children }, { ...params, keepCacheKeys });
+        // A comp that rebuilds the result of `super.reduce` (it adds or removes children after it, for example) must not
+        // lose the mark of that result.
+        return hasInvalidatedChild || isNodeInvalidatedByReduce(this)
+            ? markNodeInvalidatedByReduce(updated)
+            : updated;
+    }
+    /** Whether `children` holds a new instance that was marked by `markNodeInvalidatedByReduce`. */
+    hasInvalidatedChild(children) {
+        return Object.keys(children).some((name) => children[name] !== this.children[name] && isNodeInvalidatedByReduce(children[name]));
     }
     /**
      * extended interface.
@@ -12087,4 +12130,4 @@ function getI18nObjects(fileData, filterLocales) {
     return getDataByLocale(fileData, "Obj", filterLocales)?.data;
 }
 
-export { AbstractComp, AbstractNode, CachedNode, CodeNode, CompActionTypes, FetchCheckNode, FunctionNode, MultiBaseComp, RecordNode, RelaxedJsonParser, SimpleAbstractComp, SimpleComp, SimpleNode, Translator, ValueAndMsg, WrapContextNodeV2, WrapNode, changeChildAction, changeDependName, changeEditDSLAction, changeValueAction, clearMockWindow, clearStyleEval, customAction, deferAction, deleteCompAction, dependingNodeMapEquals, evalFunc, evalFunctionResult, evalNodeOrMinor, evalPerfUtil, evalScript, evalStyle, executeQueryAction, fromRecord, fromUnevaledValue, fromValue, fromValueWithCache, getDynamicStringSegments, getI18nObjects, getValueByLocale, i18n, isBroadcastAction, isChildAction, isCustomAction, isDynamicSegment, isFetching, isMyCustomAction, mergeExtra, multiChangeAction, nodeIsRecord, onlyEvalAction, relaxedJSONToJSON, renameAction, replaceCompAction, routeByNameAction, transformWrapper, triggerModuleEventAction, unwrapChildAction, updateActionContextAction, updateNodesV2Action, withFunction, wrapActionExtraInfo, wrapChildAction, wrapContext, wrapDispatch };
+export { AbstractComp, AbstractNode, CachedNode, CodeNode, CompActionTypes, FetchCheckNode, FunctionNode, MultiBaseComp, RecordNode, RelaxedJsonParser, SimpleAbstractComp, SimpleComp, SimpleNode, Translator, ValueAndMsg, WrapContextNodeV2, WrapNode, changeChildAction, changeDependName, changeEditDSLAction, changeValueAction, clearMockWindow, clearStyleEval, customAction, deferAction, deleteCompAction, dependingNodeMapEquals, evalFunc, evalFunctionResult, evalNodeOrMinor, evalPerfUtil, evalScript, evalStyle, executeQueryAction, fromRecord, fromUnevaledValue, fromValue, fromValueWithCache, getDynamicStringSegments, getI18nObjects, getValueByLocale, i18n, isBroadcastAction, isChildAction, isCustomAction, isDynamicSegment, isFetching, isMyCustomAction, isNodeInvalidatedByReduce, markNodeInvalidatedByReduce, mergeExtra, multiChangeAction, nodeIsRecord, onlyEvalAction, relaxedJSONToJSON, renameAction, replaceCompAction, routeByNameAction, transformWrapper, triggerModuleEventAction, unwrapChildAction, updateActionContextAction, updateNodesV2Action, withFunction, wrapActionExtraInfo, wrapChildAction, wrapContext, wrapDispatch };
