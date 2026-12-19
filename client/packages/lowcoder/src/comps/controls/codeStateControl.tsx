@@ -27,6 +27,7 @@ import {
   CompActionTypes,
   ConstructorToView,
   evalNodeOrMinor,
+  markNodeInvalidatedByReduce,
   updateNodesV2Action,
 } from "lowcoder-core";
 import { memo } from "util/cacheUtils";
@@ -203,7 +204,8 @@ export function withLinkedDefaultValue<
           retChildren[valueKey] !== children[valueKey] &&
           _.isEqual(retChildren[valueKey].getView().value, replacedByDefault.get(children[valueKey]))
         ) {
-          return (ret as any).setChild(valueKey, children[valueKey]);
+          // `ret` carries the exposed values of the evaluation that was just discarded: evaluate again.
+          return markNodeInvalidatedByReduce((ret as any).setChild(valueKey, children[valueKey]));
         }
         return ret;
       }
@@ -215,7 +217,9 @@ export function withLinkedDefaultValue<
       }
       const linkedValueChild = valueChild.reduce(changeChildAction("value", newValue, false));
       replacedByDefault.set(linkedValueChild, valueChild.getView().value);
-      return (ret as any).setChild(valueKey, linkedValueChild);
+      // The evaluation read the old value state, so the exposed values of `ret` and the cached nodes of this comp and
+      // of its ancestors are stale: mark the result so that the nodes are dropped and the evaluation runs again.
+      return markNodeInvalidatedByReduce((ret as any).setChild(valueKey, linkedValueChild));
     }
   }
 

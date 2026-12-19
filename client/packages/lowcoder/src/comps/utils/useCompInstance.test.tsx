@@ -1,9 +1,10 @@
-import { CompAction, changeValueAction, CompActionTypes } from "lowcoder-core";
+import { CompAction, changeValueAction, CompActionTypes, markNodeInvalidatedByReduce } from "lowcoder-core";
+import * as compUtils from "comps/utils";
 import _ from "lodash";
 import log from "loglevel";
 import { registerRestorer } from "test/teardown.test.helpers";
 import { CALM_DOWN_TIMEOUT, CLEAR_ACTION_QUEUE_TIMEOUT } from "constants/perf";
-import { actionHandlerGenerator, getCompContainer, nestDispatchHandlerGenerator, useCompContainer, useCompInstance } from "./useCompInstance";
+import { actionHandlerGenerator, evalUntilNodesSettle, getCompContainer, MAX_EXTRA_EVALUATIONS, nestDispatchHandlerGenerator, useCompContainer, useCompInstance } from "./useCompInstance";
 import { act, renderHook } from "@testing-library/react";
 import { valueComp } from "comps/generators";
 import { ROOT_VIEW_UPDATE_DEBOUNCE, ROOT_VIEW_UPDATE_MAX_WAIT } from "constants/perf";
@@ -442,5 +443,45 @@ describe("useCompContainer and useCompInstance", () => {
     hook.unmount();
     container.dispatch(changeValueAction(6, false));
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("evalUntilNodesSettle", () => {
+  // the evaluation itself is replaced: only how often it is repeated is under test
+  let evaluate: jest.SpyInstance;
+  beforeEach(() => {
+    evaluate = jest.spyOn(compUtils, "evalAndReduceWithExposing");
+  });
+  afterEach(() => evaluate.mockRestore());
+
+  const plain = () => ({}) as any;
+  const marked = () => markNodeInvalidatedByReduce({}) as any;
+
+  it("evaluates once when the result is not marked", () => {
+    evaluate.mockImplementation(() => plain());
+    evalUntilNodesSettle(plain());
+    expect(evaluate).toHaveBeenCalledTimes(1);
+  });
+
+  it("evaluates the marked result again, from that result, until it is no longer marked", () => {
+    const first = marked();
+    const second = plain();
+    evaluate.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    expect(evalUntilNodesSettle(plain())).toBe(second);
+    expect(evaluate).toHaveBeenCalledTimes(2);
+    expect(evaluate.mock.calls[1][0]).toBe(first);
+  });
+
+  it("stops when an evaluation gives back the same marked object, there is nothing left to apply", () => {
+    const stuck = marked();
+    evaluate.mockReturnValue(stuck);
+    expect(evalUntilNodesSettle(plain())).toBe(stuck);
+    expect(evaluate).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops after the extra evaluations are used up when every result stays marked", () => {
+    evaluate.mockImplementation(() => marked());
+    evalUntilNodesSettle(plain());
+    expect(evaluate).toHaveBeenCalledTimes(1 + MAX_EXTRA_EVALUATIONS);
   });
 });

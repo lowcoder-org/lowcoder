@@ -8,7 +8,7 @@ import {
 } from "constants/perf";
 import { debounce } from "lodash";
 import log from "loglevel";
-import { CompAction, CompActionTypes, CompConstructor } from "lowcoder-core";
+import { CompAction, CompActionTypes, CompConstructor, isNodeInvalidatedByReduce } from "lowcoder-core";
 import { useEffect, useMemo, useState } from "react";
 import { PriorityQueue, Queue } from "typescript-collections";
 import { JSONValue } from "util/jsonTypes";
@@ -177,7 +177,7 @@ export function getCompContainer<T extends CompConstructor>(params: GetContainer
       if (initHandler) {
         comp = await initHandler(comp);
       }
-      this.comp = evalAndReduceWithExposing(comp);
+      this.comp = evalUntilNodesSettle(comp);
       this.initialized = true;
       this.initializing = false;
       return this.comp;
@@ -269,7 +269,7 @@ export function getCompContainer<T extends CompConstructor>(params: GetContainer
         return;
       }
       // 1ms
-      const evaluatedComp = showCost("eval", () => evalAndReduceWithExposing(tmpComp));
+      const evaluatedComp = showCost("eval", () => evalUntilNodesSettle(tmpComp));
       if (evaluatedComp === this.comp) {
         return;
       }
@@ -280,6 +280,27 @@ export function getCompContainer<T extends CompConstructor>(params: GetContainer
   }
 
   return new CompContainer();
+}
+
+/**
+ * The extra evaluations that may follow the first one. Reducing an evaluation result can change a comp's own state
+ * (a changed default value replaces the value, for example) and then marks the comp tree with
+ * `markNodeInvalidatedByReduce`: the values stored by that evaluation were read from the old state. A second evaluation
+ * settles it; the limit only guards against a comp that keeps changing its state.
+ */
+export const MAX_EXTRA_EVALUATIONS = 3;
+
+export function evalUntilNodesSettle<T extends InstanceType<CompConstructor>>(comp: T): T {
+  let evaluated = evalAndReduceWithExposing(comp);
+  for (let i = 0; i < MAX_EXTRA_EVALUATIONS && isNodeInvalidatedByReduce(evaluated); i++) {
+    const next = evalAndReduceWithExposing(evaluated);
+    if (next === evaluated) {
+      // nothing was left to apply: another evaluation would give the same result
+      break;
+    }
+    evaluated = next;
+  }
+  return evaluated;
 }
 
 export type CompContainer = ReturnType<typeof getCompContainer>;
