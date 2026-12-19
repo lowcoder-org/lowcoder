@@ -17,6 +17,7 @@ import { fromValue, Node } from "eval";
 import { CACHE_PREFIX } from "util/cacheUtils";
 import { CompParams } from "./comp";
 import { ExtraNodeType, mergeExtra, MultiBaseComp, wrapDispatch } from "./multiBaseComp";
+import { isNodeInvalidatedByReduce, markNodeInvalidatedByReduce } from "./nodeInvalidation";
 import { SimpleComp } from "./simpleComp";
 
 const DEFAULT_TEXT = "default";
@@ -75,6 +76,45 @@ class ReactiveComp extends SimpleComp<string> {
       return super.reduce(changeValueAction("node-" + action.value, false));
     }
     return super.reduce(action);
+  }
+}
+
+// marks every new instance it returns for a changed value, like a comp that replaces its state during an evaluation
+class MarkingComp extends SimpleComp<string> {
+  protected getDefaultValue() {
+    return "";
+  }
+  getPropertyView() {
+    return null;
+  }
+  override reduce(action: CompAction): this {
+    const next =
+      action.type === CompActionTypes.UPDATE_NODES_V2
+        ? super.reduce(changeValueAction("node-" + action.value, false))
+        : super.reduce(action);
+    return next === this ? next : markNodeInvalidatedByReduce(next);
+  }
+}
+
+class MarkingPairComp extends MultiBaseComp<{ a: MarkingComp; b: TextComp }, PairValue> {
+  parseChildrenFromValue(params: CompParams<PairValue>) {
+    return {
+      a: new MarkingComp({ value: params.value?.a, dispatch: wrapDispatch(params.dispatch, CHILD_A) }),
+      b: new TextComp({ value: params.value?.b, dispatch: wrapDispatch(params.dispatch, CHILD_B) }),
+    };
+  }
+  getView() {
+    return _.mapValues(this.children, (c) => c.getView());
+  }
+  getPropertyView() {
+    return null;
+  }
+}
+
+// lets a test call setChildren with the cache keys a caller may ask to keep
+class RebuildablePairComp extends MarkingPairComp {
+  rebuild(children: Record<string, any>, keepCacheKeys?: string[]) {
+    return this.setChildren(children, { keepCacheKeys });
   }
 }
 
@@ -487,6 +527,72 @@ describe("MultiBaseComp.reduce", () => {
       const comp = new ExtraPairComp({});
       const withExtra = comp.reduce(updateNodesV2Action({ extra: "e1" }));
       expect(withExtra.reduce(updateNodesV2Action({ extra: "e1" }))).toBe(withExtra);
+    });
+  });
+
+  describe("nodes invalidated by a reduce", () => {
+    it("marks one instance only: a copy of a marked comp is not marked", () => {
+      const comp = new TextComp({ value: "A" });
+      const marked = markNodeInvalidatedByReduce(comp.reduce(changeValueAction("B", false)));
+      expect(isNodeInvalidatedByReduce(marked)).toBe(true);
+      expect(isNodeInvalidatedByReduce(comp)).toBe(false);
+      expect(isNodeInvalidatedByReduce(marked.reduce(changeValueAction("C", false)))).toBe(false);
+    });
+
+    it("an UPDATE_NODES_V2 that replaces a marked child drops the node of the parent and marks it", () => {
+      const comp = new MarkingPairComp({ value: { a: "A", b: "B" } });
+      const node = comp.node();
+      const next = comp.reduce(updateNodesV2Action({ a: "x" }));
+      expect(next.getView()).toEqual({ a: "node-x", b: "B" });
+      expect(isNodeInvalidatedByReduce(next)).toBe(true);
+      expect(next.node()).not.toBe(node);
+    });
+
+    it("a child that is changed by another action marks the parent through setChildren as well", () => {
+      const comp = new MarkingPairComp({ value: { a: "A", b: "B" } });
+      const changed = comp.reduce(wrapChildAction(CHILD_A, changeValueAction("x", false)));
+      expect(isNodeInvalidatedByReduce(changed)).toBe(true);
+    });
+
+    it("does not mark the parent for a child that is changed without a mark", () => {
+      const comp = new MarkingPairComp({ value: { a: "A", b: "B" } });
+      const changed = comp.reduce(wrapChildAction(CHILD_B, changeValueAction("x", false)));
+      expect(changed).not.toBe(comp);
+      expect(isNodeInvalidatedByReduce(changed)).toBe(false);
+    });
+
+    it("a parent that is rebuilt from a marked parent stays marked, so a wrapper cannot lose the mark", () => {
+      const comp = new MarkingPairComp({ value: { a: "A", b: "B" } });
+      const marked = comp.reduce(wrapChildAction(CHILD_A, changeValueAction("x", false)));
+      expect(isNodeInvalidatedByReduce(marked)).toBe(true);
+      // only b changes, a keeps the instance of the earlier reduce
+      const later = marked.reduce(wrapChildAction(CHILD_B, changeValueAction("y", false)));
+      expect(later.children.a).toBe(marked.children.a);
+      expect(isNodeInvalidatedByReduce(later)).toBe(true);
+    });
+
+    it("a copy that is not made by changing the children is not marked", () => {
+      const comp = new MarkingPairComp({ value: { a: "A", b: "B" } });
+      const marked = comp.reduce(wrapChildAction(CHILD_A, changeValueAction("x", false)));
+      expect(isNodeInvalidatedByReduce(marked.changeDispatch(jest.fn()))).toBe(false);
+    });
+
+    it("setChildren keeps no node for a changed marked child, even when the caller asks to keep it", () => {
+      const comp = new RebuildablePairComp({ value: { a: "A", b: "B" } });
+      const node = comp.node();
+      const markedChild = markNodeInvalidatedByReduce(comp.children.a.reduce(changeValueAction("x", false)));
+      const rebuilt = comp.rebuild({ ...comp.children, a: markedChild }, ["node"]);
+      expect(isNodeInvalidatedByReduce(rebuilt)).toBe(true);
+      expect(rebuilt.node()).not.toBe(node);
+    });
+
+    it("setChildren keeps the node the caller asks to keep when no changed child is marked", () => {
+      const comp = new RebuildablePairComp({ value: { a: "A", b: "B" } });
+      const node = comp.node();
+      const plainChild = comp.children.b.reduce(changeValueAction("x", false));
+      const rebuilt = comp.rebuild({ ...comp.children, b: plainChild }, ["node"]);
+      expect(isNodeInvalidatedByReduce(rebuilt)).toBe(false);
+      expect(rebuilt.node()).toBe(node);
     });
   });
 
