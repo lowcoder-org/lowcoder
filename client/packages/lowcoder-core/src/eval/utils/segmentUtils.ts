@@ -1,7 +1,13 @@
-const DYNAMIC_SEGMENT_REGEX = /{{([\s\S]*?)}}/;
+const DYNAMIC_SEGMENT_OPEN = "{{";
+const DYNAMIC_SEGMENT_CLOSE = "}}";
 
+/**
+ * True when the segment holds a `{{` followed later by a `}}`. A linear scan, because the lazy regex
+ * `/{{([\s\S]*?)}}/` backtracks quadratically on input made of many `{{` openings without a closing.
+ */
 export function isDynamicSegment(segment: string): boolean {
-  return DYNAMIC_SEGMENT_REGEX.test(segment);
+  const open = segment.indexOf(DYNAMIC_SEGMENT_OPEN);
+  return open >= 0 && segment.indexOf(DYNAMIC_SEGMENT_CLOSE, open + DYNAMIC_SEGMENT_OPEN.length) >= 0;
 }
 
 export function getDynamicStringSegments(input: string): string[] {

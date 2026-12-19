@@ -8,6 +8,22 @@ describe("isDynmicSegment", () => {
 
   it("illegal dynamic string should not return true from isDynamicSegment", () => {
     expect(isDynamicSegment("{{")).toBe(false);
+    expect(isDynamicSegment("{{}")).toBe(false);
+    expect(isDynamicSegment("}}{{")).toBe(false);
+    expect(isDynamicSegment("plain")).toBe(false);
+  });
+
+  it("a closing that overlaps the opening does not count, one after it does", () => {
+    expect(isDynamicSegment("{{}}")).toBe(true);
+    expect(isDynamicSegment("a{{b}}c")).toBe(true);
+    expect(isDynamicSegment("}}a{{b}}")).toBe(true);
+    expect(isDynamicSegment("{{{}}")).toBe(true);
+  });
+
+  it("many unclosed openings are answered without backtracking", () => {
+    const start = Date.now();
+    expect(isDynamicSegment("{{{{a".repeat(20000))).toBe(false);
+    expect(Date.now() - start).toBeLessThan(500);
   });
 });
 
