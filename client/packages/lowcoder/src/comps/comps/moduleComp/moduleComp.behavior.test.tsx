@@ -189,6 +189,42 @@ describe("a module instance after its definition has loaded", () => {
   });
 });
 
+/** A module whose input `dependent` takes its default from the input `driver`, and an output that shows `dependent`. */
+const DRIVEN_VALUE = "driven";
+const dependentDefaultDefinition = () =>
+  moduleDefinition({
+    methods: [
+      { name: "drive", action: { compType: "executeComp", comp: { name: "driver", methodName: "setValue", params: [{ compType: "string", comp: DRIVEN_VALUE, name: "value" }] } } },
+    ],
+    io: { inputs: [], outputs: [{ name: "shown", description: "", value: "{{dependent.value}}" }] },
+    container: {
+      items: {
+        d1: { compType: "input", comp: { value: "" }, name: "driver" },
+        d2: { compType: "input", comp: { defaultValue: "{{driver.value}}" }, name: "dependent" },
+      },
+      layout: { d1: { i: "d1", x: 0, y: 0, w: 6, h: 5 }, d2: { i: "d2", x: 0, y: 5, w: 6, h: 5 } },
+    },
+  });
+
+describe("a module whose input takes its default from another input", () => {
+  it("shows the replaced value through the outputs the host stores, not the value from before the default changed", async () => {
+    const { instance, load } = await openHost({}, dependentDefaultDefinition());
+    await load();
+    expect(instance().exposingValues.shown).toBe("");
+
+    const drive = instance().getModuleMethodConfigInfo().find((info: any) => info.method.name === "drive");
+    await drive.execute(instance(), []);
+
+    // `dependent` replaced its value in the reduce that applied the evaluation of the module: the host must evaluate again
+    await waitFor(() => expect(instance().exposingValues.shown).toBe(DRIVEN_VALUE));
+    const inner = Object.values(instance().moduleRootComp.children.ui.getAllCompItems()).find(
+      (item: any) => item.children.name.getView() === "dependent"
+    ) as any;
+    expect(inner.children.comp.children.value.getView().value).toBe(DRIVEN_VALUE);
+    expect(inner.children.comp.exposingValues.value).toBe(DRIVEN_VALUE);
+  });
+});
+
 describe("a module instance property view", () => {
   beforeEach(() => {
     mountGlobalInstances();

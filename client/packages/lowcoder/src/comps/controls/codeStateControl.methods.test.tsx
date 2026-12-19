@@ -1,6 +1,6 @@
 import { MultiCompBuilder } from "comps/generators";
 import { evalAndReduce } from "comps/utils";
-import { changeChildAction, CompAction, fromValue, updateNodesV2Action, wrapChildAction } from "lowcoder-core";
+import { changeChildAction, CompAction, fromValue, isNodeInvalidatedByReduce, updateNodesV2Action, wrapChildAction } from "lowcoder-core";
 import { wrapWithPromiseHandling } from "util/promiseUtils";
 import {
   arrayNumberExposingStateControl,
@@ -281,6 +281,47 @@ describe("withLinkedDefaultValue", () => {
     const { applied, staleEvaluation } = staleScenario();
     expect(valueOf(applied)).toBe(4);
     expect(valueOf(applied.reduce(updateNodesV2Action(staleEvaluation)))).toBe(4);
+  });
+
+  it("marks the comp that applied a changed default, so the stored values and the nodes are refreshed", () => {
+    const { applied } = staleScenario();
+    expect(isNodeInvalidatedByReduce(applied)).toBe(true);
+  });
+
+  it("marks the comp that discarded a stale evaluation: it keeps the exposed values of that evaluation", () => {
+    const { applied, staleEvaluation } = staleScenario();
+    expect(isNodeInvalidatedByReduce(applied.reduce(updateNodesV2Action(staleEvaluation)))).toBe(true);
+  });
+
+  it("a stale evaluation delivered through a parent marks the parent, and the evaluation after it stores the kept value", () => {
+    const Linked = build();
+    const Parent = new MultiCompBuilder({ field: Linked }, (props) => props.field)
+      .setPropertyViewFn(() => <></>)
+      .build() as any;
+    const fieldAction = (action: CompAction) => wrapChildAction("field", action);
+    let parent = evalAndReduce(
+      new Parent({ field: { defaultValue: { defaultValue: "3", value: 0 }, value: "" } })
+    );
+    parent = evalAndReduce(parent.reduce(fieldAction(wrapChildAction("value", changeChildAction("value", 9, false)))));
+    parent = parent.reduce(fieldAction(setDefaultAction("4")));
+    const staleEvaluation = parent.node().evaluate();
+    const applied = parent.reduce(updateNodesV2Action(parent.node().evaluate()));
+    expect(valueOf(applied.children.field)).toBe(4);
+
+    // the stale evaluation would put the old value back: it is discarded, but its exposed values stay in the result
+    const afterStale = applied.reduce(updateNodesV2Action(staleEvaluation));
+    expect(valueOf(afterStale.children.field)).toBe(4);
+    // the node is the one of the kept value, but the stored values are those of the stale evaluation: the mark asks the
+    // container for another evaluation
+    expect(isNodeInvalidatedByReduce(afterStale)).toBe(true);
+
+    // the evaluation that follows still reads the kept value
+    expect(valueOf(evalAndReduce(afterStale).children.field)).toBe(4);
+  });
+
+  it("does not mark the comp for an evaluation that has nothing to apply", () => {
+    const comp = create(build(), "3");
+    expect(isNodeInvalidatedByReduce(comp.reduce(updateNodesV2Action(comp.node().evaluate())))).toBe(false);
   });
 
   it("changeDispatch carries the replaced-value record over to the copy", () => {
