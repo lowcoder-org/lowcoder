@@ -59,12 +59,23 @@ public class MssqlQueryExecutor extends SqlBasedQueryExecutor {
              * A {@link SQLServerException} with a server error reports an error the server raised for the batch (NEW-9); the
              * driver's own "no keys" exception (for example after a statement that was not the last of the batch) carries none
              * and still means "no keys". Limits: only the top-level exception is classified, not a cause or
-             * {@code getNextException()}; the rule rests on what mssql-jdbc 10.2.1 was observed to do, not on a driver contract,
-             * so a driver upgrade needs the NEW-9 tests of {@code MssqlDatabaseTest} re-run.
+             * {@code getNextException()}; the rule rests on what mssql-jdbc 10.2.1 and 13.6.2 were observed to do, not on a
+             * driver contract, so a driver upgrade needs the NEW-9 tests of {@code MssqlDatabaseTest} re-run.
              */
             @Override
             protected boolean isQueryFailure(SQLException e) {
                 return e instanceof SQLServerException serverException && serverException.getSQLServerError() != null;
+            }
+
+            /**
+             * Driver 10.2.1 answered an update, a delete or an insert into a table without an identity column with a
+             * generated-keys row holding null, so such a query answered {@code generatedKeys: [null]}; driver 13.6.2 answers
+             * with no row, and this keeps the answer of 10.2.1. The tests of {@code MssqlDatabaseTest} pin both answers
+             * against the driver in the module's pom.
+             */
+            @Override
+            protected boolean reportsEmptyGeneratedKeysAsNull() {
+                return true;
             }
         });
     }

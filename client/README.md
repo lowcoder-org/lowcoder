@@ -53,7 +53,7 @@ during Cloudflare's immutable install.
 
 The Comps and SDK workflows publish newer package versions from `dev` using
 [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) with GitHub
-OIDC. They use Node.js 22, the repository's Yarn, npm 11.21.0 for publication,
+OIDC. They use Node.js 26.14.0, the repository's Yarn, npm 11.21.0 for publication,
 and `id-token: write`. Neither workflow uses `LOWCODERNPMBOT` or
 `NODE_AUTH_TOKEN`. npm automatically attaches provenance for these public
 packages. Their `repository` metadata identifies this repository and workspace.

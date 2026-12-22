@@ -33,17 +33,17 @@
         <dependency>
             <groupId>com.google.oauth-client</groupId>
             <artifactId>google-oauth-client-jetty</artifactId>
-            <version>1.39.0</version>
+            <version>1.40.0</version>
         </dependency>
         <dependency>
             <groupId>com.google.auth</groupId>
             <artifactId>google-auth-library-oauth2-http</artifactId>
-            <version>1.58.0</version>
+            <version>1.60.0</version>
         </dependency>
         <dependency>
             <groupId>com.google.apis</groupId>
             <artifactId>google-api-services-sheets</artifactId>
-            <version>v4-rev20230526-2.0.0</version>
+            <version>v4-rev20261202-2.9.4</version>
         </dependency>
 
         <!-- Test dependencies -->

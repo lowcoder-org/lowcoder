@@ -12,6 +12,7 @@ import dynamicImport from 'vite-plugin-dynamic-import';
 import { ensureLastSlash } from "./src/dev-utils/util";
 import { buildVars } from "./src/dev-utils/buildVars";
 import { globalDepPlugin } from "./src/dev-utils/globalDepPlguin";
+import { excludeTestOnlyFiles, noTestOnlyModulesPlugin } from "./src/dev-utils/testOnlyFiles";
 import { terser } from 'rollup-plugin-terser';
 // import { nodePolyfills } from 'vite-plugin-node-polyfills'
 
@@ -282,39 +283,12 @@ export const viteConfig: UserConfig = {
       ],
     }),
     isVisualizerEnabled && visualizer(),
-    dynamicImport(),
+    // Variable imports such as import(`../../${compPath}.tsx`) expand to a glob over src/comps/**, which also
+    // matches test files: drop them from the expansion, and fail the build if a test module still gets in.
+    dynamicImport({ onFiles: (files, importer) => excludeTestOnlyFiles(files, importer) }),
+    noTestOnlyModulesPlugin(),
     ({ include: ['process'] }),
   ].filter(Boolean),
 };
 
-const browserCheckConfig: UserConfig = {
-  ...viteConfig,
-  define: {
-    ...viteConfig.define,
-    "process.env.NODE_ENV": JSON.stringify("production"),
-  },
-  build: {
-    ...viteConfig.build,
-    manifest: false,
-    copyPublicDir: true,
-    emptyOutDir: true,
-    rollupOptions: { ...viteConfig.build?.rollupOptions, input: undefined },
-    lib: {
-      formats: ["es"],
-      name: "BrowserCheck",
-      entry: "./src/browser-check.ts",
-      fileName: () => {
-        return browserCheckFileName;
-      },
-    },
-  },
-};
-
-const buildTargets = {
-  main: viteConfig,
-  browserCheck: browserCheckConfig,
-};
-
-const buildTarget = buildTargets[process.env.BUILD_TARGET || "main"];
-
-export default defineConfig(buildTarget || viteConfig);
+export default defineConfig(viteConfig);

@@ -27,6 +27,7 @@ import {
   CompActionTypes,
   ConstructorToView,
   evalNodeOrMinor,
+  markNodeInvalidatedByReduce,
   updateNodesV2Action,
 } from "lowcoder-core";
 import { memo } from "util/cacheUtils";
@@ -171,21 +172,54 @@ export function withLinkedDefaultValue<
   valueKey: string,
   transformDefaultValue?: (defaultValue: any, comp: any) => any
 ): TCtor {
+  // The value child that applying the default produced -> the value it replaced. Limits: a component that is copied for
+  // another row context (a list view) is a new instance, so its entry is carried over by changeDispatch below; and an
+  // evaluation that legitimately yields exactly the replaced value right after the default was applied is taken for a
+  // stale one.
+  const replacedByDefault = new WeakMap<object, unknown>();
+
   class LinkedDefaultValueComp extends (Base as any) {
-    reduce(action: CompAction): this {
-      const ret = super.reduce(action) as this;
-      if (
-        action.type === CompActionTypes.UPDATE_NODES_V2 &&
-        (ret.children as any)[defaultValueKey] !== (this.children as any)[defaultValueKey]
-      ) {
-        const defaultValue = (ret.children as any)[defaultValueKey].getView().value;
-        const valueChild = (ret.children as any)[valueKey];
-        const newValue = transformDefaultValue ? transformDefaultValue(defaultValue, ret) : defaultValue;
-        if (!_.isEqual(newValue, valueChild.getView().value)) {
-          return (ret as any).setChild(valueKey, valueChild.reduce(changeChildAction("value", newValue, false)));
-        }
+    changeDispatch(dispatch: any): this {
+      const ret = super.changeDispatch(dispatch) as this;
+      const before = (this.children as any)[valueKey];
+      if (replacedByDefault.has(before)) {
+        replacedByDefault.set((ret.children as any)[valueKey], replacedByDefault.get(before));
       }
       return ret;
+    }
+
+    reduce(action: CompAction): this {
+      const ret = super.reduce(action) as this;
+      if (action.type !== CompActionTypes.UPDATE_NODES_V2) {
+        return ret;
+      }
+      const children = this.children as any;
+      const retChildren = ret.children as any;
+      if (retChildren[defaultValueKey] === children[defaultValueKey]) {
+        // An evaluation result that was computed before the default was applied (a query result arriving later, for
+        // example) carries the old value state and would put it back. The state only changes through actions, so the
+        // current one stays: the next evaluation is computed from it.
+        if (
+          replacedByDefault.has(children[valueKey]) &&
+          retChildren[valueKey] !== children[valueKey] &&
+          _.isEqual(retChildren[valueKey].getView().value, replacedByDefault.get(children[valueKey]))
+        ) {
+          // `ret` carries the exposed values of the evaluation that was just discarded: evaluate again.
+          return markNodeInvalidatedByReduce((ret as any).setChild(valueKey, children[valueKey]));
+        }
+        return ret;
+      }
+      const defaultValue = retChildren[defaultValueKey].getView().value;
+      const valueChild = retChildren[valueKey];
+      const newValue = transformDefaultValue ? transformDefaultValue(defaultValue, ret) : defaultValue;
+      if (_.isEqual(newValue, valueChild.getView().value)) {
+        return ret;
+      }
+      const linkedValueChild = valueChild.reduce(changeChildAction("value", newValue, false));
+      replacedByDefault.set(linkedValueChild, valueChild.getView().value);
+      // The evaluation read the old value state, so the exposed values of `ret` and the cached nodes of this comp and
+      // of its ancestors are stale: mark the result so that the nodes are dropped and the evaluation runs again.
+      return markNodeInvalidatedByReduce((ret as any).setChild(valueKey, linkedValueChild));
     }
   }
 

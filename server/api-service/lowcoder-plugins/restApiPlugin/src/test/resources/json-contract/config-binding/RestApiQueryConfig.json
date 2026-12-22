@@ -70,7 +70,7 @@
       "class" : "org.lowcoder.plugin.restapi.model.RestApiQueryConfig",
       "fields" : {
         "@class" : "org.lowcoder.plugin.restapi.model.RestApiQueryConfig",
-        "httpMethod" : "get",
+        "httpMethod" : "GET",
         "disableEncodingParams" : false,
         "body" : null,
         "path" : "/a",

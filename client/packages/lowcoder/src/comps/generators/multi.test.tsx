@@ -7,7 +7,8 @@ import {
 } from "lowcoder-core";
 import { valueComp, withDefault } from ".";
 import { Comp } from "lowcoder-core";
-import { MultiCompBuilder } from "./multi";
+import { render } from "@testing-library/react";
+import { childrenToProps, MultiCompBuilder, PropertyView, simpleMultiComp } from "./multi";
 import { StringControl } from "comps/controls/codeControl";
 import { evalAndReduce } from "comps/utils";
 import { fromRecord, fromValue } from "lowcoder-core";
@@ -207,5 +208,69 @@ test("removeDefault", () => {
     v1: "{{a.b}}",
     v2: true,
     v3: true,
+  });
+});
+
+describe("multi: builder defaults", () => {
+  it("a comp without a property view function has nothing to show in the panel", () => {
+    const NoPanel = new MultiCompBuilder({ v1: valueComp<string>("abc") }, (props) => props.v1).build();
+    const { container } = render(<>{new NoPanel({}).getPropertyView()}</>);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("the property view function gets the children and the dispatch of the comp", () => {
+    const seen: unknown[] = [];
+    const dispatch = jest.fn();
+    const WithPanel = new MultiCompBuilder({ v1: valueComp<string>("abc") }, (props) => props.v1)
+      .setPropertyViewFn((children, dispatchOfComp) => {
+        seen.push(children, dispatchOfComp);
+        return <span>panel</span>;
+      })
+      .build();
+    const comp = new WithPanel({ dispatch });
+
+    render(<>{comp.getPropertyView()}</>);
+
+    expect(seen[0]).toBe(comp.children);
+    expect(seen[1]).toBe(comp.dispatch);
+  });
+
+  it("PropertyView renders nothing without a function and what the function returns with one", () => {
+    const { container, rerender } = render(<PropertyView comp={{ children: {}, dispatch: jest.fn() }} propertyViewFn={undefined} />);
+    expect(container).toBeEmptyDOMElement();
+    rerender(<PropertyView comp={{ children: { x: 1 }, dispatch: jest.fn() }} propertyViewFn={(children: any) => <b>{children.x}</b>} />);
+    expect(container).toHaveTextContent("1");
+  });
+
+  it("the view function gets the views of the children and the dispatch", () => {
+    const dispatch = jest.fn();
+    const View = new MultiCompBuilder({ v1: valueComp<string>("abc") }, (props, dispatchOfComp) => ({ props, dispatchOfComp })).build();
+    const view = new View({ value: { v1: "x" }, dispatch }).getView();
+    expect(view.props).toEqual({ v1: "x" });
+    expect(view.dispatchOfComp).toBeDefined();
+  });
+
+  it("childrenToProps maps each child to its view", () => {
+    const comp = new TestComp({ value: { v1: "x" } });
+    expect(childrenToProps(comp.children)).toEqual({ v1: "x" });
+  });
+
+  it("a simple multi comp has no view and an empty property view, but keeps its children", () => {
+    const Simple = simpleMultiComp({ v1: valueComp<string>("abc") });
+    const comp = new Simple({ value: { v1: "kept" } });
+    expect(comp.getView()).toBeNull();
+    expect(comp.children.v1.getView()).toBe("kept");
+    const { container } = render(<>{comp.getPropertyView()}</>);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("builds children without a value from their defaults, and a child only gets a value that the data has", () => {
+    const Two = new MultiCompBuilder({ v1: valueComp<string>("one"), v2: valueComp<string>("two") }, (props) => props).build();
+    const comp = new Two({ value: { v1: "given" } as any });
+    expect(comp.getView()).toEqual({ v1: "given", v2: "two" });
+  });
+
+  it("builds a comp that has no dispatch", () => {
+    expect(() => new TestComp({ value: { v1: "x" } }).changeChildAction("v1", "y")).not.toThrow();
   });
 });

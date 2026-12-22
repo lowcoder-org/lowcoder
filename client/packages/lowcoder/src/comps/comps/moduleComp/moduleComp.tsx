@@ -12,6 +12,8 @@ import {
   WrapNode,
   CompParams,
   DispatchType,
+  isNodeInvalidatedByReduce,
+  markNodeInvalidatedByReduce,
 } from "lowcoder-core";
 import { RootComp } from "comps/comps/rootComp";
 import { AutoHeightControl } from "comps/controls/autoHeightControl";
@@ -467,6 +469,10 @@ class ModuleTmpComp extends ModuleCompBase {
         comp = setFieldsNoTypeCheck(comp, {
           moduleRootComp: nextModuleRootComp,
         });
+        // The module's root is not one of the children, so the mark of the reduced root is passed on here.
+        if (nextModuleRootComp && isNodeInvalidatedByReduce(nextModuleRootComp)) {
+          markNodeInvalidatedByReduce(comp);
+        }
       }
       return comp;
     }
