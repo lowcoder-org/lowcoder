@@ -1,3 +1,4 @@
+import { StrictMode } from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { createMemoryHistory, MemoryHistory } from "history";
 import { Route, Router } from "react-router-dom";
@@ -34,16 +35,19 @@ const restQuery = (extra: Record<string, unknown> = {}) => ({
 });
 
 /** A query's view, as the app mounts it (a router that gives the page id), over a query in a real container. */
-async function mountView(value: Record<string, unknown>) {
+async function mountView(value: Record<string, unknown>, options: { strict?: boolean } = {}) {
   withGlobalSettings({ applicationId: "app-1" });
   const api = stubApi({ post: { [EXECUTE_URL]: SERVER_ANSWER } });
   const mounted = await mountComp(QueryComp, value as any);
   const history: MemoryHistory = createMemoryHistory({ initialEntries: [`/${FIRST_PAGE}`] });
-  const element = () => (
-    <Router history={history}>
-      <Route path="/:appPageId">{mounted.comp().getView()}</Route>
-    </Router>
-  );
+  const element = () => {
+    const router = (
+      <Router history={history}>
+        <Route path="/:appPageId">{mounted.comp().getView()}</Route>
+      </Router>
+    );
+    return options.strict ? <StrictMode>{router}</StrictMode> : router;
+  };
   const view = render(element());
   return {
     mounted,
@@ -51,6 +55,8 @@ async function mountView(value: Record<string, unknown>) {
     view,
     /** Renders the newest instance of the query again, as the app does after a change. */
     refresh: () => view.rerender(element()),
+    /** Mounts the view again after it was unmounted. */
+    remount: () => render(element()),
     runs: () => api.callsTo("post", EXECUTE_URL).length,
     /** Moves the timers and applies what the view deferred. */
     elapse: async (ms: number) => {
@@ -85,6 +91,42 @@ describe("a query that runs when the page loads", () => {
     expect(query.runs()).toBe(1);
   });
 
+  test.each(["automatic", "onPageLoad"])("a %s query does not run once its view is unmounted", async (triggerType) => {
+    const query = await mountView(restQuery({ triggerType }));
+
+    await query.elapse(PAGE_LOAD_QUERY_DELAY_MS - 1);
+    query.view.unmount();
+    await query.elapse(PAGE_LOAD_QUERY_DELAY_MS * 5);
+
+    console.log(LOG, triggerType, "runs after the unmount", query.runs());
+    expect(query.runs()).toBe(0);
+  });
+
+  test("a view that is unmounted and mounted again within the delay runs the query once, a full delay after the second mount", async () => {
+    const query = await mountView(restQuery());
+
+    await query.elapse(PAGE_LOAD_QUERY_DELAY_MS - 1);
+    query.view.unmount();
+    query.remount();
+    await query.elapse(PAGE_LOAD_QUERY_DELAY_MS - 1);
+    console.log(LOG, "runs before the second delay has passed", query.runs());
+    expect(query.runs()).toBe(0);
+    await query.elapse(1);
+    expect(query.runs()).toBe(1);
+
+    await query.elapse(PAGE_LOAD_QUERY_DELAY_MS * 5);
+    expect(query.runs()).toBe(1);
+  });
+
+  test("under StrictMode, which mounts every effect twice, the query runs once", async () => {
+    const query = await mountView(restQuery(), { strict: true });
+
+    await query.elapse(PAGE_LOAD_QUERY_DELAY_MS * 5);
+
+    console.log(LOG, "runs under StrictMode", query.runs());
+    expect(query.runs()).toBe(1);
+  });
+
   test("a query that was just created does not run", async () => {
     const query = await mountView(restQuery({ isNewCreate: true }));
 
@@ -111,6 +153,17 @@ describe("a query that runs after a timeout", () => {
     await query.elapse(1);
 
     expect(query.runs()).toBe(1);
+  });
+
+  test("does not start once its view is unmounted", async () => {
+    const query = await mountView(restQuery({ triggerType: "onTimeout", delayTime: String(TIMEOUT_TRIGGER_MS) }));
+
+    await query.elapse(TIMEOUT_TRIGGER_MS - 1);
+    query.view.unmount();
+    await query.elapse(TIMEOUT_TRIGGER_MS * 2);
+
+    console.log(LOG, "onTimeout runs after the unmount", query.runs());
+    expect(query.runs()).toBe(0);
   });
 });
 
