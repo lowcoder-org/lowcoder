@@ -112,4 +112,19 @@ describe("a query that runs on page load", () => {
     },
     LONG_TEST_TIMEOUT_MS
   );
+
+  test("with ready dependencies does not run when the view is unmounted before the page-load delay", async () => {
+    const host = await openHost([pageLoadQuery("depq", PLAIN_SCRIPT)]);
+    const views = host.mountQueryViews();
+    expect(host.stateOf("depq").isDepReady).toBe(true);
+
+    await wait(UNMOUNT_AFTER_MS);
+    views.unmount();
+    await wait(PAGE_LOAD_SETTLE_MS);
+    // a run that is only queued counts too: clear the container's action queue before looking
+    await act(async () => host.container.dispatch());
+
+    console.log("[pageLoad] after the unmount and the page-load delay:", JSON.stringify(host.stateOf("depq")));
+    expect(host.stateOf("depq").lastQueryStartTime).toBe(NOT_RUN);
+  });
 });

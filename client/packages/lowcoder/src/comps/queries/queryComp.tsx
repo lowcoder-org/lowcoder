@@ -353,6 +353,15 @@ function QueryView(props: QueryViewProps) {
 
   useEffect(() => {
     let waitTimer: ReturnType<typeof setTimeout> | undefined;
+    // The run this mount has scheduled: a query has one trigger type, so there is at most one. The cleanup cancels it,
+    // because the app's container still executes actions after its view is gone (another app was opened, for example).
+    // Not cancelled: a run whose timer has already fired and that waits in the container's action queue.
+    let runTimer: ReturnType<typeof setTimeout> | undefined;
+    const scheduleRun = (delayMs: number) => {
+      runTimer = setTimeout(() => {
+        comp.dispatch(deferAction(executeQueryAction({})));
+      }, delayMs);
+    };
 
     // Automatically load when page load
     if (
@@ -363,9 +372,7 @@ function QueryView(props: QueryViewProps) {
       !comp.children.isNewCreate.value
     ) {
       if ((comp as any).isDepReady) {
-        setTimeout(() => {
-          comp.dispatch(deferAction(executeQueryAction({})));
-        }, PAGE_LOAD_QUERY_DELAY_MS);
+        scheduleRun(PAGE_LOAD_QUERY_DELAY_MS);
       } else {
         // The dependencies (for example a module that is still loading) are not ready: run when they are, or, when
         // they stay unready, after the longest wait (the query then reports what is missing, as it did before).
@@ -375,14 +382,13 @@ function QueryView(props: QueryViewProps) {
     }
 
     if(getTriggerType(comp) === "onTimeout") {
-      setTimeout(() => {
-        comp.dispatch(deferAction(executeQueryAction({})));
-      }, comp.children.delayTime.getView());
+      scheduleRun(comp.children.delayTime.getView());
     }
 
     return () => {
       pageLoadRunOwedRef.current = false;
       clearTimeout(waitTimer);
+      clearTimeout(runTimer);
     };
   }, []);
 
