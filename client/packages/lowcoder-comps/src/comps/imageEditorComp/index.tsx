@@ -66,6 +66,8 @@ const ContainerImageEditor = (props: RecordConstructorToView<typeof childrenMap>
 
   const saveImage = () => {
     let imageEditorInst = editorRef.current.imageEditorInst;
+    // The editor exports only what is in view, so go back to the whole picture first
+    imageEditorInst.resetZoom();
     let dataURL = imageEditorInst.toDataURL();
     props.dataURI.onChange(dataURL);
     props.data.onChange(dataURL.split(",")[1]);
