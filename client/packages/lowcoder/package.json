@@ -117,7 +117,7 @@
     "remark-gfm": "^4.0.1",
     "resize-observer-polyfill": "^1.5.1",
     "simplebar-react": "^3.2.4",
-    "sql-formatter": "^8.2.0",
+    "sql-formatter": "^15.10.1",
     "styled-components": "^6.1.8",
     "stylis": "^4.1.1",
     "supercluster": "^8.0.1",
