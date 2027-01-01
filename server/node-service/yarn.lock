@@ -852,59 +852,84 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@duckdb/node-api@npm:^1.3.0-alpha.21":
-  version: 1.3.0-alpha.21
-  resolution: "@duckdb/node-api@npm:1.3.0-alpha.21"
+"@duckdb/node-api@npm:^2.0.0-r.1":
+  version: 2.0.0-r.1
+  resolution: "@duckdb/node-api@npm:2.0.0-r.1"
   dependencies:
-    "@duckdb/node-bindings": 1.3.0-alpha.21
-  checksum: 05ca91baa03afc9d765dce7aab5e03b63ee6d25dd7a63dcdcecce9f41a21d46ce95eb5ac86c368620f229608be94631834a5515fd5d937e9f05558d4b97d2aa3
+    "@duckdb/node-bindings": 2.0.0-r.1
+  checksum: 78d39e2df3b9018f98783bae7d76da3ebde8bd2901aab8a2e9762fd3eb43408f2ec35d3ebf1ec467bc33e03c7a08a82ddca074a02990286f5fe3ca0c1de6c086
   languageName: node
   linkType: hard
 
-"@duckdb/node-bindings-darwin-arm64@npm:1.3.0-alpha.21":
-  version: 1.3.0-alpha.21
-  resolution: "@duckdb/node-bindings-darwin-arm64@npm:1.3.0-alpha.21"
+"@duckdb/node-bindings-darwin-arm64@npm:2.0.0-r.1":
+  version: 2.0.0-r.1
+  resolution: "@duckdb/node-bindings-darwin-arm64@npm:2.0.0-r.1"
   conditions: os=darwin & cpu=arm64
   languageName: node
   linkType: hard
 
-"@duckdb/node-bindings-darwin-x64@npm:1.3.0-alpha.21":
-  version: 1.3.0-alpha.21
-  resolution: "@duckdb/node-bindings-darwin-x64@npm:1.3.0-alpha.21"
+"@duckdb/node-bindings-darwin-x64@npm:2.0.0-r.1":
+  version: 2.0.0-r.1
+  resolution: "@duckdb/node-bindings-darwin-x64@npm:2.0.0-r.1"
   conditions: os=darwin & cpu=x64
   languageName: node
   linkType: hard
 
-"@duckdb/node-bindings-linux-arm64@npm:1.3.0-alpha.21":
-  version: 1.3.0-alpha.21
-  resolution: "@duckdb/node-bindings-linux-arm64@npm:1.3.0-alpha.21"
-  conditions: os=linux & cpu=arm64
+"@duckdb/node-bindings-linux-arm64-musl@npm:2.0.0-r.1":
+  version: 2.0.0-r.1
+  resolution: "@duckdb/node-bindings-linux-arm64-musl@npm:2.0.0-r.1"
+  conditions: os=linux & cpu=arm64 & libc=musl
   languageName: node
   linkType: hard
 
-"@duckdb/node-bindings-linux-x64@npm:1.3.0-alpha.21":
-  version: 1.3.0-alpha.21
-  resolution: "@duckdb/node-bindings-linux-x64@npm:1.3.0-alpha.21"
-  conditions: os=linux & cpu=x64
+"@duckdb/node-bindings-linux-arm64@npm:2.0.0-r.1":
+  version: 2.0.0-r.1
+  resolution: "@duckdb/node-bindings-linux-arm64@npm:2.0.0-r.1"
+  conditions: os=linux & cpu=arm64 & libc=glibc
   languageName: node
   linkType: hard
 
-"@duckdb/node-bindings-win32-x64@npm:1.3.0-alpha.21":
-  version: 1.3.0-alpha.21
-  resolution: "@duckdb/node-bindings-win32-x64@npm:1.3.0-alpha.21"
+"@duckdb/node-bindings-linux-x64-musl@npm:2.0.0-r.1":
+  version: 2.0.0-r.1
+  resolution: "@duckdb/node-bindings-linux-x64-musl@npm:2.0.0-r.1"
+  conditions: os=linux & cpu=x64 & libc=musl
+  languageName: node
+  linkType: hard
+
+"@duckdb/node-bindings-linux-x64@npm:2.0.0-r.1":
+  version: 2.0.0-r.1
+  resolution: "@duckdb/node-bindings-linux-x64@npm:2.0.0-r.1"
+  conditions: os=linux & cpu=x64 & libc=glibc
+  languageName: node
+  linkType: hard
+
+"@duckdb/node-bindings-win32-arm64@npm:2.0.0-r.1":
+  version: 2.0.0-r.1
+  resolution: "@duckdb/node-bindings-win32-arm64@npm:2.0.0-r.1"
+  conditions: os=win32 & cpu=arm64
+  languageName: node
+  linkType: hard
+
+"@duckdb/node-bindings-win32-x64@npm:2.0.0-r.1":
+  version: 2.0.0-r.1
+  resolution: "@duckdb/node-bindings-win32-x64@npm:2.0.0-r.1"
   conditions: os=win32 & cpu=x64
   languageName: node
   linkType: hard
 
-"@duckdb/node-bindings@npm:1.3.0-alpha.21":
-  version: 1.3.0-alpha.21
-  resolution: "@duckdb/node-bindings@npm:1.3.0-alpha.21"
+"@duckdb/node-bindings@npm:2.0.0-r.1":
+  version: 2.0.0-r.1
+  resolution: "@duckdb/node-bindings@npm:2.0.0-r.1"
   dependencies:
-    "@duckdb/node-bindings-darwin-arm64": 1.3.0-alpha.21
-    "@duckdb/node-bindings-darwin-x64": 1.3.0-alpha.21
-    "@duckdb/node-bindings-linux-arm64": 1.3.0-alpha.21
-    "@duckdb/node-bindings-linux-x64": 1.3.0-alpha.21
-    "@duckdb/node-bindings-win32-x64": 1.3.0-alpha.21
+    "@duckdb/node-bindings-darwin-arm64": 2.0.0-r.1
+    "@duckdb/node-bindings-darwin-x64": 2.0.0-r.1
+    "@duckdb/node-bindings-linux-arm64": 2.0.0-r.1
+    "@duckdb/node-bindings-linux-arm64-musl": 2.0.0-r.1
+    "@duckdb/node-bindings-linux-x64": 2.0.0-r.1
+    "@duckdb/node-bindings-linux-x64-musl": 2.0.0-r.1
+    "@duckdb/node-bindings-win32-arm64": 2.0.0-r.1
+    "@duckdb/node-bindings-win32-x64": 2.0.0-r.1
+    detect-libc: ^2.1.2
   dependenciesMeta:
     "@duckdb/node-bindings-darwin-arm64":
       optional: true
@@ -912,11 +937,17 @@ __metadata:
       optional: true
     "@duckdb/node-bindings-linux-arm64":
       optional: true
+    "@duckdb/node-bindings-linux-arm64-musl":
+      optional: true
     "@duckdb/node-bindings-linux-x64":
+      optional: true
+    "@duckdb/node-bindings-linux-x64-musl":
+      optional: true
+    "@duckdb/node-bindings-win32-arm64":
       optional: true
     "@duckdb/node-bindings-win32-x64":
       optional: true
-  checksum: c2b71f6d8857d20ba381091584bbec597bf156059aa8af890b6f2016193de02aec2d376d776ede32722cf3752a1defaa02a457ea957e3686e3389c31b4e9055c
+  checksum: 30c4ecad1a7ef537459f7aabaa8948ad7e369c764ff5861aafb45601faa6b67d17664b9b92f5e7be50f96232ba370cdbd76b0bce5a8bf54bbd401d8909daaaa1
   languageName: node
   linkType: hard
 
@@ -4134,6 +4165,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"detect-libc@npm:^2.1.2":
+  version: 2.1.2
+  resolution: "detect-libc@npm:2.1.2"
+  checksum: 471740d52365084c4b2ae359e507b863f2b1d79b08a92835ebdf701918e08fc9cfba175b3db28483ca33b155e1311a91d69dc42c6d192b476f41a9e1f094ce6a
+  languageName: node
+  linkType: hard
+
 "detect-newline@npm:^3.0.0":
   version: 3.1.0
   resolution: "detect-newline@npm:3.1.0"
@@ -6597,7 +6635,7 @@ __metadata:
     "@aws-sdk/client-lambda": ^3.1184.0
     "@aws-sdk/client-s3": ^3.1184.0
     "@aws-sdk/s3-request-presigner": ^3.1184.0
-    "@duckdb/node-api": ^1.3.0-alpha.21
+    "@duckdb/node-api": ^2.0.0-r.1
     "@google-cloud/bigquery": ^8.1.1
     "@google-cloud/storage": ^6.10.1
     "@supabase/supabase-js": ^2.26.0
