@@ -6631,7 +6631,7 @@ __metadata:
     lodash: ^4.18.1
     loglevel: ^1.8.1
     lowcoder-core: ^0.0.10
-    lowcoder-sdk: 2.4.17
+    lowcoder-sdk: 3.0.0
     morgan: ^1.12.1
     nock: ^13.3.0
     node-fetch: 2
@@ -6653,15 +6653,15 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"lowcoder-sdk@npm:2.4.17":
-  version: 2.4.17
-  resolution: "lowcoder-sdk@npm:2.4.17"
+"lowcoder-sdk@npm:3.0.0":
+  version: 3.0.0
+  resolution: "lowcoder-sdk@npm:3.0.0"
   dependencies:
     prettier: ^3.1.1
   peerDependencies:
     react: ">=18"
     react-dom: ">=18"
-  checksum: d4ef5af5e90070aa55b04a190c6b4ad24a28101836db30b21629ff0a3e2428b0daf29b1670a4a44418cd58d18384ef8d19d3327d9f057c459b560f0c357b675b
+  checksum: 605827c4b2b56ab66f3eded4ae4194ce4d5cbd18fa57fd170cc2737fbe38a64a7a1534b9d66f5a84e1631f74c33914bb6044a3533410fe9acc01cf6eb5ef46c7
   languageName: node
   linkType: hard
 
