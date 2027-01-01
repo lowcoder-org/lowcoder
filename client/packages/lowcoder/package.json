@@ -62,7 +62,7 @@
     "cors": "^2.8.6",
     "dayjs": "^1.11.13",
     "dnd-kit-sortable-tree": "^0.1.73",
-    "echarts": "^5.4.3",
+    "echarts": "^6.1.0",
     "echarts-for-react": "^3.0.2",
     "echarts-wordcloud": "^2.1.0",
     "eslint4b-prebuilt-2": "^7.32.0",

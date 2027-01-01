@@ -11764,13 +11764,13 @@ coolshapes-react@lowcoder-org/coolshapes-react:
   languageName: node
   linkType: hard
 
-"echarts@npm:^5.4.3":
-  version: 5.6.0
-  resolution: "echarts@npm:5.6.0"
+"echarts@npm:^6.1.0":
+  version: 6.1.0
+  resolution: "echarts@npm:6.1.0"
   dependencies:
     tslib: 2.3.0
-    zrender: 5.6.1
-  checksum: 4b545444155f9457daa89a4ea45f9e08177a9a59d9df7e5ea5206f66e290964fb0a1a273b0dfdeb24a4aa264f6afc925918aa2b76190917abf390bef092ba95c
+    zrender: 6.1.0
+  checksum: c9a3bd18c822bf5d0c0e4cc69382eb449c64dc1d6c52522b06869b240d97182d811017fca7b178929071d57a42ea76d1951f449eed161976d9407abb52504232
   languageName: node
   linkType: hard
 
@@ -17076,7 +17076,7 @@ coolshapes-react@lowcoder-org/coolshapes-react:
     dayjs: ^1.11.13
     dnd-kit-sortable-tree: ^0.1.73
     dotenv: ^16.0.3
-    echarts: ^5.4.3
+    echarts: ^6.1.0
     echarts-for-react: ^3.0.2
     echarts-wordcloud: ^2.1.0
     eslint: ^8.0.0
@@ -26127,7 +26127,16 @@ coolshapes-react@lowcoder-org/coolshapes-react:
   languageName: node
   linkType: hard
 
-"zrender@npm:5.6.1, zrender@npm:^5.1.1":
+"zrender@npm:6.1.0":
+  version: 6.1.0
+  resolution: "zrender@npm:6.1.0"
+  dependencies:
+    tslib: 2.3.0
+  checksum: e02956ab1e4b66d64952f9c6f23f917ad8856eff292714f6b943759526c290356d285556e177977136b8f1097d01600aab6727fa6c0ad61f7093d0fb28eb3920
+  languageName: node
+  linkType: hard
+
+"zrender@npm:^5.1.1":
   version: 5.6.1
   resolution: "zrender@npm:5.6.1"
   dependencies:
