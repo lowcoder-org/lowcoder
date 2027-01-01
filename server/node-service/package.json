@@ -69,7 +69,7 @@
     "lodash": "^4.18.1",
     "loglevel": "^1.8.1",
     "lowcoder-core": "^0.0.10",
-    "lowcoder-sdk": "2.4.17",
+    "lowcoder-sdk": "3.0.0",
     "morgan": "^1.12.1",
     "node-fetch": "2",
     "node-firebird": "^1.1.9",
